@@ -45,6 +45,11 @@ export interface Run {
   legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
   hook_reported: boolean;
+  /**
+   * Whether this run's outcome may change its job (finish a one-off, move a
+   * due, set a retry). False for a fire without `--consume`: a test run.
+   */
+  consume: boolean;
 }
 
 export interface LaunchFields {
@@ -100,6 +105,7 @@ function toRun(row: RunsTable): Run {
     state: row.state as RunState,
     legacy: row.legacy !== 0,
     hook_reported: row.hook_reported !== 0,
+    consume: row.consume !== 0,
   };
 }
 
@@ -148,9 +154,13 @@ function patchRun(db: Db, run: Run, patch: RunPatch): Run {
   return mustRun(db, run.id);
 }
 
-/** A one-off finishes when its run lands in a finishing state. Never un-approves. */
-function finishOneOff(db: Db, job: Job | null, state: RunState): Job | null {
-  if (job === null || job.every !== null || !FINISHES_ONE_OFF.has(state)) return job;
+/**
+ * A one-off finishes when its run lands in a finishing state, unless the run
+ * does not consume the job. Never un-approves.
+ */
+function finishOneOff(db: Db, job: Job | null, run: Run, state: RunState): Job | null {
+  if (job === null || !run.consume) return job;
+  if (job.every !== null || !FINISHES_ONE_OFF.has(state)) return job;
   if (job.status !== 'pending') return job;
   return patchJob(db, job, { status: 'done' });
 }
@@ -165,7 +175,16 @@ export class RunStore {
     private readonly clock: () => DateTime,
   ) {}
 
-  start(job: Job, occurrence: string, agent: AgentName): Run {
+  /**
+   * A new `running` run. `consume` (default true) says whether its outcome may
+   * change the job; a fire without `--consume` passes false.
+   */
+  start(
+    job: Job,
+    occurrence: string,
+    agent: AgentName,
+    { consume = true }: { consume?: boolean } = {},
+  ): Run {
     const now = this.clock();
     return transaction(this.db, () => {
       const id = newRunId((candidate) => findRun(this.db, candidate) !== undefined);
@@ -189,6 +208,7 @@ export class RunStore {
         promote_deferrals: 0,
         legacy: 0,
         hook_reported: 0,
+        consume: consume ? 1 : 0,
       };
       exec(this.db, this.db.insertInto('runs').values(row));
       return toRun(row);
@@ -198,18 +218,13 @@ export class RunStore {
   /**
    * A dispatcher-written end: `skipped`, `degraded`, `failed`, or `no_report`
    * from the timeout backstop. A one-off finishes on any of them but `failed`,
-   * unless `finishOneOff` is false (a manual fire that does not consume the job).
+   * unless the run does not consume its job.
    */
-  end(
-    id: string,
-    state: DispatchEnd,
-    reason: string,
-    { finishOneOff: finish = true }: { finishOneOff?: boolean } = {},
-  ): Run {
+  end(id: string, state: DispatchEnd, reason: string): Run {
     const now = this.clock();
     return transaction(this.db, () => {
       const run = mustRun(this.db, id);
-      if (finish) finishOneOff(this.db, liveJob(this.db, run.job_id), state);
+      finishOneOff(this.db, liveJob(this.db, run.job_id), run, state);
       return patchRun(this.db, run, { state, reason, ended_at: instant(now) });
     });
   }
@@ -217,17 +232,12 @@ export class RunStore {
   /**
    * `end`, but only while the run is still `running`, checked in the same
    * transaction. Null when the run already has an outcome (a report that
-   * landed first wins). `finishOneOff` as in `end`.
+   * landed first wins).
    */
-  endIfRunning(
-    id: string,
-    state: DispatchEnd,
-    reason: string,
-    opts: { finishOneOff?: boolean } = {},
-  ): Run | null {
+  endIfRunning(id: string, state: DispatchEnd, reason: string): Run | null {
     return transaction(this.db, () => {
       if (mustRun(this.db, id).state !== 'running') return null;
-      return this.end(id, state, reason, opts);
+      return this.end(id, state, reason);
     });
   }
 
@@ -340,7 +350,8 @@ function checkReport(r: Report): void {
  *
  * A promoted run never yields `kill`: the user may be looking at it. A run that
  * already ended without being shown (a late report after `skipped`, say) is
- * recorded and yields nothing. A tombstoned job is never changed.
+ * recorded and yields nothing. A tombstoned job is never changed, and neither
+ * is the job of a run that does not consume it (a fire without `--consume`).
  */
 export function applyReport(
   db: Db,
@@ -378,7 +389,7 @@ export function applyReport(
           patch.reason = r.reason ?? null;
         }
         if (hidden) effects.push({ kind: 'promote' });
-        job = finishOneOff(db, job, 'needs_you');
+        job = finishOneOff(db, job, run, 'needs_you');
         break;
       }
       case 'nothing': {
@@ -386,7 +397,7 @@ export function applyReport(
         patch.reason = r.reason ?? null;
         if (open) patch.ended_at = instant(now);
         if (hidden) effects.push({ kind: 'kill', delayMs: KILL_DELAY_MS });
-        job = finishOneOff(db, job, 'nothing');
+        job = finishOneOff(db, job, run, 'nothing');
         break;
       }
       case 'snooze': {
@@ -395,7 +406,9 @@ export function applyReport(
         if (job !== null) {
           const until = advance(now.setZone(job.tz), dur);
           patch.snooze_until = instant(until);
-          if (job.every === null) {
+          if (!run.consume) {
+            // A test run's snooze is only recorded; the job is not its to move.
+          } else if (job.every === null) {
             job = patchJob(db, job, {
               due: naive(until),
               status: job.status === 'awaiting_approval' ? job.status : 'pending',

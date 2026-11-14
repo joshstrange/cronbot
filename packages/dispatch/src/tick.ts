@@ -114,7 +114,7 @@ async function finalize(
   ctx.log(`${job.id} exhausted ${MAX_DEFERRALS} deferrals, degrading`);
   const detail = `deferrals exhausted: ${res.detail}`;
   // The job is already finalized; this run is only the record.
-  const run = recordEnd(job, 'degraded', detail, ctx, false);
+  const run = recordEnd(job, 'degraded', detail, ctx, true);
   await degrade(job, run, detail, ctx);
   return { outcome: 'degraded', run, detail };
 }
@@ -150,7 +150,7 @@ function jobOf(ctx: Ctx, id: string): Job | null {
 
 /**
  * The timeout backstop (spec §8.4) for one run: it becomes `no_report`
- * (finishing a one-off), unless a report landed first. An unpromoted run is
+ * (finishing a one-off the run consumes), unless a report landed first. An unpromoted run is
  * then promoted while its terminal lives, or degraded once it is gone. A
  * promoted run was already shown, so it only gets its state.
  */
@@ -221,7 +221,7 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
       ctx.log(`dispatching ${claimed.length}: ${claimed.map((j) => j.id).join(', ')}`);
     }
     for (const job of claimed) {
-      let res = await launchSafely(job, now, ctx, { promote: false });
+      let res = await launchSafely(job, now, ctx, { promote: false, consume: true });
       res = await finalize(job, res, now, ctx);
       ctx.log(`${job.id} -> ${res.outcome} ${res.detail}`);
       report.dispatched.push({
@@ -336,7 +336,7 @@ export async function fire(ref: string, ctx: Ctx, opts: FireOptions = {}): Promi
     );
   }
   try {
-    let res = await launchSafely(job, now, ctx, { promote: !quiet, finishOneOff: consume });
+    let res = await launchSafely(job, now, ctx, { promote: !quiet, consume });
     if (consume) res = await finalize(job, res, now, ctx);
     ctx.log(`fire ${job.id} -> ${res.outcome} ${res.detail}`);
     return res;

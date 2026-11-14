@@ -311,6 +311,7 @@ function runFromFire(job: JobsTable, fire: Fire): Omit<RunsTable, 'id'> {
     promote_deferrals: 0,
     legacy: 1,
     hook_reported: 0,
+    consume: 1,
   };
 }
 
@@ -326,10 +327,10 @@ function apply(db: Db, parsed: Parsed[], now: DateTime): Omit<ImportResult, 'mis
   const insertRun = db.raw.prepare(
     `INSERT INTO runs (id, job_id, agent, occurrence, started_at, ended_at, state, promoted_at,
        reason, summary, snooze_until, session_id, terminal, agent_name, tab_label, brief_path,
-       promote_deferrals, legacy, hook_reported)
+       promote_deferrals, legacy, hook_reported, consume)
      VALUES (@id, @job_id, @agent, @occurrence, @started_at, @ended_at, @state, @promoted_at,
        @reason, @summary, @snooze_until, @session_id, @terminal, @agent_name, @tab_label,
-       @brief_path, @promote_deferrals, @legacy, @hook_reported)`,
+       @brief_path, @promote_deferrals, @legacy, @hook_reported, @consume)`,
   );
   // The JSON wins for a legacy run too; a native run at the same instant is left alone.
   const updateRun = db.raw.prepare(

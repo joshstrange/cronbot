@@ -109,8 +109,10 @@ test('start records a running run for the occurrence, with every field', () => {
     promote_deferrals: 0,
     legacy: false,
     hook_reported: false,
+    consume: true,
   });
   assert.deepEqual(h.runs.get(run.id), run);
+  assert.equal(h.runs.start(job, job.due, 'claude', { consume: false }).consume, false);
 });
 
 test('get resolves a unique id prefix, and refuses unknown or ambiguous refs', () => {
@@ -133,12 +135,11 @@ test('end records a dispatch-level end with its reason', () => {
   assert.throws(() => h.runs.end('nope', 'failed', 'x'), NotFound);
 });
 
-test('end with finishOneOff false records the end and leaves a one-off pending', () => {
+test('end of a non-consuming run records the end and leaves a one-off pending', () => {
   const h = harness();
   const job = h.oneOff();
-  const ended = h.runs.end(h.started(job).id, 'skipped', 'tab already open', {
-    finishOneOff: false,
-  });
+  const run = h.runs.start(job, job.due, 'claude', { consume: false });
+  const ended = h.runs.end(run.id, 'skipped', 'tab already open');
   assert.equal(ended.state, 'skipped');
   assert.equal(h.jobs.get(job.id).status, 'pending');
 });
@@ -156,11 +157,11 @@ test('endIfRunning ends a running run, finishing a one-off, and returns it', () 
   assert.equal(h.jobs.get(job.id).status, 'done');
 });
 
-test('endIfRunning with finishOneOff false ends the run but leaves the one-off pending', () => {
+test('endIfRunning on a non-consuming run ends it but leaves the one-off pending', () => {
   const h = harness();
   const job = h.oneOff();
-  const run = h.started(job);
-  const ended = h.runs.endIfRunning(run.id, 'degraded', 'space is full', { finishOneOff: false });
+  const run = h.runs.start(job, job.due, 'claude', { consume: false });
+  const ended = h.runs.endIfRunning(run.id, 'degraded', 'space is full');
   assert.equal(ended?.state, 'degraded');
   assert.equal(ended?.reason, 'space is full');
   assert.equal(h.jobs.get(job.id).status, 'pending');
@@ -446,6 +447,43 @@ test('oneoff_done_on_needs_you_nothing_no_report: status done when run ends in t
   const rec = h.recurring();
   h.report(h.started(rec), { outcome: 'needs_you' });
   assert.equal(h.jobs.get(rec.id).status, 'pending');
+});
+
+test('a non-consuming run never changes its job, whatever it ends in', () => {
+  const h = harness();
+  const cases: [string, (run: Run) => void][] = [
+    ['needs_you', (run) => h.report(run, { outcome: 'needs_you' })],
+    ['nothing', (run) => h.report(run, { outcome: 'nothing' })],
+    ['if_unreported', (run) => h.report(run, { outcome: 'if_unreported' })],
+    ['snooze', (run) => h.report(run, { outcome: 'snooze', for: '1d' })],
+    ['no_report', (run) => h.runs.endIfRunning(run.id, 'no_report', 'timed out')],
+    ['skipped', (run) => h.runs.end(run.id, 'skipped', 'tab already open')],
+    ['degraded', (run) => h.runs.endIfRunning(run.id, 'degraded', 'gave up')],
+  ];
+  for (const [name, finish] of cases) {
+    for (const job of [
+      h.oneOff({ text: `once ${name}` }),
+      h.recurring({ text: `every ${name}` }),
+    ]) {
+      const before = h.jobRow(job.id);
+      const run = h.runs.start(job, job.due, 'claude', { consume: false });
+      finish(run);
+      assert.deepEqual(
+        h.jobRow(job.id),
+        before,
+        `${name} on ${job.every ? 'recurring' : 'one-off'}`,
+      );
+    }
+  }
+  // The snooze is still recorded on the run.
+  const job = h.recurring({ text: 'snoozed test' });
+  const out = h.report(h.runs.start(job, job.due, 'claude', { consume: false }), {
+    outcome: 'snooze',
+    for: '1d',
+  });
+  assert.equal(out.run.state, 'snoozed');
+  assert.equal(out.run.snooze_until, '2026-09-02T14:00:00Z');
+  assert.equal(out.job?.retry_due, null);
 });
 
 // --- Review Focus 1: a report after promotion never kills ---------------------------

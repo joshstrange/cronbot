@@ -16,11 +16,6 @@ export type PromoteOutcome = 'promoted' | 'deferred' | 'degraded';
 export interface PromoteOptions {
   /** Shared space ids for the promotions of one tick. */
   spaces?: SpaceCache;
-  /**
-   * Whether a promotion that gives up finishes a one-off (spec §6). False for
-   * a fire without `--consume`, which must leave the job as it was.
-   */
-  finishOneOff?: boolean;
 }
 
 const TRANSIENT = new Set(['no_herdr', 'unreachable', 'timeout', 'unparseable']);
@@ -70,20 +65,13 @@ function liveJob(ctx: Ctx, id: string): Job | null {
 /**
  * Promotion failed for good. The hidden terminal is closed (nobody can see it,
  * and a live one would be promoted again next tick), a still-running run ends
- * `degraded` (finishing a one-off only when `finishOneOff`), and the user is
- * told once.
+ * `degraded` (finishing a one-off only when the run consumes it), and the
+ * user is told once.
  */
-async function giveUp(
-  job: Job,
-  run: Run,
-  reason: string,
-  ctx: Ctx,
-  finishOneOff: boolean,
-): Promise<'degraded'> {
+async function giveUp(job: Job, run: Run, reason: string, ctx: Ctx): Promise<'degraded'> {
   ctx.log(`promote ${run.id} gave up: ${reason}`);
   if (run.terminal) await closeTerminal(run.terminal, ctx);
-  const ended =
-    ctx.runs.endIfRunning(run.id, 'degraded', reason, { finishOneOff }) ?? ctx.runs.get(run.id);
+  const ended = ctx.runs.endIfRunning(run.id, 'degraded', reason) ?? ctx.runs.get(run.id);
   await degrade(job, ended, reason, ctx);
   return 'degraded';
 }
@@ -132,7 +120,7 @@ async function nameTab(
 export async function promote(
   runId: string,
   ctx: Ctx,
-  { spaces = new Map(), finishOneOff = true }: PromoteOptions = {},
+  { spaces = new Map() }: PromoteOptions = {},
 ): Promise<PromoteOutcome> {
   const run = ctx.runs.get(runId);
   if (run.promoted_at !== null) return 'promoted';
@@ -141,11 +129,11 @@ export async function promote(
     // The user removed the job; there is nobody to show it to.
     ctx.log(`promote ${run.id}: job ${run.job_id} is gone; closing its terminal`);
     if (run.terminal) await closeTerminal(run.terminal, ctx);
-    ctx.runs.endIfRunning(run.id, 'degraded', 'job was removed', { finishOneOff });
+    ctx.runs.endIfRunning(run.id, 'degraded', 'job was removed');
     return 'degraded';
   }
   const address = run.terminal;
-  if (!address) return giveUp(job, run, 'run has no terminal to show', ctx, finishOneOff);
+  if (!address) return giveUp(job, run, 'run has no terminal to show', ctx);
 
   const workspace = job.workspace;
   let space: { id: string; isNew: boolean };
@@ -161,7 +149,6 @@ export async function promote(
           run,
           `${open.length} cronbot tabs already open in ${workspace}`,
           ctx,
-          finishOneOff,
         );
       }
     }
@@ -169,10 +156,10 @@ export async function promote(
     await ctx.herdr.label(address, { 'herdr.space': space.id, 'herdr.tab': tab });
     await ctx.herdr.keep(address, true);
   } catch (e) {
-    if (!isTransient(e)) return giveUp(job, run, errorText(e), ctx, finishOneOff);
+    if (!isTransient(e)) return giveUp(job, run, errorText(e), ctx);
     const n = ctx.runs.bumpPromoteDeferral(run.id);
     if (n >= MAX_PROMOTE_DEFERRALS) {
-      return giveUp(job, run, `promotion deferrals exhausted: ${errorText(e)}`, ctx, finishOneOff);
+      return giveUp(job, run, `promotion deferrals exhausted: ${errorText(e)}`, ctx);
     }
     ctx.log(`promote ${run.id} deferred (${n}/${MAX_PROMOTE_DEFERRALS}): ${errorText(e)}`);
     return 'deferred';

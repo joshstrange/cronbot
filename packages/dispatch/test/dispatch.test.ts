@@ -15,7 +15,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
-import { type Db, Forbidden, type Job, loadConfig, openDb, paths, type Run } from '@cronbot/core';
+import {
+  applyReport,
+  type Db,
+  Forbidden,
+  type Job,
+  loadConfig,
+  openDb,
+  paths,
+  type Run,
+} from '@cronbot/core';
 import type { NotifyOptions, Platform } from '@cronbot/platform';
 import { type Stubs, useStubs } from '@cronbot/testkit';
 import { type Ctx, makeCtx, resolveCronbotBin } from '../src/ctx.js';
@@ -170,7 +179,7 @@ async function withAgentConfigs<T>(
 test('hidden_launch_has_no_herdr_window_labels_and_sends_no_notification', async () => {
   const h = harness();
   const job = h.due();
-  const res = await launch(job, START, h.ctx, { promote: false });
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   const run = res.run as Run;
 
@@ -207,7 +216,7 @@ test('hidden_launch_has_no_herdr_window_labels_and_sends_no_notification', async
 test('launch_works_with_the_window_closed (hidden needs only hc)', async () => {
   const h = harness();
   process.env['STUB_HERDR_MODE'] = 'unreachable';
-  const res = await launch(h.due(), START, h.ctx, { promote: false });
+  const res = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   assert.equal(h.hcRuns().length, 1);
 });
@@ -216,7 +225,7 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
   const h = harness({ config: 'default_agent = "codex"' });
 
   // agent null → config.default_agent (codex), at its configured mode.
-  const codex = await launch(h.due(), START, h.ctx, { promote: false });
+  const codex = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
   const codexArgv = agentArgv(h.hcRuns()[0] as string[]);
   assert.deepEqual(codexArgv.slice(0, 4), [
     '/usr/bin/env',
@@ -231,7 +240,7 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
     h.due({ text: 'other', label: 'other', agent: 'claude', permission_mode: 'plan' }),
     START,
     h.ctx,
-    { promote: false },
+    { promote: false, consume: true },
   );
   const claudeArgv = agentArgv(h.hcRuns()[1] as string[]);
   assert.deepEqual(claudeArgv.slice(0, 5), [
@@ -264,7 +273,7 @@ test('open_tab_with_same_label_skips', async () => {
   const h = harness();
   h.stubs.setLive([{ address: 't9', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror' } }]);
   const job = h.due();
-  const res = await launch(job, START, h.ctx, { promote: false });
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'skipped');
   assert.equal(res.detail, 'tab already open (t9)');
   assert.equal(res.run?.state, 'skipped');
@@ -275,7 +284,7 @@ test('open_tab_with_same_label_skips', async () => {
 test('legacy_remind_tab_label_also_skips', async () => {
   const h = harness();
   h.stubs.setLive([{ address: 't8', labels: { remind: '1', 'remind.tab': '⏰ mirror' } }]);
-  const res = await launch(h.due(), START, h.ctx, { promote: false });
+  const res = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'skipped');
   assert.equal(res.detail, 'tab already open (t8)');
   assert.equal(h.hcRuns().length, 0);
@@ -285,12 +294,15 @@ test('recurring_label_carries_the_date_so_yesterday_does_not_block', async () =>
   const h = harness();
   h.stubs.setLive([{ address: 't7', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror 1113' } }]);
   const job = h.due({ every: '1d' });
-  const res = await launch(job, START, h.ctx, { promote: false });
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   assert.equal(res.run?.tab_label, '⏰ mirror 1114');
 
   h.stubs.setLive([{ address: 't6', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror 1114' } }]);
-  assert.equal((await launch(job, START, h.ctx, { promote: false })).outcome, 'skipped');
+  assert.equal(
+    (await launch(job, START, h.ctx, { promote: false, consume: true })).outcome,
+    'skipped',
+  );
 });
 
 test('untrusted_cwd_degrades_with_agent_specific_help (through a makeCtx-built ctx)', async () => {
@@ -303,7 +315,7 @@ test('untrusted_cwd_degrades_with_agent_specific_help (through a makeCtx-built c
       ['cwd_untrusted'],
     );
 
-    const claude = await launch(h.due(), START, h.ctx, { promote: false });
+    const claude = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
     assert.equal(claude.outcome, 'degraded');
     assert.match(claude.detail, /^Claude Code has never run in /);
     assert.equal(claude.run?.state, 'degraded');
@@ -312,7 +324,7 @@ test('untrusted_cwd_degrades_with_agent_specific_help (through a makeCtx-built c
       h.due({ text: 'codex job', label: 'codexjob', agent: 'codex' }),
       START,
       h.ctx,
-      { promote: false },
+      { promote: false, consume: true },
     );
     assert.equal(codex.outcome, 'degraded');
     assert.match(codex.detail, /^Codex has not been told to trust /);
@@ -326,7 +338,7 @@ test('missing_cwd_falls_back_to_home_with_note', async () => {
   const gone = mkdtempSync(join(h.dir, 'gone-'));
   const job = h.due({ cwd: gone });
   rmSync(gone, { recursive: true });
-  const res = await launch(job, START, h.ctx, { promote: false });
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   assert.equal(argOf(h.hcRuns()[0] as string[], '--cwd'), testHome);
   const brief = readFileSync(res.run?.brief_path as string, 'utf8');
@@ -336,7 +348,7 @@ test('missing_cwd_falls_back_to_home_with_note', async () => {
 test('name_taken_retries_once_with_suffix', async () => {
   const h = harness();
   process.env['STUB_HC_NAME_TAKEN'] = '1';
-  const res = await launch(h.due(), START, h.ctx, { promote: false });
+  const res = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   const names = h.hcRuns().map((c) => argOf(c, '--name'));
   assert.deepEqual(names, ['cron-mirror-11140900', 'cron-mirror-11140900-2']);
@@ -349,7 +361,7 @@ test('free_text_label_becomes_a_valid_hc_name', async () => {
     h.due({ label: 'Ünïcode Label!! with spaces and a VERY long tail' }),
     START,
     h.ctx,
-    { promote: false },
+    { promote: false, consume: true },
   );
   const name = res.run?.agent_name as string;
   assert.match(name, /^cron-[a-z0-9_-]+-11140900$/);
@@ -367,7 +379,7 @@ test('hc_name_keeps_a_17_char_slug_and_the_retry_still_fits_32', async () => {
 
   const h = harness();
   process.env['STUB_HC_NAME_TAKEN'] = '1';
-  const res = await launch(h.due({ label }), START, h.ctx, { promote: false });
+  const res = await launch(h.due({ label }), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   const names = h.hcRuns().map((c) => argOf(c, '--name'));
   assert.deepEqual(names, ['cron-abcdefghijklmnopq-11140900', 'cron-abcdefghijklmnop-11140900-2']);
@@ -416,7 +428,7 @@ test('hc_unreachable_defers_and_30_deferrals_degrade', async () => {
 // --- promote --------------------------------------------------------------------
 
 async function hiddenRun(h: Harness, extra: Record<string, unknown> = {}): Promise<Run> {
-  const res = await launch(h.due(extra), START, h.ctx, { promote: false });
+  const res = await launch(h.due(extra), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
   return res.run as Run;
 }
@@ -789,6 +801,46 @@ test('fire_without_consume_whose_promotion_gives_up_leaves_the_one_off_untouched
   assert.equal(res.run?.reason, '8 cronbot tabs already open in cronbot');
   assert.deepEqual(titles(h), ['⏰ job (no tab)']);
   assert.deepEqual(h.job(oneOff.id), oneOff, 'a full space does not finish an unconsumed one-off');
+});
+
+test('a fire without consume: its run outcome never touches the job (report, hook, snooze, timeout)', async () => {
+  const h = harness();
+  const reports = [
+    { outcome: 'needs_you' },
+    { outcome: 'if_unreported' },
+    { outcome: 'nothing' },
+    { outcome: 'snooze', for: '1d' },
+  ] as const;
+  for (const [i, r] of reports.entries()) {
+    for (const every of [undefined, '1w']) {
+      const job = h.due({ text: `t${i}${every ?? ''}`, label: `t${i}${every ? 'w' : ''}`, every });
+      const res = await fire(job.id, h.ctx, { quiet: true });
+      assert.equal(res.outcome, 'running');
+      assert.equal(res.run?.consume, false);
+      applyReport(h.db, h.ctx.clock, res.run?.id as string, r);
+      assert.deepEqual(h.job(job.id), job, `${r.outcome} ${every ?? 'one-off'}`);
+    }
+  }
+});
+
+test('a fire without consume that times out leaves the job as it was', async () => {
+  const h = harness();
+  const job = h.ctx.jobs.create({
+    text: 'later',
+    label: 'later',
+    in: '3d',
+    cwd: h.cwd,
+    tz: ZONE,
+  }).job;
+  const res = await fire(job.id, h.ctx, { quiet: true });
+  h.clock.now = START.plus({ minutes: 31 });
+  const report = await tick(h.ctx);
+  assert.deepEqual(
+    report.timedOut.map((t) => [t.runId, t.action]),
+    [[res.run?.id, 'degraded']],
+  );
+  assert.equal(h.ctx.runs.get(res.run?.id as string).state, 'no_report');
+  assert.deepEqual(h.job(job.id), job);
 });
 
 test('fire with consume claims, finalizes like a tick, and releases', async () => {

@@ -55,6 +55,8 @@ export interface RunsTable {
   legacy: number;
   /** 0 or 1. */
   hook_reported: number;
+  /** 0 or 1: whether this run's outcome may change its job (0 for a test fire). */
+  consume: number;
 }
 
 export interface DB {
@@ -123,6 +125,11 @@ export const MIGRATIONS: readonly string[] = [
 
   CREATE INDEX runs_job ON runs (job_id, started_at);
   CREATE INDEX runs_state ON runs (state);
+  `,
+  // 2: a run records whether its dispatch consumed the job, so every job
+  // effect of its outcome can be derived from the run alone.
+  `
+  ALTER TABLE runs ADD COLUMN consume INTEGER NOT NULL DEFAULT 1;
   `,
 ];
 

@@ -28,10 +28,11 @@ export interface LaunchOptions {
   /** Show the run in the Herdr window right away (a manual fire). */
   promote: boolean;
   /**
-   * Whether a skipped or degraded launch finishes a one-off (spec §6). False
-   * for a fire without `--consume`, which must leave the job as it was.
+   * Whether this dispatch counts as the job's own (a tick, `fire --consume`),
+   * recorded on the run so its outcome may finish or move the job (spec §6).
+   * False for a fire without `--consume`, which must leave the job as it was.
    */
-  finishOneOff?: boolean;
+  consume: boolean;
   /** Shared space ids for the promotions of one tick. */
   spaces?: SpaceCache;
 }
@@ -138,10 +139,10 @@ export function recordEnd(
   state: DispatchEnd,
   reason: string,
   ctx: Ctx,
-  finishOneOff = true,
+  consume: boolean,
 ): Run {
-  const run = ctx.runs.start(job, occurrenceOf(job), agentFor(job, ctx.config));
-  return ctx.runs.end(run.id, state, reason, { finishOneOff });
+  const run = ctx.runs.start(job, occurrenceOf(job), agentFor(job, ctx.config), { consume });
+  return ctx.runs.end(run.id, state, reason);
 }
 
 /**
@@ -162,7 +163,7 @@ export async function launch(
   ctx: Ctx,
   opts: LaunchOptions,
 ): Promise<LaunchResult> {
-  const finish = opts.finishOneOff ?? true;
+  const { consume } = opts;
   const agentName = agentFor(job, ctx.config);
   const adapter = ctx.agents(agentName);
   const tabLabel = tabLabelFor(job, now, ctx.config);
@@ -170,8 +171,8 @@ export async function launch(
 
   const failed = async (detail: string, run?: Run): Promise<LaunchResult> => {
     const ended = run
-      ? ctx.runs.end(run.id, 'degraded', detail, { finishOneOff: finish })
-      : recordEnd(job, 'degraded', detail, ctx, finish);
+      ? ctx.runs.end(run.id, 'degraded', detail)
+      : recordEnd(job, 'degraded', detail, ctx, consume);
     await degrade(job, ended, detail, ctx);
     return { outcome: 'degraded', run: ended, detail };
   };
@@ -182,7 +183,7 @@ export async function launch(
     const open = await openTab(tabLabel, ctx);
     if (open !== null) {
       const detail = `tab already open (${open})`;
-      return { outcome: 'skipped', run: recordEnd(job, 'skipped', detail, ctx, finish), detail };
+      return { outcome: 'skipped', run: recordEnd(job, 'skipped', detail, ctx, consume), detail };
     }
   } catch (e) {
     // Herdr closed or just restarted: temporary, so "rebooted at 8:55, due at 9:00" still runs.
@@ -190,7 +191,7 @@ export async function launch(
     return failed(errorText(e));
   }
 
-  const run = ctx.runs.start(job, occurrenceOf(job), agentName);
+  const run = ctx.runs.start(job, occurrenceOf(job), agentName, { consume });
   const userName = ctx.config.user_name;
   let address: string | null = null;
   let name: string;
@@ -236,9 +237,7 @@ export async function launch(
     if (address !== null) await closeTerminal(address, ctx);
     if (isTransient(e)) {
       // hc went away between the guard and the run. Nothing started; the job is deferred.
-      const ended = ctx.runs.end(run.id, 'failed', `launch deferred: ${errorText(e)}`, {
-        finishOneOff: false,
-      });
+      const ended = ctx.runs.end(run.id, 'failed', `launch deferred: ${errorText(e)}`);
       return { outcome: 'defer', run: ended, detail: errorText(e) };
     }
     return failed(errorText(e), run);
@@ -247,10 +246,7 @@ export async function launch(
   ctx.log(`launched ${job.id} as run ${run.id}, hidden (${name} at ${address})`);
   let detail = `run=${run.id} terminal=${address} name=${name}`;
   if (opts.promote) {
-    const promoted = await promote(run.id, ctx, {
-      ...(opts.spaces ? { spaces: opts.spaces } : {}),
-      finishOneOff: finish,
-    });
+    const promoted = await promote(run.id, ctx, opts.spaces ? { spaces: opts.spaces } : {});
     detail += ` promote=${promoted}`;
     if (promoted === 'degraded') {
       return { outcome: 'degraded', run: ctx.runs.get(run.id), detail };
