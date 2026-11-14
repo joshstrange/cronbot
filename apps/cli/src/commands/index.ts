@@ -2,6 +2,7 @@ import { add } from './add.js';
 import { done } from './done.js';
 import { edit } from './edit.js';
 import { fire } from './fire.js';
+import { importCmd } from './import.js';
 import { list } from './list.js';
 import { next } from './next.js';
 import { report } from './report.js';
@@ -28,4 +29,5 @@ export const commands: Register[] = [
   report,
   tick,
   serve,
+  importCmd,
 ];
