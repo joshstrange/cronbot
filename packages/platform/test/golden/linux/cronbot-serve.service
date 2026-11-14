@@ -1,0 +1,12 @@
+[Unit]
+Description=cronbot server
+
+[Service]
+ExecStart=/opt/test/node /opt/test/cronbot/cli.js serve
+Environment=PATH=/usr/bin:/bin
+Environment=HOME=/home/test
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
