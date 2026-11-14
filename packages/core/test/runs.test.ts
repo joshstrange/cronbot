@@ -107,6 +107,7 @@ test('start records a running run for the occurrence, with every field', () => {
     tab_label: null,
     brief_path: null,
     promote_deferrals: 0,
+    promoting_at: null,
     legacy: false,
     hook_reported: false,
     consume: true,
@@ -177,6 +178,21 @@ test('endIfRunning leaves a run that already reported alone and returns null', (
   assert.equal(after.state, 'nothing');
   assert.equal(after.reason, 'quiet week');
   assert.throws(() => h.runs.endIfRunning('nope', 'no_report', 'x'), NotFound);
+});
+
+test('claimPromotion: one claim at a time, none once promoted, a stale one taken over', () => {
+  const h = harness();
+  const run = h.started(h.oneOff());
+  assert.equal(h.runs.claimPromotion(run.id), true);
+  assert.equal(h.runs.claimPromotion(run.id), false, 'held');
+  h.clock.now = h.clock.now.plus({ seconds: 301 });
+  assert.equal(h.runs.claimPromotion(run.id), true, 'stale: its holder died');
+  h.runs.releasePromotion(run.id);
+  assert.equal(h.runs.get(run.id).promoting_at, null);
+  assert.equal(h.runs.claimPromotion(run.id), true, 'released');
+  h.runs.markPromoted(run.id);
+  assert.equal(h.runs.get(run.id).promoting_at, null, 'promoting drops the claim');
+  assert.equal(h.runs.claimPromotion(run.id), false, 'already promoted');
 });
 
 test('discard deletes a run that never started anything', () => {

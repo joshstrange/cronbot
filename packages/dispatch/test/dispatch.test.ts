@@ -568,6 +568,38 @@ test('a herdr-app that cannot be resolved leaves the notification without a clic
   assert.deepEqual(h.notes, [{ title: '⏰ ready', message: 'mirror', group: 'mirror' }]);
 });
 
+test('two promotions of one run at once: one claims it and the other touches nothing', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  // As when a report's promote effect (server) and a tick's retry overlap.
+  const outcomes = await Promise.all([promote(run.id, h.ctx), promote(run.id, h.ctx)]);
+  assert.deepEqual([...outcomes].sort(), ['deferred', 'promoted']);
+  assert.equal(h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label').length, 1);
+  assert.equal(h.appCalls().filter((c) => c[2] === 'tab.rename').length, 1);
+  assert.deepEqual(titles(h), ['⏰ ready']);
+  const after = h.ctx.runs.get(run.id);
+  assert.notEqual(after.promoted_at, null);
+  assert.equal(after.promote_deferrals, 0, 'the loser does not count a deferral');
+});
+
+test('a promotion claim is released on deferral and goes stale if its holder died', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  process.env['STUB_HERDR_MODE'] = 'unreachable';
+  assert.equal(await promote(run.id, h.ctx), 'deferred');
+  delete process.env['STUB_HERDR_MODE'];
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+
+  // A claim held by a live promotion blocks; one from a crashed process does not.
+  assert.equal(h.ctx.runs.claimPromotion(run.id), true);
+  assert.equal(await promote(run.id, h.ctx), 'deferred');
+  assert.deepEqual(titles(h), []);
+  h.clock.now = START.plus({ minutes: 10 });
+  assert.equal(await promote(run.id, h.ctx), 'promoted');
+  assert.deepEqual(titles(h), ['⏰ ready']);
+});
+
 test('promote_mints_and_names_a_missing_space_once_per_tick', async () => {
   const h = harness();
   const runs: Run[] = [];

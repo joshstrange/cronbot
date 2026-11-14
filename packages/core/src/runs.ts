@@ -41,6 +41,8 @@ export interface Run {
   brief_path: string | null;
   /** Promotion attempts deferred because the Herdr window was closed. */
   promote_deferrals: number;
+  /** When a process claimed this run's promotion (see `claimPromotion`); null when free. */
+  promoting_at: string | null;
   /** A run synthesised from a claude-reminders `fires[]` entry. */
   legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
@@ -81,6 +83,12 @@ export type Effect = { kind: 'promote' } | { kind: 'kill'; delayMs: typeof KILL_
 export const KILL_DELAY_MS = 1500;
 
 export const UNREPORTED_REASON = 'agent stopped without reporting';
+
+/**
+ * A promotion claim older than this is from a process that died mid-promotion.
+ * Longer than any promotion takes (each Herdr call times out well within it).
+ */
+export const PROMOTION_CLAIM_STALE_SECONDS = 300;
 export const SNOOZE_DROPPED = '(dropped: next scheduled run comes first)';
 
 const OUTCOMES: readonly Report['outcome'][] = ['needs_you', 'nothing', 'snooze', 'if_unreported'];
@@ -206,6 +214,7 @@ export class RunStore {
         tab_label: null,
         brief_path: null,
         promote_deferrals: 0,
+        promoting_at: null,
         legacy: 0,
         hook_reported: 0,
         consume: consume ? 1 : 0,
@@ -316,13 +325,41 @@ export class RunStore {
     this.update(id, { session_id });
   }
 
-  /** Record the first promotion; a repeat keeps the original time. */
+  /** Record the first promotion (and drop the claim); a repeat keeps the original time. */
   markPromoted(id: string): void {
     const now = this.clock();
     transaction(this.db, () => {
       const run = mustRun(this.db, id);
-      if (run.promoted_at === null) patchRun(this.db, run, { promoted_at: instant(now) });
+      const at = run.promoted_at ?? instant(now);
+      patchRun(this.db, run, { promoted_at: at, promoting_at: null });
     });
+  }
+
+  /**
+   * Claim the right to promote an unpromoted run, before any Herdr call: one
+   * conditional UPDATE, so of two processes (the server's report effect and a
+   * tick) exactly one wins. A claim older than PROMOTION_CLAIM_STALE_SECONDS
+   * is a dead holder's and may be taken over. False for the loser.
+   */
+  claimPromotion(id: string): boolean {
+    const now = this.clock();
+    const stale = instant(now.minus({ seconds: PROMOTION_CLAIM_STALE_SECONDS }));
+    return (
+      exec(
+        this.db,
+        this.db
+          .updateTable('runs')
+          .set({ promoting_at: instant(now) })
+          .where('id', '=', id)
+          .where('promoted_at', 'is', null)
+          .where((eb) => eb.or([eb('promoting_at', 'is', null), eb('promoting_at', '<', stale)])),
+      ) === 1
+    );
+  }
+
+  /** Give up a promotion claim (the promotion deferred or failed). */
+  releasePromotion(id: string): void {
+    exec(this.db, this.db.updateTable('runs').set({ promoting_at: null }).where('id', '=', id));
   }
 
   /** One more deferred promotion; the new count. */

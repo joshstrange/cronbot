@@ -116,7 +116,9 @@ async function nameTab(
  *
  * A closed window defers (counted on the run) and degrades after
  * MAX_PROMOTE_DEFERRALS. A space already holding MAX_PROMOTED_PER_SPACE
- * cronbot tabs degrades. Promoting a promoted run does nothing.
+ * cronbot tabs degrades. Promoting a promoted run does nothing, and so does
+ * promoting a run another process has claimed (`deferred`): the claim is
+ * taken before any Herdr call, so a run is never promoted twice.
  */
 export async function promote(
   runId: string,
@@ -125,6 +127,20 @@ export async function promote(
 ): Promise<PromoteOutcome> {
   const run = ctx.runs.get(runId);
   if (run.promoted_at !== null) return 'promoted';
+  if (!ctx.runs.claimPromotion(run.id)) {
+    // Another process is promoting this run right now; it has it.
+    ctx.log(`promote ${run.id}: already being promoted elsewhere`);
+    return 'deferred';
+  }
+  try {
+    return await promoteClaimed(run, ctx, spaces);
+  } finally {
+    // A success has already dropped the claim along with setting promoted_at.
+    ctx.runs.releasePromotion(run.id);
+  }
+}
+
+async function promoteClaimed(run: Run, ctx: Ctx, spaces: SpaceCache): Promise<PromoteOutcome> {
   const job = liveJob(ctx, run.job_id);
   if (job === null) {
     // The user removed the job; there is nobody to show it to.

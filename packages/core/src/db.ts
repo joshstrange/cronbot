@@ -57,6 +57,8 @@ export interface RunsTable {
   hook_reported: number;
   /** 0 or 1: whether this run's outcome may change its job (0 for a test fire). */
   consume: number;
+  /** UTC instant a process claimed this run's promotion; null when nobody holds it. */
+  promoting_at: string | null;
 }
 
 export interface DB {
@@ -130,6 +132,10 @@ export const MIGRATIONS: readonly string[] = [
   // effect of its outcome can be derived from the run alone.
   `
   ALTER TABLE runs ADD COLUMN consume INTEGER NOT NULL DEFAULT 1;
+  `,
+  // 3: the promotion claim, so the server and a tick never promote one run twice.
+  `
+  ALTER TABLE runs ADD COLUMN promoting_at TEXT;
   `,
 ];
 
