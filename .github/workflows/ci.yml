@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run lint
+      - run: npm test
+      - name: Build the publish bundle
+        run: npm run build:publish --workspace apps/cli
+      - name: Check the tarball contents
+        run: |
+          npm pack --workspace apps/cli --dry-run --json > pack.json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const [pack] = JSON.parse(readFileSync("pack.json", "utf8"));
+            const files = pack.files.map((f) => f.path);
+            for (const want of ["dist/main.js", "skills/cronbot/SKILL.md"]) {
+              if (!files.includes(want)) throw new Error(`tarball is missing ${want}`);
+            }
+            const manifest = JSON.parse(readFileSync("apps/cli/package.json", "utf8"));
+            const internal = Object.keys(manifest.dependencies ?? {}).filter((n) => n.startsWith("@cronbot/"));
+            if (internal.length) throw new Error(`runtime dependency on ${internal.join(", ")}`);
+            console.log(`ok: ${files.length} files`);
+          '

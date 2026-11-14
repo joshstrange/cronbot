@@ -20,11 +20,18 @@
     "skills"
   ],
   "scripts": {
-    "test": "node --import tsx --test \"test/**/*.test.ts\""
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "build:publish": "rm -rf dist && tsup"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.8",
+    "better-sqlite3": "^13.2.0",
     "commander": "^15.1.0",
-    "luxon": "^3.7.2"
+    "hono": "^4.13.18",
+    "kysely": "^0.29.9",
+    "luxon": "^3.7.2",
+    "smol-toml": "^1.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cronbot/agents": "*",
@@ -38,5 +45,6 @@
     "@cronbot/testkit": "*",
     "tsup": "^9.0.0",
     "@types/luxon": "^3.7.6"
-  }
+  },
+  "license": "MIT"
 }
