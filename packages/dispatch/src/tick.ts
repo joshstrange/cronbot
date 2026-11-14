@@ -8,6 +8,8 @@ import type { Ctx } from './ctx.js';
 import { degrade } from './degrade.js';
 import {
   agentFor,
+  agentNotFound,
+  agentProgram,
   cwdFor,
   hcNameFor,
   launch,
@@ -270,6 +272,10 @@ async function dryRun(ctx: Ctx, now: DateTime, print: (line: string) => void): P
     }
     if (!trusted) {
       say(`  would DEGRADE ${job.id}: ${cwd} is not trusted by ${agent}`);
+      continue;
+    }
+    if (agentProgram(agent, ctx.config) === null) {
+      say(`  would DEGRADE ${job.id}: ${agentNotFound(agent, ctx.config)}`);
       continue;
     }
     try {

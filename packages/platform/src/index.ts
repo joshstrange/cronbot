@@ -5,7 +5,7 @@ import { darwinPlatform } from './darwin.js';
 import { linuxPlatform } from './linux.js';
 import type { Platform, PlatformDeps } from './types.js';
 
-export { setupPath } from './path.js';
+export { findOnPath, setupPath } from './path.js';
 export type {
   NotifyOptions,
   Platform,

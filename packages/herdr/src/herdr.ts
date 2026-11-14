@@ -135,9 +135,18 @@ export const herdr = {
     await app(['do', `${kind}.rename`, '--id', id, '--name', name]);
   },
 
-  /** argv that shows this terminal in the Herdr window (for a notification's click action). */
-  focusCommand(addr: string): string[] {
-    return [appBin(), 'do', 'agent.focus', '--terminal', addr];
+  /** The herdr-app command as configured (`CRONBOT_HERDR_APP_BIN`, else a bare `herdr-app`). */
+  appCommand(): string {
+    return appBin();
+  },
+
+  /**
+   * argv that shows this terminal in the Herdr window (for a notification's
+   * click action). Pass `app` resolved to an absolute path: the click runs
+   * from a shell whose PATH may not have herdr-app on it.
+   */
+  focusCommand(addr: string, app: string = appBin()): string[] {
+    return [app, 'do', 'agent.focus', '--terminal', addr];
   },
 
   async serverStatus(): Promise<Record<string, unknown>> {

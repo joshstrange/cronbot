@@ -1,5 +1,6 @@
 import { type Job, NotFound, type Run } from '@cronbot/core';
 import { HerdrError } from '@cronbot/herdr';
+import { findOnPath } from '@cronbot/platform';
 import type { Ctx } from './ctx.js';
 import { degrade, notify } from './degrade.js';
 
@@ -171,10 +172,12 @@ export async function promote(
   await nameTab(run, tab, tabName, space, workspace, ctx);
   ctx.runs.markPromoted(run.id);
   ctx.log(`promoted run ${run.id} of ${job.id} into ${workspace} (${address})`);
+  // Without an absolute herdr-app the click would do nothing; a plain banner then.
+  const app = findOnPath(ctx.herdr.appCommand());
   await notify(ctx, {
     title: `${ctx.config.tab_prefix}ready`,
     message: job.label,
-    focusArgv: ctx.herdr.focusCommand(address),
+    ...(app === null ? {} : { focusArgv: ctx.herdr.focusCommand(address, app) }),
     group: job.label,
   });
   return 'promoted';

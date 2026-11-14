@@ -1,5 +1,5 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DateTime } from 'luxon';
 import {
   AGENTS,
@@ -11,7 +11,7 @@ import {
 } from '@cronbot/core';
 import { getAdapter } from '@cronbot/agents';
 import { callJson, herdr } from '@cronbot/herdr';
-import { getPlatform, setupPath } from '@cronbot/platform';
+import { findOnPath, getPlatform, setupPath } from '@cronbot/platform';
 import type { Env } from '../env.js';
 import { cliEntry, shimPath } from './service.js';
 import type { Register } from './types.js';
@@ -19,24 +19,6 @@ import type { Register } from './types.js';
 type Level = 'ok' | 'warn' | 'FAIL';
 
 const STUCK_MINUTES = 30;
-
-function findOnPath(command: string): string | null {
-  const candidates = isAbsolute(command)
-    ? [command]
-    : (process.env['PATH'] ?? '')
-        .split(delimiter)
-        .filter(Boolean)
-        .map((d) => join(d, command));
-  for (const c of candidates) {
-    try {
-      accessSync(c, constants.X_OK);
-      if (statSync(c).isFile()) return c;
-    } catch {
-      // not here
-    }
-  }
-  return null;
-}
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -242,6 +224,7 @@ async function checkHerdr(line: Line): Promise<void> {
 
 function checkAgents(cfg: Config, line: Line): void {
   for (const agent of AGENTS) {
+    // The very resolution the dispatcher does before handing argv to hc.
     const command = cfg.agents[agent].command;
     const found = findOnPath(command);
     if (found) line('ok', `${agent} binary`, found);

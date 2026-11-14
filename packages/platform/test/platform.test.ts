@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { getPlatform, setupPath, type PlatformDeps } from '../src/index.js';
+import { findOnPath, getPlatform, setupPath, type PlatformDeps } from '../src/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const golden = join(here, '..', 'test', 'golden');
@@ -173,6 +182,45 @@ describe('setupPath', () => {
     delete process.env['PATH'];
     setupPath();
     assert.equal(process.env['PATH']!.split(':').length, 8);
+  });
+});
+
+describe('findOnPath', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cronbot-which-')));
+  const a = join(dir, 'a');
+  const b = join(dir, 'b');
+  mkdirSync(a);
+  mkdirSync(b);
+  const tool = (d: string, name: string, mode: number) => {
+    writeFileSync(join(d, name), '#!/bin/sh\n');
+    chmodSync(join(d, name), mode);
+    return join(d, name);
+  };
+  tool(a, 'plain', 0o644);
+  const found = tool(b, 'plain', 0o755);
+  mkdirSync(join(a, 'adir'));
+  const path = `${a}:${b}`;
+
+  test('a bare name resolves to the first executable file on PATH, absolute', () => {
+    assert.equal(findOnPath('plain', path), found, 'a non-executable file is skipped');
+    assert.equal(findOnPath('adir', path), null, 'a directory is not a command');
+    assert.equal(findOnPath('missing', path), null);
+    assert.equal(findOnPath('plain', ''), null);
+  });
+
+  test('an absolute path is taken as is when it is executable', () => {
+    assert.equal(findOnPath(found, ''), found);
+    assert.equal(findOnPath(join(a, 'plain'), path), null);
+  });
+
+  test('defaults to the process PATH', () => {
+    const saved = process.env['PATH'];
+    process.env['PATH'] = path;
+    try {
+      assert.equal(findOnPath('plain'), found);
+    } finally {
+      process.env['PATH'] = saved;
+    }
   });
 });
 

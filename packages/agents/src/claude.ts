@@ -83,7 +83,7 @@ export function claudeAdapter(config: Config): AgentAdapter {
       return {
         argv: [
           ...envPrefix(o.runId),
-          agent.command,
+          o.command ?? agent.command,
           '--permission-mode',
           o.permissionMode,
           ...(agent.allow_bypass ? ['--allow-dangerously-skip-permissions'] : []),

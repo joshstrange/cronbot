@@ -12,6 +12,7 @@ import {
   type Run,
 } from '@cronbot/core';
 import type { AgentAdapter } from '@cronbot/agents';
+import { findOnPath } from '@cronbot/platform';
 import { promptFor, systemPrompt, writeBrief } from './brief.js';
 import type { Ctx } from './ctx.js';
 import { degrade } from './degrade.js';
@@ -120,6 +121,23 @@ function trusted(adapter: AgentAdapter, cwd: string): boolean {
   }
 }
 
+/**
+ * The agent's program as an absolute path, or null. hc starts it from Herdr's
+ * environment, whose PATH (a GUI-launched app's) may lack where it lives.
+ */
+export function agentProgram(agent: AgentName, config: Config): string | null {
+  return findOnPath(config.agents[agent].command);
+}
+
+/** The degrade reason for an agent program that is nowhere on PATH. */
+export function agentNotFound(agent: AgentName, config: Config): string {
+  const command = config.agents[agent].command;
+  return (
+    `agent binary not found: "${command}" is not on PATH; ` +
+    `install ${agent} or set agents.${agent}.command to its absolute path`
+  );
+}
+
 /** The address of a live terminal already holding this tab label (current or legacy labels). */
 async function openTab(tabLabel: string, ctx: Ctx): Promise<string | null> {
   const guards: Record<string, string>[] = [
@@ -152,6 +170,7 @@ export function recordEnd(
  *
  * - An open terminal with the same tab label (or the legacy `remind.tab`) → skipped.
  * - A cwd the job's agent has not trusted → degraded, with the agent's help text.
+ * - An agent program not found on PATH → degraded (never a run that cannot start).
  * - Herdr unreachable → defer (no run is kept as `running`).
  * - Anything else that fails → degraded.
  *
@@ -178,6 +197,8 @@ export async function launch(
   };
 
   if (!trusted(adapter, cwd)) return failed(adapter.untrustedHelp(cwd));
+  const program = agentProgram(agentName, ctx.config);
+  if (program === null) return failed(agentNotFound(agentName, ctx.config));
 
   try {
     const open = await openTab(tabLabel, ctx);
@@ -210,6 +231,7 @@ export async function launch(
       cronbotBin: ctx.cronbotBin,
       runDir: join(paths().runsDir, run.id),
       permissionMode: permissionModeFor(job, ctx.config),
+      command: program,
     });
     const terminal = await ctx.herdr.run({
       name: hcNameFor(job.label, now),

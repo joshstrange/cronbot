@@ -17,6 +17,12 @@ export interface LaunchOptions {
   runDir: string;
   /** The run's effective permission mode: the job's own, else the agent's configured one. */
   permissionMode: string;
+  /**
+   * The agent program as the caller resolved it (an absolute path), used in
+   * place of the configured command. hc starts argv from Herdr's environment,
+   * not the caller's, so a bare name there may not be found.
+   */
+  command?: string;
 }
 
 export interface LaunchResult {

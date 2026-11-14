@@ -205,6 +205,16 @@ describe('claude launch', () => {
     assert.throws(() => a.launch(launchOpts({ permissionMode: 'bypassPermissions' })), Invalid);
   });
 
+  test('a caller-resolved command replaces the configured one in argv, for both agents', () => {
+    for (const agent of ['claude', 'codex'] as const) {
+      const mode = agent === 'claude' ? 'auto' : 'ask';
+      const { argv } = getAdapter(agent, config()).launch(
+        launchOpts({ permissionMode: mode, command: '/opt/test/bin/agent' }),
+      );
+      assert.equal(argv[2], '/opt/test/bin/agent', agent);
+    }
+  });
+
   test('an unknown mode is refused', () => {
     const a = getAdapter('claude', config());
     assert.throws(() => a.launch(launchOpts({ permissionMode: 'approve-for-me' })), Invalid);

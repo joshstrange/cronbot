@@ -9,9 +9,10 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
@@ -64,14 +65,14 @@ interface Harness {
 
 let harnessCount = 0;
 
-function harness(opts: { config?: string } = {}): Harness {
+function harness(opts: { config?: string; claudeCommand?: string } = {}): Harness {
   harnessCount += 1;
   const stubs = useStubs();
   const dir = mkdtempSync(join(testRoot, `dispatch-${harnessCount}-`));
   const configFile = join(dir, 'config.toml');
   writeFileSync(
     configFile,
-    `${opts.config ?? ''}\n[agents.claude]\ncommand = ${JSON.stringify(AGENT_STUB)}\n` +
+    `${opts.config ?? ''}\n[agents.claude]\ncommand = ${JSON.stringify(opts.claudeCommand ?? AGENT_STUB)}\n` +
       `[agents.codex]\ncommand = ${JSON.stringify(AGENT_STUB)}\n`,
   );
   const config = loadConfig(configFile);
@@ -267,6 +268,44 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
   const started = JSON.parse(readFileSync(agentLog, 'utf8').trim()) as Record<string, unknown>;
   assert.equal(started['cronbot_run'], claude.run?.id);
   assert.equal(started['cwd'], h.cwd);
+});
+
+test('the agent command is resolved to an absolute path on the dispatcher PATH', async () => {
+  // A bare command that lives in ~/.local/bin, which only setupPath() adds.
+  const bin = join(testHome, '.local', 'bin');
+  mkdirSync(bin, { recursive: true });
+  const link = join(bin, 'cronbot-test-agent');
+  if (!existsSync(link)) symlinkSync(AGENT_STUB, link);
+  const h = harness({ claudeCommand: 'cronbot-test-agent' });
+  const job = h.due();
+  const saved = process.env['PATH'];
+  // A launchd-like PATH (plus node, which the hc stub runs on).
+  process.env['PATH'] = `${dirname(process.execPath)}:/usr/bin:/bin`;
+  try {
+    const report = await tick(h.ctx);
+    assert.equal(report.dispatched[0]?.outcome, 'running');
+  } finally {
+    process.env['PATH'] = saved;
+  }
+  // hc starts the program with Herdr's own PATH, so argv must never carry a bare name.
+  const argv = agentArgv(h.hcRuns()[0] as string[]);
+  assert.equal(argv[2], link);
+  assert.equal(h.ctx.runs.listForJob(job.id)[0]?.state, 'running');
+});
+
+test('an agent binary that is not on PATH degrades at once, without launching', async () => {
+  const h = harness({ claudeCommand: 'cronbot-no-such-agent' });
+  const job = h.due();
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
+  assert.equal(res.outcome, 'degraded');
+  assert.match(res.detail, /^agent binary not found: "cronbot-no-such-agent" /);
+  assert.equal(res.run?.state, 'degraded');
+  assert.equal(h.hcRuns().length, 0);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  const next = h.due({ text: 'next', label: 'next' });
+  const dry: string[] = [];
+  await tick(h.ctx, { dryRun: true, print: (l) => dry.push(l) });
+  assert.ok(dry.includes(`  would DEGRADE ${next.id}: ${res.detail}`), dry.join('\n'));
 });
 
 test('open_tab_with_same_label_skips', async () => {
@@ -466,9 +505,22 @@ test('promote_labels_terminal_keeps_it_names_tab_and_notifies_with_focus', async
     },
   ]);
 
+  assert.ok(
+    (h.notes[0]?.focusArgv?.[0] ?? '').startsWith('/'),
+    'the click runs an absolute herdr-app',
+  );
+
   // Promoting again changes nothing.
   assert.equal(await promote(run.id, h.ctx), 'promoted');
   assert.equal(h.notes.length, 1);
+});
+
+test('a herdr-app that cannot be resolved leaves the notification without a click action', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  const ctx = { ...h.ctx, herdr: { ...h.ctx.herdr, appCommand: () => 'cronbot-no-such-app' } };
+  assert.equal(await promote(run.id, ctx), 'promoted');
+  assert.deepEqual(h.notes, [{ title: '⏰ ready', message: 'mirror', group: 'mirror' }]);
 });
 
 test('promote_mints_and_names_a_missing_space_once_per_tick', async () => {

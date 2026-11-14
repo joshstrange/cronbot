@@ -167,7 +167,7 @@ export function codexAdapter(config: Config): AgentAdapter {
       return {
         argv: [
           ...envPrefix(o.runId),
-          agent.command,
+          o.command ?? agent.command,
           ...flags,
           ...agent.args,
           '-c',
