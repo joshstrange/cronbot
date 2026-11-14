@@ -3,8 +3,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import type { Job, Run } from '@cronbot/core';
+import { shellQuote } from '@cronbot/agents';
 import type { NotifyOptions } from '@cronbot/platform';
 import type { Ctx } from './ctx.js';
+import { cwdFor } from './cwd.js';
 
 const PUSH_TIMEOUT_MS = 30_000;
 
@@ -62,7 +64,7 @@ function expandHome(path: string): string {
  * The durable trace that survives a dismissed notification: an entry in
  * `config.notes_file`, newest first, inserted under the first `## ` heading.
  */
-function appendNote(job: Job, reason: string, ctx: Ctx): void {
+function appendNote(job: Job, reason: string, resume: string | null, ctx: Ctx): void {
   const file = ctx.config.notes_file;
   if (!file) return;
   const path = expandHome(file);
@@ -70,6 +72,7 @@ function appendNote(job: Job, reason: string, ctx: Ctx): void {
   const entry =
     `- **${stamp}** - ${job.text}\n` +
     `  - due ${job.due}, ${reason}\n` +
+    (resume === null ? '' : `  - resume: \`${resume}\`\n`) +
     `  - \`cd ${job.cwd}\` then \`cronbot show ${job.id}\`\n`;
   try {
     mkdirSync(dirname(path), { recursive: true });
@@ -96,12 +99,37 @@ function appendNote(job: Job, reason: string, ctx: Ctx): void {
 /**
  * Tell the user a job could not be shown: `push_command`, a notification and
  * a `notes_file` entry, whichever are configured, all of them every time.
+ * When the run's agent had started, each one also says how to resume it.
  * Fire once, degrade once: this never retries and never throws. The run's
  * state is the caller's to set.
  */
 export async function degrade(job: Job, run: Run | null, reason: string, ctx: Ctx): Promise<void> {
+  const resume = resumeHint(job, run, ctx);
   ctx.log(`degrade ${job.id}${run ? ` (run ${run.id})` : ''}: ${reason}`);
-  await push(job, reason, ctx);
-  await notify(ctx, { title: `${ctx.config.tab_prefix}job (no tab)`, message: job.text });
-  appendNote(job, reason, ctx);
+  await push(job, resume === null ? reason : `${reason}\nresume: ${resume}`, ctx);
+  await notify(ctx, {
+    title: `${ctx.config.tab_prefix}job (no tab)`,
+    message: resume === null ? job.text : `${job.text}\nresume: ${resume}`,
+  });
+  appendNote(job, reason, resume, ctx);
+}
+
+/**
+ * How to pick up the agent's session by hand, when an agent was started for
+ * this run (a needs-you agent killed by a promotion that gave up is waiting
+ * with its questions). Null when no agent ever started.
+ */
+function resumeHint(job: Job, run: Run | null, ctx: Ctx): string | null {
+  if (run === null || run.terminal === null) return null;
+  if (run.session_id === null) {
+    // Codex reports its session id only with its first turn's notify.
+    return `the session id is not known yet; see cronbot runs ${job.id}`;
+  }
+  try {
+    const command = ctx.agents(run.agent).resumeCommand(run.session_id);
+    return `cd ${shellQuote(cwdFor(job).cwd)} && ${command}`;
+  } catch (e) {
+    ctx.log(`no resume command for run ${run.id}: ${message(e)}`);
+    return null;
+  }
 }

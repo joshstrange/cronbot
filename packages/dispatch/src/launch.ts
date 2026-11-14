@@ -1,5 +1,3 @@
-import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DateTime } from 'luxon';
 import {
@@ -15,6 +13,7 @@ import type { AgentAdapter } from '@cronbot/agents';
 import { findOnPath } from '@cronbot/platform';
 import { promptFor, systemPrompt, writeBrief } from './brief.js';
 import type { Ctx } from './ctx.js';
+import { cwdFor } from './cwd.js';
 import { degrade } from './degrade.js';
 import { closeTerminal, errorText, isTransient, promote, type SpaceCache } from './promote.js';
 
@@ -37,6 +36,8 @@ export interface LaunchOptions {
   /** Shared space ids for the promotions of one tick. */
   spaces?: SpaceCache;
 }
+
+export { cwdFor };
 
 /** The pinned hc name slug length (from the Python source). */
 export const HC_NAME_SLUG = 17;
@@ -90,26 +91,6 @@ export function occurrenceOf(job: Job): string {
   } catch {
     return job.due;
   }
-}
-
-function isDir(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** The directory to start in, falling back to home (with a note for the brief) when it is gone. */
-export function cwdFor(job: Job): { cwd: string; note?: string } {
-  if (job.cwd && isDir(job.cwd)) return { cwd: job.cwd };
-  return {
-    cwd: homedir(),
-    note:
-      `The directory this job was created in (\`${job.cwd}\`) no longer exists, so this ` +
-      'run started in your home directory instead. That may itself be the thing worth ' +
-      'asking about.',
-  };
 }
 
 /** A trust check that cannot tell is not a reason to refuse (the adapters say the same). */

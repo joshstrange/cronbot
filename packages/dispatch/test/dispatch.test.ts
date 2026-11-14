@@ -1111,6 +1111,43 @@ test('degrade pipes the job to push_command, notifies, and writes the notes file
   );
 });
 
+test('a degrade after the agent started carries its resume command everywhere it tells', async () => {
+  const pushed = join(testRoot, 'pushed-resume.jsonl');
+  const notesFile = join(testRoot, 'notes', 'resume.md');
+  const h = harness({
+    config:
+      `push_command = ${JSON.stringify(`cat >> ${pushed}; echo >> ${pushed}`)}\n` +
+      `notes_file = ${JSON.stringify(notesFile)}`,
+  });
+  // A needs-you agent killed because the space was full (R6).
+  const run = await hiddenRun(h, { every: '1w' });
+  applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
+  h.stubs.setLive([
+    { address: 't42', labels: { cronbot: '1' } },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      address: `p${i}`,
+      labels: { cronbot: '1', 'herdr.space': 'spTest' },
+    })),
+  ]);
+  assert.equal(await promote(run.id, h.ctx), 'degraded');
+  const resume = `cd ${h.cwd} && claude --resume ${run.session_id}`;
+  const payload = JSON.parse(readFileSync(pushed, 'utf8').trim()) as { reason: string };
+  assert.ok(payload.reason.includes(resume), payload.reason);
+  assert.ok(h.notes[0]?.message.includes(resume), h.notes[0]?.message);
+  assert.ok(readFileSync(notesFile, 'utf8').includes(`  - resume: \`${resume}\`\n`));
+
+  // Codex learns its session id only from its first notify: point at the runs instead.
+  const codexJob = h.due({ text: 'codex', label: 'codexjob', agent: 'codex' });
+  const codexRun = h.ctx.runs.start(codexJob, codexJob.due, 'codex');
+  h.setRun(codexRun.id, { terminal: 't9' });
+  await degrade(codexJob, h.ctx.runs.get(codexRun.id), 'gave up', h.ctx);
+  assert.ok(h.notes[1]?.message.includes(`cronbot runs ${codexJob.id}`), h.notes[1]?.message);
+
+  // A run whose agent never started has nothing to resume.
+  await degrade(codexJob, null, 'untrusted', h.ctx);
+  assert.equal(h.notes[2]?.message, 'codex');
+});
+
 test('a push_command that fails is logged and degrade still notifies', async () => {
   const h = harness({ config: 'push_command = "exit 3"' });
   await degrade(h.due(), null, 'why', h.ctx);

@@ -5,6 +5,7 @@ import type { AgentAdapter } from './types.js';
 
 export type { AgentAdapter, HookInput, LaunchOptions, LaunchResult, TrustedDir } from './types.js';
 export { CLAUDE_SETTINGS_FILE } from './claude.js';
+export { shellQuote } from './shared.js';
 
 const ADAPTERS: Record<AgentName, (config: Config) => AgentAdapter> = {
   claude: claudeAdapter,
