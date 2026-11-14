@@ -1,0 +1,207 @@
+import { testConfigDir, testHome, testStateDir } from '@cronbot/testkit/env';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, openDb, paths } from '@cronbot/core';
+import { makeCtx, type Ctx } from '@cronbot/dispatch';
+import { getPlatform } from '@cronbot/platform';
+import { createApp, ensureToken, listenAll, type Listening } from '@cronbot/server';
+import { useStubs } from '@cronbot/testkit';
+
+const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
+const AGENT_STUB = fileURLToPath(new URL('../../../packages/testkit/stubs/agent', import.meta.url));
+
+interface Result {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function cli(args: string[], env: Record<string, string | undefined> = {}): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', MAIN, ...args], {
+      env: { ...process.env, CRONBOT_DRY_INSTALL: '1', ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
+    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+    s.on('error', reject);
+  });
+}
+
+const shim = (): string => join(paths().binDir, 'cronbot');
+const serviceFiles = () =>
+  getPlatform().serviceFiles({ nodePath: '', cliPath: '', stateDir: '', env: {} });
+
+let listening: Listening | undefined;
+let ctx: Ctx;
+let cwd: string;
+let port: number;
+
+before(async () => {
+  useStubs();
+  port = await freePort();
+  writeFileSync(
+    join(testConfigDir, 'config.toml'),
+    `[serve]\nport = ${port}\n[agents.claude]\ncommand = "${AGENT_STUB}"\n[agents.codex]\ncommand = "${AGENT_STUB}"\n`,
+  );
+  cwd = join(testHome, 'proj');
+  mkdirSync(cwd);
+  ctx = makeCtx({ config: loadConfig(), db: openDb() });
+});
+
+after(async () => {
+  await listening?.close();
+});
+
+test('install writes the shim, service files and token, prints the commands, and is idempotent', async () => {
+  const r = await cli(['install']);
+  assert.equal(r.code, 0, r.stderr);
+
+  assert.equal(statSync(shim()).mode & 0o777, 0o755);
+  const body = readFileSync(shim(), 'utf8');
+  assert.match(body, /^#!\/bin\/sh\n/);
+  assert.ok(body.includes(`exec "${process.execPath}" "${realpathSync(MAIN)}" "$@"`), body);
+
+  for (const f of serviceFiles()) {
+    const text = readFileSync(f.path, 'utf8');
+    assert.ok(text.includes(process.execPath), f.path);
+    assert.ok(text.includes(realpathSync(MAIN)), f.path);
+    assert.ok(r.stdout.includes(f.path), 'announces each file written');
+  }
+  const token = readFileSync(paths().token, 'utf8').trim();
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.ok(!serviceFiles().some((f) => readFileSync(f.path, 'utf8').includes(token)));
+
+  const commands = getPlatform().installCommands(serviceFiles());
+  assert.match(r.stdout, /dry run: commands are shown, not executed/);
+  for (const c of commands) assert.ok(r.stdout.includes(`$ ${c.join(' ')}\n`), c.join(' '));
+
+  const again = await cli(['install']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(readFileSync(shim(), 'utf8'), body);
+  assert.equal(readFileSync(paths().token, 'utf8').trim(), token);
+});
+
+test('install --alias remind symlinks ~/.local/bin/remind to the shim, and re-running is fine', async () => {
+  for (let i = 0; i < 2; i++) {
+    const r = await cli(['install', '--alias', 'remind']);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  const link = join(testHome, '.local', 'bin', 'remind');
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.equal(readlinkSync(link), shim());
+
+  const bad = await cli(['install', '--alias', 'other']);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /unsupported alias/);
+});
+
+test('doctor passes once everything is in place, one line per check', async () => {
+  await cli(['install']);
+  listening = await listenAll(createApp(ctx, ensureToken()), ['127.0.0.1'], port, {
+    log: () => {},
+  });
+  const r = await cli(['doctor']);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  const lines = r.stdout.trimEnd().split('\n');
+  for (const l of lines) assert.match(l, /^(ok {2}|warn|FAIL) {2}/, l);
+  for (const name of [
+    'config',
+    'database integrity',
+    'timezones',
+    'server',
+    'services installed',
+    'shim',
+    'hc server status',
+    'herdr-app',
+    'claude binary',
+    'codex binary',
+    'stuck runs',
+  ]) {
+    assert.ok(
+      lines.some((l) => l.slice(6).startsWith(name)),
+      `has a ${name} line`,
+    );
+  }
+  assert.ok(!lines.some((l) => l.startsWith('FAIL')), r.stdout);
+});
+
+test('doctor warns on an nvm node path in the shim and on untrusted cwds and stuck runs', async () => {
+  const original = readFileSync(shim(), 'utf8');
+  // The shim's node must exist for the nvm warning to be the finding.
+  const nvmDir = join(testHome, '.nvm', 'versions', 'node', 'v24.0.0', 'bin');
+  mkdirSync(nvmDir, { recursive: true });
+  writeFileSync(join(nvmDir, 'node'), '');
+  writeFileSync(shim(), `#!/bin/sh\nexec "${join(nvmDir, 'node')}" "/x/main.js" "$@"\n`);
+
+  writeFileSync(join(testHome, '.claude.json'), JSON.stringify({ projects: {} }));
+  const { job } = ctx.jobs.create({ text: 'untrusted one', in: '2d', cwd });
+  const run = ctx.runs.start(job, job.due, 'claude');
+  ctx.db.raw
+    .prepare(`update runs set started_at = '2020-01-01T00:00:00Z' where id = ?`)
+    .run(run.id);
+
+  const r = await cli(['doctor']);
+  assert.equal(r.code, 0, r.stdout);
+  assert.match(r.stdout, /warn {2}shim\s.*nvm/);
+  assert.match(r.stdout, /warn {2}claude trusted cwds\s.*untrusted-one/);
+  assert.match(r.stdout, /warn {2}stuck runs\s.*running for over 30 min/);
+  writeFileSync(shim(), original);
+});
+
+test('doctor FAILs and exits 1 on an unresolvable timezone', async () => {
+  const { job } = ctx.jobs.create({ text: 'bad zone', in: '3d', cwd });
+  ctx.db.raw.prepare(`update jobs set tz = 'Not/AZone' where id = ?`).run(job.id);
+  const r = await cli(['doctor']);
+  assert.equal(r.code, 1, r.stdout);
+  assert.match(r.stdout, /FAIL {2}timezones\s.*Not\/AZone/);
+});
+
+test('doctor FAILs when the server is down', async () => {
+  await listening?.close();
+  listening = undefined;
+  const r = await cli(['doctor']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /FAIL {2}server\s/);
+});
+
+test('uninstall removes the service files and the shim but keeps the database and config', async () => {
+  assert.ok(existsSync(paths().db));
+  const r = await cli(['uninstall']);
+  assert.equal(r.code, 0, r.stderr);
+  for (const f of serviceFiles()) assert.equal(existsSync(f.path), false, f.path);
+  assert.equal(existsSync(shim()), false);
+  assert.ok(existsSync(paths().db));
+  assert.ok(existsSync(paths().configFile));
+  assert.ok(existsSync(testStateDir));
+  const again = await cli(['uninstall']);
+  assert.equal(again.code, 0, again.stderr);
+});
