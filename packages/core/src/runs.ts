@@ -217,12 +217,17 @@ export class RunStore {
   /**
    * `end`, but only while the run is still `running`, checked in the same
    * transaction. Null when the run already has an outcome (a report that
-   * landed first wins).
+   * landed first wins). `finishOneOff` as in `end`.
    */
-  endIfRunning(id: string, state: DispatchEnd, reason: string): Run | null {
+  endIfRunning(
+    id: string,
+    state: DispatchEnd,
+    reason: string,
+    opts: { finishOneOff?: boolean } = {},
+  ): Run | null {
     return transaction(this.db, () => {
       if (mustRun(this.db, id).state !== 'running') return null;
-      return this.end(id, state, reason);
+      return this.end(id, state, reason, opts);
     });
   }
 

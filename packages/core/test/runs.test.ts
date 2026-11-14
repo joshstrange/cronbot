@@ -156,6 +156,16 @@ test('endIfRunning ends a running run, finishing a one-off, and returns it', () 
   assert.equal(h.jobs.get(job.id).status, 'done');
 });
 
+test('endIfRunning with finishOneOff false ends the run but leaves the one-off pending', () => {
+  const h = harness();
+  const job = h.oneOff();
+  const run = h.started(job);
+  const ended = h.runs.endIfRunning(run.id, 'degraded', 'space is full', { finishOneOff: false });
+  assert.equal(ended?.state, 'degraded');
+  assert.equal(ended?.reason, 'space is full');
+  assert.equal(h.jobs.get(job.id).status, 'pending');
+});
+
 test('endIfRunning leaves a run that already reported alone and returns null', () => {
   const h = harness();
   const job = h.recurring();

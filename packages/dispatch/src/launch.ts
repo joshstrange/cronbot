@@ -239,7 +239,10 @@ export async function launch(
   ctx.log(`launched ${job.id} as run ${run.id}, hidden (${name} at ${address})`);
   let detail = `run=${run.id} terminal=${address} name=${name}`;
   if (opts.promote) {
-    const promoted = await promote(run.id, ctx, opts.spaces ? { spaces: opts.spaces } : {});
+    const promoted = await promote(run.id, ctx, {
+      ...(opts.spaces ? { spaces: opts.spaces } : {}),
+      finishOneOff: finish,
+    });
     detail += ` promote=${promoted}`;
     if (promoted === 'degraded') {
       return { outcome: 'degraded', run: ctx.runs.get(run.id), detail };

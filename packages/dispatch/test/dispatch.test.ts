@@ -757,6 +757,23 @@ test('fire_without_consume_leaves_job_untouched', async () => {
   assert.deepEqual(h.job(series.id), series);
 });
 
+test('fire_without_consume_whose_promotion_gives_up_leaves_the_one_off_untouched', async () => {
+  const h = harness();
+  const oneOff = h.due();
+  h.stubs.setLive(
+    Array.from({ length: 8 }, (_, i) => ({
+      address: `p${i}`,
+      labels: { cronbot: '1', 'herdr.space': 'spTest' },
+    })),
+  );
+  const res = await fire(oneOff.id, h.ctx);
+  assert.equal(res.outcome, 'degraded');
+  assert.equal(res.run?.state, 'degraded');
+  assert.equal(res.run?.reason, '8 cronbot tabs already open in cronbot');
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(h.job(oneOff.id), oneOff, 'a full space does not finish an unconsumed one-off');
+});
+
 test('fire with consume claims, finalizes like a tick, and releases', async () => {
   const h = harness();
   const series = h.due({ text: 'weekly', label: 'weekly', every: '1w' });
