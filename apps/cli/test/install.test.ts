@@ -8,7 +8,9 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -57,6 +59,14 @@ async function freePort(): Promise<number> {
 }
 
 const shim = (): string => join(paths().binDir, 'cronbot');
+const lstatExists = (p: string): boolean => {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const serviceFiles = () =>
   getPlatform().serviceFiles({ nodePath: '', cliPath: '', stateDir: '', env: {} });
 
@@ -122,6 +132,24 @@ test('install --alias remind symlinks ~/.local/bin/remind to the shim, and re-ru
   const bad = await cli(['install', '--alias', 'other']);
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /unsupported alias/);
+});
+
+test('install --alias never repoints a symlink to another tool, but replaces a dangling one', async () => {
+  const link = join(testHome, '.local', 'bin', 'remind');
+  const other = join(testHome, 'other-remind');
+  writeFileSync(other, '#!/bin/sh\n');
+  rmSync(link, { force: true });
+  symlinkSync(other, link);
+  const r = await cli(['install', '--alias', 'remind']);
+  assert.equal(r.code, 1);
+  assert.ok(r.stderr.includes(`${link} already points at ${other}`), r.stderr);
+  assert.equal(readlinkSync(link), other, 'left alone');
+
+  rmSync(link);
+  symlinkSync(join(testHome, 'gone-remind'), link);
+  const dangling = await cli(['install', '--alias', 'remind']);
+  assert.equal(dangling.code, 0, dangling.stderr);
+  assert.equal(readlinkSync(link), shim());
 });
 
 test('doctor passes once everything is in place, one line per check', async () => {
@@ -202,8 +230,21 @@ test('uninstall removes the service files and the shim but keeps the database an
   assert.ok(existsSync(paths().db));
   assert.ok(existsSync(paths().configFile));
   assert.ok(existsSync(testStateDir));
+  const alias = join(testHome, '.local', 'bin', 'remind');
+  assert.equal(
+    existsSync(alias) || lstatExists(alias),
+    false,
+    'the remind alias went with the shim',
+  );
+  assert.ok(r.stdout.includes(`removed ${alias}`));
+
+  // A remind that is not cronbot's is not uninstall's to remove.
+  const other = join(testHome, 'other-remind');
+  symlinkSync(other, alias);
   const again = await cli(['uninstall']);
   assert.equal(again.code, 0, again.stderr);
+  assert.equal(readlinkSync(alias), other);
+  rmSync(alias);
 });
 
 test('install pins the resolved state and config dirs into the services and the shim', async () => {

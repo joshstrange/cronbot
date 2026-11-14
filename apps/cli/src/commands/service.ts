@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { paths } from '@cronbot/core';
 import type { Env } from '../env.js';
 
@@ -12,6 +13,31 @@ export function isDryInstall(env: Env): boolean {
 /** `<state>/bin/cronbot`: the shim that agents' hooks and briefs run. */
 export function shimPath(): string {
   return join(paths().binDir, 'cronbot');
+}
+
+/** `~/.local/bin/<name>`, where `install --alias` links a second name for the shim. */
+export function aliasPath(name: string): string {
+  return join(homedir(), '.local', 'bin', name);
+}
+
+/**
+ * What is at `link` now: nothing, a symlink to `target` (as written, and
+ * resolved against the link's dir), a dangling symlink, or something else.
+ */
+export function linkState(
+  link: string,
+  target: string,
+): { kind: 'none' | 'ours' | 'dangling' | 'other'; points?: string } {
+  let stat;
+  try {
+    stat = lstatSync(link);
+  } catch {
+    return { kind: 'none' };
+  }
+  if (!stat.isSymbolicLink()) return { kind: 'other' };
+  const points = readlinkSync(link);
+  if (resolve(dirname(link), points) === resolve(target)) return { kind: 'ours', points };
+  return { kind: existsSync(link) ? 'other' : 'dangling', points };
 }
 
 /** The absolute path of the CLI entry that is running (`dist/main.js`, or `src/main.ts` in dev). */

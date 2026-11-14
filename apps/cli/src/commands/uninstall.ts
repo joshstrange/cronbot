@@ -1,13 +1,13 @@
 import { rmSync } from 'node:fs';
 import { getPlatform } from '@cronbot/platform';
-import { runCommands, shimPath } from './service.js';
+import { aliasPath, linkState, runCommands, shimPath } from './service.js';
 import type { Register } from './types.js';
 
 export const uninstall: Register = (program, env) => {
   program
     .command('uninstall')
     .description(
-      'stop the services and remove the service files and shim (keeps the database and config)',
+      'stop the services and remove the service files, shim and remind alias (keeps the database and config)',
     )
     .action(() => {
       const platform = getPlatform();
@@ -17,6 +17,12 @@ export const uninstall: Register = (program, env) => {
       for (const f of files) {
         rmSync(f.path, { force: true });
         env.out(`removed ${f.path}\n`);
+      }
+      // The alias only `install --alias` makes, and only while it is cronbot's.
+      const alias = aliasPath('remind');
+      if (linkState(alias, shimPath()).kind === 'ours') {
+        rmSync(alias);
+        env.out(`removed ${alias}\n`);
       }
       rmSync(shimPath(), { force: true });
       env.out(`removed ${shimPath()}\n`);

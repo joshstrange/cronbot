@@ -1,10 +1,9 @@
-import { chmodSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { paths } from '@cronbot/core';
 import { getPlatform } from '@cronbot/platform';
 import { ensureToken } from '@cronbot/server';
-import { cliEntry, doubleQuote, runCommands, shimPath } from './service.js';
+import { aliasPath, cliEntry, doubleQuote, linkState, runCommands, shimPath } from './service.js';
 import type { Register } from './types.js';
 
 /**
@@ -24,20 +23,21 @@ function writeFile(path: string, contents: string, mode?: number): void {
   if (mode !== undefined) chmodSync(path, mode);
 }
 
-/** Point `link` at `target`, replacing a symlink but never a real file. */
+/**
+ * Point `link` at `target`. Only a link that is already ours or dangling is
+ * replaced: a real file, or a symlink to another tool, is refused by name.
+ */
 function symlinkAlias(link: string, target: string): void {
   mkdirSync(dirname(link), { recursive: true });
-  let stat;
-  try {
-    stat = lstatSync(link);
-  } catch {
-    stat = undefined;
+  const now = linkState(link, target);
+  if (now.kind === 'other') {
+    throw new Error(
+      now.points === undefined
+        ? `${link} exists and is not a symlink; not replacing it`
+        : `${link} already points at ${now.points}; not replacing it`,
+    );
   }
-  if (stat) {
-    if (!stat.isSymbolicLink())
-      throw new Error(`${link} exists and is not a symlink; not replacing it`);
-    rmSync(link);
-  }
+  if (now.kind !== 'none') rmSync(link);
   symlinkSync(target, link);
 }
 
@@ -82,7 +82,7 @@ export const install: Register = (program, env) => {
       }
 
       if (o.alias) {
-        const link = join(homedir(), '.local', 'bin', o.alias);
+        const link = aliasPath(o.alias);
         symlinkAlias(link, shim);
         env.out(`linked ${link} -> ${shim}\n`);
       }
