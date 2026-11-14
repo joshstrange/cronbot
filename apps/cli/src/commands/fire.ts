@@ -1,6 +1,9 @@
 import { makeCtx, fire as fireJob } from '@cronbot/dispatch';
 import type { Register } from './types.js';
 
+// Unlike the other commands, fire runs in-process through @cronbot/dispatch
+// instead of CronbotClient: the server's fire route spawns `cronbot fire <id>
+// --consume`, so a client-based fire would call itself forever.
 export const fire: Register = (program, env) => {
   program
     .command('fire')
