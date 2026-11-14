@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// A herdr-app that answers from a script instead of a window.
+// Pointed at by $CRONBOT_HERDR_APP_BIN in tests.
+//
+//   STUB_HERDR_MODE    "unreachable": no window, exactly as the real one says it -
+//                      plain text on stderr, exit 2, nothing parseable anywhere
+//   STUB_HERDR_SPACES  JSON list of spaces replacing the defaults
+//   STUB_LOG           shared with stub-hc. Calls are appended, and every `hc run`
+//                      or `hc label` already in it that carries herdr.space /
+//                      herdr.tab shows up in `ls` as an adopted tab
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+
+const argv = process.argv.slice(2);
+const logPath = process.env.STUB_LOG;
+
+if (process.env.STUB_HERDR_MODE === 'unreachable') {
+  process.stderr.write('herdr-app: no Herdr window at /nowhere/herdr-app.sock\n');
+  process.exit(2);
+}
+
+const calls = () =>
+  logPath && existsSync(logPath)
+    ? readFileSync(logPath, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : [];
+
+if (logPath) appendFileSync(logPath, JSON.stringify(['herdr-app', ...argv]) + '\n');
+
+function runLabels(args) {
+  const out = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--') break;
+    if (args[i] === '--label' && i + 1 < args.length) {
+      const s = args[i + 1];
+      const eq = s.indexOf('=');
+      out[s.slice(0, eq)] = s.slice(eq + 1);
+    }
+  }
+  return out;
+}
+function kvLabels(args) {
+  const out = {};
+  for (const kv of args) {
+    const eq = kv.indexOf('=');
+    if (eq > 0) out[kv.slice(0, eq)] = kv.slice(eq + 1);
+  }
+  return out;
+}
+
+let out = {};
+if (argv[0] === 'ls') {
+  const spaces = process.env.STUB_HERDR_SPACES
+    ? JSON.parse(process.env.STUB_HERDR_SPACES)
+    : [
+        { id: 'spTest', name: 'cronbot', machine: null, tabs: [] },
+        { id: 'spOther', name: 'other', machine: null, tabs: [] },
+      ];
+  for (const call of calls()) {
+    if (call[0] !== 'hc') continue;
+    let lab = null;
+    let terminal = 't42';
+    if (call[1] === 'run') lab = runLabels(call.slice(2));
+    else if (call[1] === 'label') {
+      lab = kvLabels(call.slice(3));
+      terminal = call[2];
+    }
+    if (!lab || !lab['herdr.space'] || !lab['herdr.tab']) continue;
+    let sp = spaces.find((s) => s.id === lab['herdr.space']);
+    if (!sp) {
+      sp = { id: lab['herdr.space'], name: '~', machine: null, tabs: [] };
+      spaces.push(sp);
+    }
+    sp.tabs.push({ id: lab['herdr.tab'], name: '1', terminals: [{ terminal }] });
+  }
+  out = { spaces };
+} else if (argv[0] === 'do') {
+  out = { ok: true };
+}
+process.stdout.write(JSON.stringify(out));
