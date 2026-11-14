@@ -8,6 +8,14 @@ State (database, token, log, briefs) lives in
 `${XDG_STATE_HOME:-~/.local/state}/cronbot/`. `CRONBOT_CONFIG_DIR` and
 `CRONBOT_STATE_DIR` override both locations.
 
+`cronbot install` pins the two directories it resolved: it writes them as
+`CRONBOT_STATE_DIR` and `CRONBOT_CONFIG_DIR` into the services' environment and
+exports them from the `<state>/bin/cronbot` shim, and every agent is started
+with them too. So the services, the shim and an agent's `cronbot report` all
+use the same token and server, even though launchd, systemd and Herdr never see
+your shell's variables. After changing either location, run `cronbot install`
+again.
+
 ## Keys
 
 ```toml
@@ -16,9 +24,9 @@ default_workspace = "cronbot" # the Herdr space tabs appear in
 tab_prefix = "⏰ "            # prepended to every tab name
 user_name = "Sam"             # optional: what agents call you
 
-# Optional fallbacks, used when a tab cannot be shown (Herdr window closed):
-push_command = "/path/to/notify-me"  # run with the message as its argument
-notes_file = "/path/to/notes.md"     # a line is appended here
+# Optional fallbacks, used when a run cannot be shown (see below):
+push_command = "/path/to/notify-me"  # run by /bin/sh -c, with JSON on stdin
+notes_file = "/path/to/notes.md"     # an entry is inserted here, newest first
 
 [serve]
 port = 7477
@@ -41,6 +49,41 @@ permission_mode = "approve-for-me"
 
 All of these are optional. `default_agent`, the agents' `command` and the
 `serve` port are the ones most people touch.
+
+## Agent commands
+
+Herdr starts each agent from its own environment, whose `PATH` (a GUI app's,
+on macOS) usually lacks where agents are installed. So before every launch the
+dispatcher resolves the agent's `command` to an absolute path, searching its
+`PATH` with `~/.local/bin`, `~/bin`, `/opt/homebrew/bin` and `/usr/local/bin`
+added. A command found nowhere is not launched: the job is degraded at once
+with "agent binary not found". If yours lives elsewhere, set `command` to its
+absolute path. `cronbot doctor` checks the same resolution.
+
+## When a run cannot be shown
+
+A run is degraded when it should be shown but cannot be (the Herdr window
+stays closed, the space is full, its terminal died first). cronbot then uses
+every fallback that is configured, once:
+
+- **`push_command`** runs as `/bin/sh -c '<push_command>'` with one JSON object
+  on stdin: `{"job_id", "text", "cwd", "reason"}`. When the run's agent had
+  started, `reason` ends with a line `resume: cd <dir> && <agent> --resume <id>`
+  (Codex: `codex resume <id>`) so the session can be picked up by hand. The
+  command gets no arguments; read stdin.
+- **A desktop notification**, with the same resume line.
+- **`notes_file`**: an entry is inserted under the file's first `## ` heading
+  (the file and a `## Undelivered` heading are created if missing), newest
+  first:
+
+  ```markdown
+  - **2026-01-02 09:00** - <job text>
+    - due <due>, <reason>
+    - resume: `cd <dir> && claude --resume <id>`
+    - `cd <cwd>` then `cronbot show <job id>`
+  ```
+
+  The `resume` line appears only when the agent had started.
 
 ## Permission modes
 
@@ -65,6 +108,19 @@ looser is refused ("a job may only tighten permissions"). Otherwise anything
 able to create a job could ask for bypass. To run a job looser, change the
 agent's configured mode in `config.toml`; that is deliberately a change only you
 can make.
+
+### Reporting under the stricter modes
+
+A quiet run ends with the agent running `cronbot report nothing`, a shell
+command. So that this needs no approval in Claude's `manual`, `acceptEdits` or
+`dontAsk` modes, each run's own settings file allows exactly that one command
+(`Bash(<cronbot> report:*)`) and nothing else; your own Claude settings are
+never touched. Two cases are not verified yet:
+
+- Claude's `plan` mode may not run shell commands at all, so a `plan` run may
+  be unable to report and end at its stop signal (shown to you) instead.
+- Codex's `read-only` and `ask` sandboxes may block the report's loopback HTTP
+  call; such a run then ends at the 30-minute backstop.
 
 ### A blocked action means the user is needed
 

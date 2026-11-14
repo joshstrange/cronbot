@@ -12,7 +12,14 @@ tick, and at most 6 hidden runs at once) it:
    sees it;
 3. sends no notification.
 
-The agent has `CRONBOT_RUN` set to its run id.
+The agent has `CRONBOT_RUN` set to its run id, and the dispatcher's own
+`CRONBOT_STATE_DIR` and `CRONBOT_CONFIG_DIR`, so its reports reach the right
+server. The agent program is resolved to an absolute path first; one that
+cannot be found degrades the job instead of launching.
+
+If `hc run` times out or answers garbled after the terminal did start, the
+dispatcher finds that terminal by its run label and carries on with it. If
+nothing started, the job is deferred to the next tick and no run is recorded.
 
 ## The agent ends its run
 
@@ -42,12 +49,20 @@ Promoting a run makes it visible: cronbot adds the labels Herdr needs to show a
 tab, waits for the window to adopt the terminal, names the tab
 `<prefix><label>`, and sends a notification that focuses the tab when clicked.
 
-- At most 8 promoted tabs per space. A promotion that cannot happen yet (space
-  full, Herdr window closed) is deferred and retried each tick, up to 30 times.
-- Then it **degrades**: it runs your `push_command`, shows a desktop
-  notification and appends to your `notes_file`, whichever are configured. The
-  hidden terminal is closed, but the notice includes the agent's resume command,
-  so the session is not lost.
+- A promotion that cannot happen yet because the Herdr window is closed is
+  deferred and retried each tick, up to 30 times, then degrades.
+- At most 8 promoted tabs per space. A promotion into a full space degrades at
+  once.
+- A run waiting to be shown whose terminal is gone (Herdr restarted, the
+  machine rebooted) degrades once, since there is nothing left to show.
+- To **degrade** is to run your `push_command`, show a desktop notification and
+  insert an entry in your `notes_file`, whichever are configured (see
+  [configuration.md](configuration.md)). It happens once per run. The hidden
+  terminal is closed, but when the agent had started the notice includes its
+  resume command (`cd <dir> && claude --resume <id>`, or `codex resume <id>`
+  once Codex has reported its session id), so the session is not lost.
+- Only one process promotes a run: the server (after a `needs-you`) and the
+  tick never both show it.
 - Closing a promoted tab is not an outcome. The run keeps its state.
 
 ## Anything that is not a clear "nothing" gets promoted
@@ -89,9 +104,13 @@ Two limits worth knowing, both specific to Codex:
 ## Manual firing and recurrence
 
 - `cronbot fire <id>` promotes at launch: the tab appears immediately, because
-  you are usually testing or want it now. `--quiet` launches it hidden like a
-  scheduled run. `--consume` also counts it as the job's dispatch: it re-arms or
-  finishes the job.
+  you are usually testing or want it now. If the window is closed, later ticks
+  keep trying to show it. `--quiet` launches it hidden like a scheduled run.
+- Without `--consume` a fire is a **test run**: whatever its outcome
+  (`needs-you`, `nothing`, `snooze`, no report, a promotion that gave up), the
+  job is left exactly as it was. The run is recorded with `consume` off.
+- `--consume` counts the fire as the job's dispatch: it re-arms or finishes the
+  job, and the run's outcome applies to the job as a scheduled run's would.
 - A recurring series advances **at dispatch**, from the original due time (never
   from now), whatever the run's outcome.
 - The **pile-up guard** skips a job whose previous occurrence still has an open
