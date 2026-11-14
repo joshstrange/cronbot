@@ -439,6 +439,38 @@ test('hc_name_keeps_a_17_char_slug_and_the_retry_still_fits_32', async () => {
   assert.equal(res.run?.agent_name, 'cron-abcdefghijklmnop-11140900-2');
 });
 
+test('an hc run whose answer is lost after the terminal started adopts that terminal', async () => {
+  const h = harness();
+  process.env['STUB_HC_RUN_GARBLED'] = 'started';
+  const job = h.due();
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
+  assert.equal(res.outcome, 'running');
+  const run = h.ctx.runs.get(res.run?.id as string);
+  assert.equal(run.state, 'running');
+  assert.equal(run.terminal, 't42', 'the orphan is this run, so its reports land on it');
+  assert.equal(run.agent_name, 'cron-mirror-11140900');
+  assert.equal(run.tab_label, '⏰ mirror');
+  assert.ok(run.brief_path);
+  assert.deepEqual(
+    h.stubs.calls().filter((c) => c[1] === 'kill'),
+    [],
+  );
+});
+
+test('an hc run that failed transiently with no terminal leaves no run row, only a deferral', async () => {
+  const h = harness();
+  process.env['STUB_HC_RUN_GARBLED'] = 'lost';
+  const job = h.due();
+  const report = await tick(h.ctx);
+  assert.deepEqual(
+    report.dispatched.map((d) => [d.outcome, d.runId]),
+    [['defer', null]],
+  );
+  assert.deepEqual(h.ctx.runs.listForJob(job.id), [], 'a deferral is a counter, not a run');
+  assert.equal(h.job(job.id).deferrals, 1);
+  assert.equal(h.job(job.id).status, 'pending');
+});
+
 // --- tick: deferral -------------------------------------------------------------
 
 test('hc_unreachable_defers_and_30_deferrals_degrade', async () => {

@@ -179,6 +179,15 @@ test('endIfRunning leaves a run that already reported alone and returns null', (
   assert.throws(() => h.runs.endIfRunning('nope', 'no_report', 'x'), NotFound);
 });
 
+test('discard deletes a run that never started anything', () => {
+  const h = harness();
+  const job = h.oneOff();
+  const run = h.started(job);
+  h.runs.discard(run.id);
+  assert.deepEqual(h.runs.listForJob(job.id), []);
+  assert.throws(() => h.runs.discard(run.id), NotFound);
+});
+
 test('listForJob is newest first; list filters by state and since; running lists open runs', () => {
   const h = harness();
   const a = h.recurring();

@@ -52,7 +52,7 @@ export const herdr = {
   },
 
   /** Live terminals carrying every given label. Answers even when the window is closed. */
-  async terminals(labels: Record<string, string>): Promise<{ address: string }[]> {
+  async terminals(labels: Record<string, string>): Promise<Terminal[]> {
     const res = await hc(['ls', '--json', ...labelArgs(labels)]);
     return Array.isArray(res['terminals']) ? (res['terminals'] as Terminal[]) : [];
   },

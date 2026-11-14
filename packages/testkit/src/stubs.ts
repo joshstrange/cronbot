@@ -7,6 +7,7 @@ const stubsDir = fileURLToPath(new URL('../stubs/', import.meta.url));
 
 export interface LiveTerminal {
   address: string;
+  name?: string;
   labels: Record<string, string>;
 }
 
@@ -33,6 +34,7 @@ export function useStubs(): Stubs {
   process.env['STUB_HC_LIVE_FILE'] = live;
   delete process.env['STUB_HC_LIVE'];
   delete process.env['STUB_HC_NAME_TAKEN'];
+  delete process.env['STUB_HC_RUN_GARBLED'];
   delete process.env['STUB_HERDR_MODE'];
   return {
     calls: () =>

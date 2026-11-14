@@ -151,6 +151,21 @@ async function openTab(tabLabel: string, ctx: Ctx): Promise<string | null> {
   return null;
 }
 
+/** The live terminal hc started for this run, if any, found by its `cronbot.run` label. */
+async function startedTerminal(
+  runId: string,
+  ctx: Ctx,
+): Promise<{ address: string; name: string | null } | null> {
+  try {
+    const hit = (await ctx.herdr.terminals({ cronbot: '1', 'cronbot.run': runId }))[0];
+    if (!hit) return null;
+    return { address: hit.address, name: typeof hit.name === 'string' ? hit.name : null };
+  } catch (e) {
+    ctx.log(`cannot look for run ${runId}'s terminal: ${errorText(e)}`);
+    return null;
+  }
+}
+
 /** Record a dispatch that ended before any agent started. */
 export function recordEnd(
   job: Job,
@@ -171,7 +186,9 @@ export function recordEnd(
  * - An open terminal with the same tab label (or the legacy `remind.tab`) → skipped.
  * - A cwd the job's agent has not trusted → degraded, with the agent's help text.
  * - An agent program not found on PATH → degraded (never a run that cannot start).
- * - Herdr unreachable → defer (no run is kept as `running`).
+ * - Herdr unreachable → defer, and no run is kept. When `hc run` itself fails
+ *   transiently, a terminal it started anyway (found by its `cronbot.run`
+ *   label) is adopted as this run's instead.
  * - Anything else that fails → degraded.
  *
  * Holds no transaction across a Herdr call.
@@ -214,16 +231,16 @@ export async function launch(
 
   const run = ctx.runs.start(job, occurrenceOf(job), agentName, { consume });
   const userName = ctx.config.user_name;
-  let address: string | null = null;
-  let name: string;
+  let brief: string;
+  let started: ReturnType<AgentAdapter['launch']>;
   try {
-    const brief = writeBrief(job, run.id, {
+    brief = writeBrief(job, run.id, {
       now,
       ...(note === undefined ? {} : { cwdNote: note }),
       cronbotBin: ctx.cronbotBin,
       userName,
     });
-    const started = adapter.launch({
+    started = adapter.launch({
       runId: run.id,
       cwd,
       prompt: promptFor(brief),
@@ -236,6 +253,13 @@ export async function launch(
       // server with the same token, whatever environment hc starts it in.
       env: { CRONBOT_STATE_DIR: paths().stateDir, CRONBOT_CONFIG_DIR: paths().configDir },
     });
+  } catch (e) {
+    return failed(errorText(e), run);
+  }
+
+  let address: string;
+  let name: string;
+  try {
     const terminal = await ctx.herdr.run({
       name: hcNameFor(job.label, now),
       retryName: hcNameFor(job.label, now, '-2'),
@@ -251,6 +275,24 @@ export async function launch(
     });
     address = terminal.address;
     name = terminal.name;
+  } catch (e) {
+    if (!isTransient(e)) return failed(errorText(e), run);
+    // The answer was lost (a timeout, output that is not JSON), but the agent
+    // may be running anyway, with this run's id: adopt it, or its reports and
+    // questions land on a run nobody looks at.
+    const orphan = await startedTerminal(run.id, ctx);
+    if (orphan === null) {
+      // Nothing started; the job is deferred, and a deferral is not a run (spec §6).
+      ctx.runs.discard(run.id);
+      return { outcome: 'defer', detail: errorText(e) };
+    }
+    ctx.log(
+      `hc run for ${run.id} failed (${errorText(e)}), but ${orphan.address} started; adopted`,
+    );
+    address = orphan.address;
+    name = orphan.name ?? hcNameFor(job.label, now);
+  }
+  try {
     ctx.runs.setLaunch(run.id, {
       terminal: address,
       agent_name: name,
@@ -259,12 +301,7 @@ export async function launch(
       session_id: started.sessionId,
     });
   } catch (e) {
-    if (address !== null) await closeTerminal(address, ctx);
-    if (isTransient(e)) {
-      // hc went away between the guard and the run. Nothing started; the job is deferred.
-      const ended = ctx.runs.end(run.id, 'failed', `launch deferred: ${errorText(e)}`);
-      return { outcome: 'defer', run: ended, detail: errorText(e) };
-    }
+    await closeTerminal(address, ctx);
     return failed(errorText(e), run);
   }
 

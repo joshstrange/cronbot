@@ -8,6 +8,9 @@
 //   STUB_HC_LIVE        JSON list of live terminals [{"address", "labels"}]
 //   STUB_HC_LIVE_FILE   same, but read from (and `label`/`kill` write back to) a file
 //   STUB_HC_NAME_TAKEN  "1": the first `run` fails with name_taken
+//   STUB_HC_RUN_GARBLED `run` exits 0 with output that is not JSON. "started": the
+//                       terminal did start (it is added to STUB_HC_LIVE_FILE with its
+//                       labels and name); "lost": it did not
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
@@ -58,12 +61,22 @@ if (cmd === 'ls') {
   const hits = loadLive().filter((t) =>
     Object.entries(want).every(([k, v]) => (t.labels || {})[k] === v),
   );
-  out = { hidden_finished: 0, terminals: hits.map((t) => ({ address: t.address, state: 'live' })) };
+  out = {
+    hidden_finished: 0,
+    terminals: hits.map((t) => ({ address: t.address, name: t.name ?? null, state: 'live' })),
+  };
 } else if (cmd === 'run') {
   if (process.env.STUB_HC_NAME_TAKEN === '1' && firstRun) {
     fail('name_taken', 'a live terminal is already named that');
   }
   const name = argv.includes('--name') ? argv[argv.indexOf('--name') + 1] : null;
+  const garbled = process.env.STUB_HC_RUN_GARBLED;
+  if (garbled) {
+    if (garbled === 'started')
+      saveLive([...loadLive(), { address: 't42', name, labels: labelsOf(argv) }]);
+    process.stdout.write('hc: started (output truncated');
+    process.exit(0);
+  }
   out = { address: 't42', name, state: 'live', turn: 0 };
 } else if (cmd === 'label') {
   const live = loadLive();

@@ -241,6 +241,15 @@ export class RunStore {
     });
   }
 
+  /**
+   * Delete a run that never started anything (a launch that was deferred
+   * after its row was written): a deferral is a counter, not a run (spec §6).
+   */
+  discard(id: string): void {
+    const changed = exec(this.db, this.db.deleteFrom('runs').where('id', '=', id));
+    if (changed === 0) throw new NotFound(`no run "${id}"`);
+  }
+
   get(ref: string): Run {
     return getRun(this.db, ref);
   }
