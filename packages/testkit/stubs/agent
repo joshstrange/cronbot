@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// A stand-in for an agent binary (claude or codex) in tests. It records how it
+// was started, then sleeps until it is killed, like an agent waiting on input.
+//
+//   STUB_AGENT_LOG  when set, one JSON line is appended per start:
+//                   {"argv": [...args after the program], "cronbot_run": "<$CRONBOT_RUN or null>", "cwd": "..."}
+//
+// Written to run as either an ES module or CommonJS (it has no extension).
+import('node:fs').then(({ appendFileSync }) => {
+  const log = process.env.STUB_AGENT_LOG;
+  if (log) {
+    const line = {
+      argv: process.argv.slice(2),
+      cronbot_run: process.env.CRONBOT_RUN ?? null,
+      cwd: process.cwd(),
+    };
+    appendFileSync(log, JSON.stringify(line) + '\n');
+  }
+  setInterval(() => {}, 1 << 30);
+});
