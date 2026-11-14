@@ -19,9 +19,11 @@
     "@cronbot/agents": "*",
     "@cronbot/core": "*",
     "@cronbot/herdr": "*",
-    "@cronbot/platform": "*"
+    "@cronbot/platform": "*",
+    "luxon": "^3.7.2"
   },
   "devDependencies": {
-    "@cronbot/testkit": "*"
+    "@cronbot/testkit": "*",
+    "@types/luxon": "^3.7.6"
   }
 }
