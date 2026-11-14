@@ -69,7 +69,8 @@ const jobFields = {
   cwd: z.string(),
   workspace: z.string(),
   status: JobStatusSchema,
-  origin: OriginSchema,
+  /** Null for a job whose creator recorded none. */
+  origin: OriginSchema.nullable(),
   created_at: z.string(),
   claim: ClaimSchema.nullable(),
   deferrals: z.number(),
@@ -110,6 +111,8 @@ export const CreateJobSchema = z.strictObject({
   at: str.optional(),
   in: str.optional(),
   ...writable,
+  /** Where the request came from (the CLI sends its own). Absent: the server records `{ tool: 'http' }`. */
+  origin: OriginSchema.nullable().optional(),
 });
 export type CreateJob = z.infer<typeof CreateJobSchema>;
 

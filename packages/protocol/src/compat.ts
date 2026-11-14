@@ -26,7 +26,7 @@ export const CompatReminderSchema = z.object({
   cwd: z.string(),
   workspace: z.string(),
   status: JobStatusSchema,
-  origin: OriginSchema,
+  origin: OriginSchema.nullable(),
   created_at: z.string(),
   claim: ClaimSchema.nullable(),
   deferrals: z.number(),

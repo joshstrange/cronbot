@@ -154,3 +154,22 @@ test('RunSchema parses a run', () => {
 test('RUN_HEADER', () => {
   assert.equal(RUN_HEADER, 'X-Cronbot-Run');
 });
+
+test('a job with no recorded origin parses, and create may carry one', () => {
+  assert.equal(JobSchema.parse({ ...job, origin: null }).origin, null);
+  const create = CreateJobSchema.parse({
+    text: 'x',
+    in: '1h',
+    cwd: '/home/test',
+    origin: { tool: 'cli', cwd: '/home/test' },
+  });
+  assert.equal(create.origin?.tool, 'cli');
+});
+
+test('ReportSchema accepts if_unreported with a raw hook payload and a session id', () => {
+  const r = ReportSchema.parse({ outcome: 'if_unreported', hook_raw: '{"session_id":"s1"}' });
+  assert.equal(r.outcome, 'if_unreported');
+  assert.equal(r.hook_raw, '{"session_id":"s1"}');
+  assert.ok(ReportSchema.safeParse({ outcome: 'nothing', session_id: 's1' }).success);
+  assert.ok(!ReportSchema.safeParse({ outcome: 'if_unreported', for: '1d' }).success);
+});
