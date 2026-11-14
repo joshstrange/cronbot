@@ -59,6 +59,8 @@ export interface RunsTable {
   consume: number;
   /** UTC instant a process claimed this run's promotion; null when nobody holds it. */
   promoting_at: string | null;
+  /** UTC instant cronbot gave up showing this run and degraded it instead. */
+  gave_up_at: string | null;
 }
 
 export interface DB {
@@ -136,6 +138,10 @@ export const MIGRATIONS: readonly string[] = [
   // 3: the promotion claim, so the server and a tick never promote one run twice.
   `
   ALTER TABLE runs ADD COLUMN promoting_at TEXT;
+  `,
+  // 4: when showing a run was given up for a degrade, so it is degraded once.
+  `
+  ALTER TABLE runs ADD COLUMN gave_up_at TEXT;
   `,
 ];
 

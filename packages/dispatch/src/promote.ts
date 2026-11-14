@@ -64,13 +64,15 @@ function liveJob(ctx: Ctx, id: string): Job | null {
 }
 
 /**
- * Promotion failed for good. The hidden terminal is closed (nobody can see it,
- * and a live one would be promoted again next tick), a still-running run ends
+ * Promotion failed for good. The run is marked given up (so it is never
+ * promoted or degraded again), the hidden terminal is closed, a still-running run ends
  * `degraded` (finishing a one-off only when the run consumes it), and the
  * user is told once.
  */
 async function giveUp(job: Job, run: Run, reason: string, ctx: Ctx): Promise<'degraded'> {
   ctx.log(`promote ${run.id} gave up: ${reason}`);
+  // Marked first: even if the kill below fails, the run never waits again.
+  ctx.runs.markGaveUp(run.id);
   if (run.terminal) await closeTerminal(run.terminal, ctx);
   const ended = ctx.runs.endIfRunning(run.id, 'degraded', reason) ?? ctx.runs.get(run.id);
   await degrade(job, ended, reason, ctx);
@@ -145,6 +147,7 @@ async function promoteClaimed(run: Run, ctx: Ctx, spaces: SpaceCache): Promise<P
   if (job === null) {
     // The user removed the job; there is nobody to show it to.
     ctx.log(`promote ${run.id}: job ${run.job_id} is gone; closing its terminal`);
+    ctx.runs.markGaveUp(run.id);
     if (run.terminal) await closeTerminal(run.terminal, ctx);
     ctx.runs.endIfRunning(run.id, 'degraded', 'job was removed');
     return 'degraded';

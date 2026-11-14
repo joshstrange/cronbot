@@ -21,7 +21,6 @@ import {
 import {
   errorText,
   isTransient,
-  MAX_PROMOTE_DEFERRALS,
   promote,
   type PromoteOutcome,
   type SpaceCache,
@@ -170,9 +169,26 @@ async function backstop(
   if (ended.terminal !== null && live.has(ended.terminal)) {
     return { ...entry, action: await promote(run.id, ctx, { spaces }) };
   }
-  const job = jobOf(ctx, run.job_id);
-  if (job !== null) await degrade(job, ended, `${NO_REPORT_REASON} and its terminal is gone`, ctx);
+  await surfaceDead(ended, `${NO_REPORT_REASON} and its terminal is gone`, ctx);
   return { ...entry, action: 'degraded' };
+}
+
+/**
+ * A run waiting to be shown whose terminal is gone (herdr-core restarted, the
+ * machine rebooted) can never be shown: degrade it once, so it is not silent.
+ */
+async function surfaceDead(run: Run, reason: string, ctx: Ctx): Promise<boolean> {
+  if (!ctx.runs.markGaveUp(run.id)) return false;
+  const job = jobOf(ctx, run.job_id);
+  if (job !== null) await degrade(job, run, reason, ctx);
+  return true;
+}
+
+function deadReason(run: Run): string {
+  if (run.state === 'needs_you') {
+    return `needs you${run.reason ? ` (${run.reason})` : ''}, but its terminal is gone`;
+  }
+  return `${run.reason ?? NO_REPORT_REASON}, and its terminal is gone`;
 }
 
 async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
@@ -182,15 +198,7 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
 
   const cutoff = now.minus({ minutes: RUN_TIMEOUT_MINUTES });
   const overdue = ctx.runs.running().filter((run) => isOlderThan(run, cutoff));
-  const waiting = () =>
-    ctx.runs
-      .list({ state: ['needs_you', 'no_report'], limit: 500 })
-      .filter(
-        (run) =>
-          run.promoted_at === null &&
-          run.terminal !== null &&
-          run.promote_deferrals < MAX_PROMOTE_DEFERRALS,
-      );
+  const waiting = () => ctx.runs.waitingToShow();
   // Only ask hc which terminals live when some run needs the answer.
   let live: Set<string> | null = null;
   if (overdue.length > 0 || waiting().length > 0) {
@@ -210,7 +218,15 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
       report.timedOut.push(res);
     }
     for (const run of waiting()) {
-      if (handled.has(run.id) || !live.has(run.terminal as string)) continue;
+      if (handled.has(run.id)) continue;
+      if (!live.has(run.terminal as string)) {
+        // A still-running one is the backstop's to settle when it times out.
+        if (run.state === 'running') continue;
+        if (await surfaceDead(run, deadReason(run), ctx)) {
+          report.promotions.push({ runId: run.id, outcome: 'degraded' });
+        }
+        continue;
+      }
       report.promotions.push({ runId: run.id, outcome: await promote(run.id, ctx, { spaces }) });
     }
   }

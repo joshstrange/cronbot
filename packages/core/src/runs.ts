@@ -43,6 +43,12 @@ export interface Run {
   promote_deferrals: number;
   /** When a process claimed this run's promotion (see `claimPromotion`); null when free. */
   promoting_at: string | null;
+  /**
+   * When cronbot gave up showing this run (its promotion failed for good, or
+   * its terminal died first) and degraded it instead. Such a run is done
+   * waiting: it is never promoted or degraded again.
+   */
+  gave_up_at: string | null;
   /** A run synthesised from a claude-reminders `fires[]` entry. */
   legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
@@ -215,6 +221,7 @@ export class RunStore {
         brief_path: null,
         promote_deferrals: 0,
         promoting_at: null,
+        gave_up_at: null,
         legacy: 0,
         hook_reported: 0,
         consume: consume ? 1 : 0,
@@ -355,6 +362,50 @@ export class RunStore {
           .where((eb) => eb.or([eb('promoting_at', 'is', null), eb('promoting_at', '<', stale)])),
       ) === 1
     );
+  }
+
+  /**
+   * Record that showing this run was given up for a degrade. True only for
+   * the first caller on an unpromoted run, so the user is told once.
+   */
+  markGaveUp(id: string): boolean {
+    const now = this.clock();
+    return (
+      exec(
+        this.db,
+        this.db
+          .updateTable('runs')
+          .set({ gave_up_at: instant(now) })
+          .where('id', '=', id)
+          .where('promoted_at', 'is', null)
+          .where('gave_up_at', 'is', null),
+      ) === 1
+    );
+  }
+
+  /**
+   * Unpromoted runs still waiting to be shown, oldest first: a needs-you or
+   * no-report outcome, or a run still `running` whose promotion was asked
+   * for and deferred (a fire with the window closed). Not one given up on.
+   */
+  waitingToShow(): Run[] {
+    return all(
+      this.db,
+      this.db
+        .selectFrom('runs')
+        .selectAll()
+        .where('promoted_at', 'is', null)
+        .where('gave_up_at', 'is', null)
+        .where('terminal', 'is not', null)
+        .where((eb) =>
+          eb.or([
+            eb('state', 'in', ['needs_you', 'no_report']),
+            eb.and([eb('state', '=', 'running'), eb('promote_deferrals', '>', 0)]),
+          ]),
+        )
+        .orderBy('started_at', 'asc')
+        .orderBy(sql`rowid`, 'asc'),
+    ).map(toRun);
   }
 
   /** Give up a promotion claim (the promotion deferred or failed). */

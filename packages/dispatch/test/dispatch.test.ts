@@ -747,6 +747,89 @@ test('a report that lands before the backstop wins', async () => {
   assert.equal(h.ctx.runs.get(run.id).state, 'nothing');
 });
 
+// --- runs waiting to be shown ------------------------------------------------------------
+
+test('an unpromoted needs-you run whose terminal died is degraded once, then left alone', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you', reason: 'which branch?' });
+  // Window closed: the promotion defers, then herdr-core restarts and the terminal is gone.
+  process.env['STUB_HERDR_MODE'] = 'unreachable';
+  assert.equal(await promote(run.id, h.ctx), 'deferred');
+  delete process.env['STUB_HERDR_MODE'];
+  h.stubs.setLive([]);
+
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.promotions, [{ runId: run.id, outcome: 'degraded' }]);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'needs_you', 'the outcome stands; only the showing failed');
+  assert.notEqual(after.gave_up_at, null);
+  assert.ok(h.logs.some((l) => l.includes('which branch?') && l.includes('terminal is gone')));
+
+  const again = await tick(h.ctx);
+  assert.deepEqual(again.promotions, []);
+  assert.equal(h.notes.length, 1, 'degraded once');
+});
+
+test('a no_report run whose terminal died after a deferred promotion is degraded once', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.setRun(run.id, { state: 'no_report', ended_at: '2026-11-14T14:31:00Z', promote_deferrals: 3 });
+  await tick(h.ctx);
+  await tick(h.ctx);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.notEqual(h.ctx.runs.get(run.id).gave_up_at, null);
+});
+
+test('a promotion that gave up is never retried, even when its terminal survived the kill', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
+  const full = Array.from({ length: 8 }, (_, i) => ({
+    address: `p${i}`,
+    labels: { cronbot: '1', 'herdr.space': 'spTest' },
+  }));
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }, ...full]);
+  const first = await tick(h.ctx);
+  assert.deepEqual(first.promotions, [{ runId: run.id, outcome: 'degraded' }]);
+  // `hc kill` failed (its errors are swallowed): the terminal is still there.
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }, ...full]);
+  const second = await tick(h.ctx);
+  assert.deepEqual(second.promotions, []);
+  assert.equal(h.notes.length, 1, 'never pushed again');
+});
+
+test('the backstop degrades a dead run once, and the next tick does not degrade it again', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.clock.now = START.plus({ minutes: 31 });
+  await tick(h.ctx);
+  await tick(h.ctx);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.notEqual(h.ctx.runs.get(run.id).gave_up_at, null);
+});
+
+test('a fire whose promotion deferred is promoted by a later tick, while still running', async () => {
+  const h = harness();
+  const job = h.ctx.jobs.create({
+    text: 'later',
+    label: 'later',
+    in: '3d',
+    cwd: h.cwd,
+    tz: ZONE,
+  }).job;
+  process.env['STUB_HERDR_MODE'] = 'unreachable';
+  const res = await fire(job.id, h.ctx);
+  assert.match(res.detail, /promote=deferred/);
+  delete process.env['STUB_HERDR_MODE'];
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.promotions, [{ runId: res.run?.id, outcome: 'promoted' }]);
+  assert.equal(h.ctx.runs.get(res.run?.id as string).state, 'running');
+  assert.deepEqual(titles(h), ['⏰ ready']);
+});
+
 // --- tick: selection, caps and finalizing ---------------------------------------------
 
 test('caps: 3 per tick', async () => {

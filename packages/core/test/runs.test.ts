@@ -108,6 +108,7 @@ test('start records a running run for the occurrence, with every field', () => {
     brief_path: null,
     promote_deferrals: 0,
     promoting_at: null,
+    gave_up_at: null,
     legacy: false,
     hook_reported: false,
     consume: true,
@@ -193,6 +194,28 @@ test('claimPromotion: one claim at a time, none once promoted, a stale one taken
   h.runs.markPromoted(run.id);
   assert.equal(h.runs.get(run.id).promoting_at, null, 'promoting drops the claim');
   assert.equal(h.runs.claimPromotion(run.id), false, 'already promoted');
+});
+
+test('waitingToShow: unpromoted needs-you/no-report runs, and running ones with a deferred promotion', () => {
+  const h = harness();
+  const mk = (fields: Record<string, string | number | null>) => {
+    const run = h.started(h.recurring({ text: `w${JSON.stringify(fields)}` }));
+    h.setRun(run.id, { terminal: 't1', ...fields });
+    return run.id;
+  };
+  const needs = mk({ state: 'needs_you' });
+  const noReport = mk({ state: 'no_report' });
+  const deferredFire = mk({ promote_deferrals: 1 });
+  mk({ state: 'running' }); // hidden, nobody asked to show it
+  mk({ state: 'needs_you', promoted_at: '2026-09-01T14:00:00Z' });
+  mk({ state: 'needs_you', terminal: null });
+  const gaveUp = mk({ state: 'needs_you' });
+  assert.equal(h.runs.markGaveUp(gaveUp), true);
+  assert.equal(h.runs.markGaveUp(gaveUp), false, 'once');
+  assert.deepEqual(
+    h.runs.waitingToShow().map((r) => r.id),
+    [needs, noReport, deferredFire],
+  );
 });
 
 test('discard deletes a run that never started anything', () => {
