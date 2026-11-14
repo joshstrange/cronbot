@@ -1,0 +1,55 @@
+import type { AgentName } from '@cronbot/core';
+
+export interface LaunchOptions {
+  runId: string;
+  /** The directory the agent starts in. The caller (hc run --cwd) sets it; argv does not. */
+  cwd: string;
+  /** The user prompt, passed last in argv. */
+  prompt: string;
+  /** Appended to the agent's own system prompt. */
+  systemPrompt: string;
+  /**
+   * A shell command prefix that runs cronbot, e.g. `"/usr/bin/node" "/opt/cronbot/main.js"`.
+   * Embedded as-is in hook commands, which a shell runs.
+   */
+  cronbotBin: string;
+  /** A per-run directory the adapter may write its own files into. */
+  runDir: string;
+  /** The run's effective permission mode: the job's own, else the agent's configured one. */
+  permissionMode: string;
+}
+
+export interface LaunchResult {
+  /** The full program argv, starting with '/usr/bin/env', 'CRONBOT_RUN=<id>'. */
+  argv: string[];
+  /** The agent session id, when the agent lets it be set up front. */
+  sessionId: string | null;
+}
+
+export interface TrustedDir {
+  path: string;
+  last_used_ms: number | null;
+}
+
+/** What `cronbot report --hook-stdin` learns from an agent's hook or notify payload. */
+export interface HookInput {
+  /** The agent's session id, for `resumeCommand`, when the payload carries one. */
+  sessionId: string | null;
+  /** True when the payload is not about the run's own session and must not be acted on. */
+  ignore: boolean;
+}
+
+export interface AgentAdapter {
+  name: AgentName;
+  /** Read-only. An unreadable agent config gives true: never block on a guess. */
+  isTrusted(cwd: string): boolean;
+  /** Trusted directories that exist, deduped by realpath, most recently used first. */
+  trustedDirs(): TrustedDir[];
+  launch(o: LaunchOptions): LaunchResult;
+  /** 'claude --resume <id>' | 'codex resume <id>' */
+  resumeCommand(sessionId: string): string;
+  /** How to fix an untrusted cwd, for degrade reasons and warnings. */
+  untrustedHelp(cwd: string): string;
+  /** Reads the JSON the agent's stop/waiting signal handed to `report --hook-stdin`. */
+  parseHookInput(raw: string): HookInput;
+}

@@ -1,0 +1,120 @@
+// Claude Code adapter.
+//
+// - Session id: set up front with --session-id, so resume works from launch.
+// - Stop / waiting signals: the `Stop` and `Notification` hooks, from a
+//   per-run settings file passed with --settings. Each runs
+//   `report --if-unreported`, which reads the hook JSON (with `session_id`)
+//   on stdin.
+// - Trust: ~/.claude.json `projects[<path>].hasTrustDialogAccepted`. That
+//   file is Claude Code's live state, rewritten by every running session, so
+//   it is only ever read here.
+import type { Config } from '@cronbot/core';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import {
+  checkMode,
+  envPrefix,
+  isRecord,
+  listTrusted,
+  matchesTrusted,
+  parseJson,
+  reportCommand,
+  shellQuote,
+} from './shared.js';
+import type { AgentAdapter, HookInput, LaunchOptions, LaunchResult, TrustedDir } from './types.js';
+
+export const CLAUDE_SETTINGS_FILE = 'claude-settings.json';
+
+/** `projects` from ~/.claude.json, or null when the file can't be read as JSON. */
+function readProjects(): Record<string, unknown> | null {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!isRecord(doc)) return null;
+  return isRecord(doc.projects) ? doc.projects : {};
+}
+
+function accepted(entry: unknown): entry is Record<string, unknown> {
+  return isRecord(entry) && entry.hasTrustDialogAccepted === true;
+}
+
+export function claudeAdapter(config: Config): AgentAdapter {
+  const agent = config.agents.claude;
+  return {
+    name: 'claude',
+
+    isTrusted(cwd: string): boolean {
+      const projects = readProjects();
+      if (projects === null) return true;
+      return matchesTrusted(cwd, (key) => accepted(projects[key]));
+    },
+
+    trustedDirs(): TrustedDir[] {
+      const projects = readProjects() ?? {};
+      const rows: TrustedDir[] = [];
+      for (const [path, entry] of Object.entries(projects)) {
+        if (!accepted(entry)) continue;
+        const started = entry.lastStartTime;
+        rows.push({
+          path,
+          last_used_ms: typeof started === 'number' && Number.isFinite(started) ? started : null,
+        });
+      }
+      return listTrusted(rows);
+    },
+
+    launch(o: LaunchOptions): LaunchResult {
+      checkMode('claude', o.permissionMode, agent.permission_mode);
+      const hook = [
+        { hooks: [{ type: 'command', command: reportCommand(o.cronbotBin, o.runId) }] },
+      ];
+      const settingsFile = join(o.runDir, CLAUDE_SETTINGS_FILE);
+      mkdirSync(o.runDir, { recursive: true });
+      writeFileSync(
+        settingsFile,
+        `${JSON.stringify({ hooks: { Stop: hook, Notification: hook } }, null, 2)}\n`,
+      );
+      const sessionId = randomUUID();
+      return {
+        argv: [
+          ...envPrefix(o.runId),
+          agent.command,
+          '--permission-mode',
+          o.permissionMode,
+          ...(agent.allow_bypass ? ['--allow-dangerously-skip-permissions'] : []),
+          ...agent.args,
+          '--session-id',
+          sessionId,
+          '--settings',
+          settingsFile,
+          '--append-system-prompt',
+          o.systemPrompt,
+          o.prompt,
+        ],
+        sessionId,
+      };
+    },
+
+    resumeCommand(sessionId: string): string {
+      return `claude --resume ${shellQuote(sessionId)}`;
+    },
+
+    untrustedHelp(cwd: string): string {
+      return (
+        `Claude Code has never run in ${cwd}, so it would open on the folder-trust dialog ` +
+        'instead of the job. Run `claude` there once and accept the dialog.'
+      );
+    },
+
+    parseHookInput(raw: string): HookInput {
+      const payload = parseJson(raw);
+      const id = isRecord(payload) ? payload.session_id : undefined;
+      return { sessionId: typeof id === 'string' && id ? id : null, ignore: false };
+    },
+  };
+}

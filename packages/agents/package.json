@@ -16,7 +16,8 @@
     "test": "node --import tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@cronbot/core": "*"
+    "@cronbot/core": "*",
+    "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@cronbot/testkit": "*"
