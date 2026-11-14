@@ -174,7 +174,7 @@ export function parseAt(s: string, opts: { now: DateTime; zone: string }): DateT
 }
 
 export function naive(dt: DateTime): string {
-  return dt.toFormat(NAIVE_FORMAT);
+  return dt.setLocale('en-US').toFormat(NAIVE_FORMAT);
 }
 
 /** Wall clock + zone -> an instant, computed only at comparison time. */
@@ -186,7 +186,7 @@ export function resolve(due: string, tz: string): DateTime {
 }
 
 export function human(dt: DateTime): string {
-  return dt.toFormat("ccc LLL d 'at' h:mma").replace('AM', 'am').replace('PM', 'pm');
+  return dt.setLocale('en-US').toFormat("ccc LLL d 'at' h:mma").replace('AM', 'am').replace('PM', 'pm');
 }
 
 export function relative(dt: DateTime, ref: DateTime): string {
