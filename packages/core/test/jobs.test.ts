@@ -739,3 +739,78 @@ test('a trust check that throws is treated as trusted, after the job is saved', 
   assert.deepEqual(res.warnings, []);
   assert.equal(h.store.get(res.job.id).id, res.job.id);
 });
+
+// --- finalizing a dispatch -------------------------------------------------------
+
+test('finalizeDispatch: a defer counts up and reports exhaustion at 30, which finishes it as degraded', () => {
+  const h = harness();
+  const job = h.add('one off');
+  const now = h.clock.now.plus({ days: 4 });
+  let res = h.store.finalizeDispatch(job.id, 'defer', now);
+  assert.equal(res.exhausted, false);
+  assert.equal(res.job?.deferrals, 1);
+  assert.equal(res.job?.status, 'pending');
+  h.set(job.id, { deferrals: 29 });
+  res = h.store.finalizeDispatch(job.id, 'defer', now);
+  assert.equal(res.exhausted, true);
+  assert.equal(res.job?.deferrals, 0);
+  assert.equal(res.job?.status, 'done');
+});
+
+test('finalizeDispatch: a one-off stays pending only while its run is running', () => {
+  const h = harness();
+  const now = h.clock.now.plus({ days: 4 });
+  for (const [outcome, status] of [
+    ['running', 'pending'],
+    ['skipped', 'done'],
+    ['degraded', 'done'],
+  ] as const) {
+    const job = h.add(`one off ${outcome}`);
+    h.set(job.id, { deferrals: 3 });
+    const res = h.store.finalizeDispatch(job.id, outcome, now);
+    assert.equal(res.job?.status, status, outcome);
+    assert.equal(res.job?.deferrals, 0, outcome);
+  }
+});
+
+test('finalizeDispatch: a series advances from the original due past now, keeping the time of day', () => {
+  const h = harness();
+  const job = h.add('weekly', { every: '1w' });
+  h.set(job.id, { due: '2026-07-20T09:30:00' });
+  const now = DateTime.fromISO('2026-09-01T10:00:00', { zone: ZONE });
+  const res = h.store.finalizeDispatch(job.id, 'running', now);
+  assert.equal(res.job?.due, '2026-09-07T09:30:00');
+  assert.equal(res.job?.status, 'pending');
+});
+
+test('finalizeDispatch: a series past its until is done; a due retry is cleared, a future one kept', () => {
+  const h = harness();
+  const now = DateTime.fromISO('2026-09-01T10:00:00', { zone: ZONE });
+  const ending = h.add('ending', { every: '1w', until: '2026-09-05' });
+  h.set(ending.id, { due: '2026-09-01T09:00:00' });
+  assert.equal(h.store.finalizeDispatch(ending.id, 'running', now).job?.status, 'done');
+
+  const retried = h.add('retried', { every: '1w' });
+  h.set(retried.id, { due: '2026-09-03T09:00:00', retry_due: '2026-09-01T08:00:00' });
+  let job = h.store.finalizeDispatch(retried.id, 'running', now).job;
+  assert.equal(job?.due, '2026-09-03T09:00:00');
+  assert.equal(job?.retry_due, null);
+
+  h.set(retried.id, { retry_due: '2026-09-02T08:00:00' });
+  job = h.store.finalizeDispatch(retried.id, 'running', now).job;
+  assert.equal(job?.retry_due, '2026-09-02T08:00:00');
+});
+
+test('finalizeDispatch: a tombstoned or missing job is left alone', () => {
+  const h = harness();
+  const job = h.add('gone');
+  h.store.remove(job.id);
+  assert.deepEqual(h.store.finalizeDispatch(job.id, 'skipped', h.clock.now), {
+    job: null,
+    exhausted: false,
+  });
+  assert.deepEqual(h.store.finalizeDispatch('j-nope', 'skipped', h.clock.now), {
+    job: null,
+    exhausted: false,
+  });
+});

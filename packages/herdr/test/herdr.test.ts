@@ -96,9 +96,9 @@ const runArgs = {
   rm: true,
 };
 
-test('run builds the hc argv and returns the address', async () => {
+test('run builds the hc argv and returns the address and name', async () => {
   const stubs = useStubs();
-  assert.deepEqual(await herdr.run(runArgs), { address: 't42' });
+  assert.deepEqual(await herdr.run(runArgs), { address: 't42', name: 'cb-job' });
   assert.deepEqual(stubs.calls(), [
     [
       'hc',
@@ -123,15 +123,32 @@ test('run builds the hc argv and returns the address', async () => {
   ]);
 });
 
-test('run retries once with -2 on name_taken', async () => {
+test('run retries once with -2 on name_taken, and says which name it used', async () => {
   const stubs = useStubs();
   process.env['STUB_HC_NAME_TAKEN'] = '1';
-  assert.deepEqual(await herdr.run({ ...runArgs, rm: false }), { address: 't42' });
+  assert.deepEqual(await herdr.run({ ...runArgs, rm: false }), {
+    address: 't42',
+    name: 'cb-job-2',
+  });
   const runs = stubs.calls().filter((c) => c[1] === 'run');
   assert.equal(runs.length, 2);
   assert.equal(runs[0]?.[runs[0].indexOf('--name') + 1], 'cb-job');
   assert.equal(runs[1]?.[runs[1].indexOf('--name') + 1], 'cb-job-2');
   assert.ok(!runs[0]?.includes('--rm'));
+});
+
+test('run uses the caller retryName on name_taken when given', async () => {
+  const stubs = useStubs();
+  process.env['STUB_HC_NAME_TAKEN'] = '1';
+  assert.deepEqual(await herdr.run({ ...runArgs, retryName: 'cb-jo-2' }), {
+    address: 't42',
+    name: 'cb-jo-2',
+  });
+  const names = stubs
+    .calls()
+    .filter((c) => c[1] === 'run')
+    .map((c) => c[c.indexOf('--name') + 1]);
+  assert.deepEqual(names, ['cb-job', 'cb-jo-2']);
 });
 
 test('terminals passes every label as --label k=v', async () => {

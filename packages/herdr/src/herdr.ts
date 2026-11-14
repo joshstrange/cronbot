@@ -57,13 +57,18 @@ export const herdr = {
     return Array.isArray(res['terminals']) ? (res['terminals'] as Terminal[]) : [];
   },
 
+  /**
+   * On name_taken, retries once as `retryName` (default `<name>-2`); a caller
+   * whose names run near hc's 32-char limit passes a retry name that fits.
+   */
   async run(args: {
     name: string;
+    retryName?: string;
     cwd: string;
     labels: Record<string, string>;
     argv: string[];
     rm: boolean;
-  }): Promise<{ address: string }> {
+  }): Promise<{ address: string; name: string }> {
     const build = (name: string): string[] => [
       'run',
       '--bg',
@@ -79,18 +84,20 @@ export const herdr = {
       '--',
       ...args.argv,
     ];
+    let name = args.name;
     let res: Record<string, unknown>;
     try {
-      res = await hc(build(args.name));
+      res = await hc(build(name));
     } catch (e) {
       if (!(e instanceof HerdrError) || e.code !== 'name_taken') throw e;
-      res = await hc(build(`${args.name}-2`));
+      name = args.retryName ?? `${args.name}-2`;
+      res = await hc(build(name));
     }
     const address = res['address'];
     if (typeof address !== 'string' || !address) {
       throw new HerdrError(`no address in hc run response: ${JSON.stringify(res)}`, 'no_address');
     }
-    return { address };
+    return { address, name };
   },
 
   async label(addr: string, labels: Record<string, string>): Promise<void> {
