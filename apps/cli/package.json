@@ -23,7 +23,8 @@
     "test": "node --import tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "luxon": "^3.7.2"
   },
   "devDependencies": {
     "@cronbot/agents": "*",
@@ -35,6 +36,7 @@
     "@cronbot/protocol": "*",
     "@cronbot/server": "*",
     "@cronbot/testkit": "*",
-    "tsup": "^9.0.0"
+    "tsup": "^9.0.0",
+    "@types/luxon": "^3.7.6"
   }
 }
