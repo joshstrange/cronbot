@@ -57,8 +57,13 @@ export const herdr = {
     return Array.isArray(res['terminals']) ? (res['terminals'] as Terminal[]) : [];
   },
 
+  /**
+   * On name_taken, retries once as `retryName` (default `<name>-2`); a caller
+   * whose names run near hc's 32-char limit passes a retry name that fits.
+   */
   async run(args: {
     name: string;
+    retryName?: string;
     cwd: string;
     labels: Record<string, string>;
     argv: string[];
@@ -85,7 +90,7 @@ export const herdr = {
       res = await hc(build(name));
     } catch (e) {
       if (!(e instanceof HerdrError) || e.code !== 'name_taken') throw e;
-      name = `${args.name}-2`;
+      name = args.retryName ?? `${args.name}-2`;
       res = await hc(build(name));
     }
     const address = res['address'];

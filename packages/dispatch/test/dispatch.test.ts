@@ -355,7 +355,24 @@ test('free_text_label_becomes_a_valid_hc_name', async () => {
   assert.match(name, /^cron-[a-z0-9_-]+-11140900$/);
   assert.match(`${name}-2`, NAME_RE, 'even the name_taken retry fits');
   assert.equal(hcNameFor('!!!', START), 'cron-x-11140900');
-  assert.match(`${hcNameFor('a'.repeat(40), START)}-2`, NAME_RE);
+  assert.match(hcNameFor('a'.repeat(40), START, '-2'), NAME_RE);
+});
+
+test('hc_name_keeps_a_17_char_slug_and_the_retry_still_fits_32', async () => {
+  const label = 'abcdefghijklmnopqrstuvwxyz';
+  assert.equal(hcNameFor(label, START), 'cron-abcdefghijklmnopq-11140900');
+  assert.equal(hcNameFor(label, START, '-2'), 'cron-abcdefghijklmnop-11140900-2');
+  assert.equal(hcNameFor(label, START, '-2').length, 32);
+  assert.equal(hcNameFor('mirror', START, '-2'), 'cron-mirror-11140900-2');
+
+  const h = harness();
+  process.env['STUB_HC_NAME_TAKEN'] = '1';
+  const res = await launch(h.due({ label }), START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  const names = h.hcRuns().map((c) => argOf(c, '--name'));
+  assert.deepEqual(names, ['cron-abcdefghijklmnopq-11140900', 'cron-abcdefghijklmnop-11140900-2']);
+  for (const n of names) assert.match(n as string, NAME_RE);
+  assert.equal(res.run?.agent_name, 'cron-abcdefghijklmnop-11140900-2');
 });
 
 // --- tick: deferral -------------------------------------------------------------

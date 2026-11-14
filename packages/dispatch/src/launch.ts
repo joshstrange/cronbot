@@ -36,11 +36,11 @@ export interface LaunchOptions {
   spaces?: SpaceCache;
 }
 
-/**
- * hc terminal names are 1-32 of [a-z0-9_-]. `cron-` + slug + `-MMDDHHmm` is
- * 14 + the slug, and a `-2` retry on name_taken adds 2, so the slug gets 16.
- */
-export const HC_NAME_SLUG = 16;
+/** The pinned hc name slug length (from the Python source). */
+export const HC_NAME_SLUG = 17;
+
+/** hc terminal names are 1-32 chars of [a-z0-9_-]. */
+export const HC_NAME_MAX = 32;
 
 export function agentFor(job: Job, config: Config): AgentName {
   return job.agent ?? config.default_agent;
@@ -62,15 +62,22 @@ export function tabLabelFor(job: Job, now: DateTime, config: Config): string {
   return job.every ? `${base} ${now.toFormat('MMdd')}` : base;
 }
 
-/** `cron-<slug>-<MMDDHHmm>`, with a free-text label folded into hc's alphabet. */
-export function hcNameFor(label: string, now: DateTime): string {
+/**
+ * `cron-<slug>-<MMDDHHmm><suffix>`, with a free-text label folded into hc's
+ * alphabet. The slug is at most 17 chars, so the plain name is at most 31. The
+ * name_taken retry passes `suffix` `-2`, and the slug gives up whatever the
+ * suffix would push past hc's 32-char limit (one char at most).
+ */
+export function hcNameFor(label: string, now: DateTime, suffix = ''): string {
+  const stamp = `-${now.toFormat('MMddHHmm')}${suffix}`;
+  const room = Math.min(HC_NAME_SLUG, HC_NAME_MAX - 'cron-'.length - stamp.length);
   const slug =
     label
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, '-')
-      .slice(0, HC_NAME_SLUG)
+      .slice(0, room)
       .replace(/^-+|-+$/g, '') || 'x';
-  return `cron-${slug}-${now.toFormat('MMddHHmm')}`;
+  return `cron-${slug}${stamp}`;
 }
 
 /** The due wall clock this dispatch is for: the earlier of the series due and `retry_due`. */
@@ -205,6 +212,7 @@ export async function launch(
     });
     const terminal = await ctx.herdr.run({
       name: hcNameFor(job.label, now),
+      retryName: hcNameFor(job.label, now, '-2'),
       cwd,
       labels: {
         cronbot: '1',

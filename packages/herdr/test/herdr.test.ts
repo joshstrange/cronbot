@@ -137,6 +137,20 @@ test('run retries once with -2 on name_taken, and says which name it used', asyn
   assert.ok(!runs[0]?.includes('--rm'));
 });
 
+test('run uses the caller retryName on name_taken when given', async () => {
+  const stubs = useStubs();
+  process.env['STUB_HC_NAME_TAKEN'] = '1';
+  assert.deepEqual(await herdr.run({ ...runArgs, retryName: 'cb-jo-2' }), {
+    address: 't42',
+    name: 'cb-jo-2',
+  });
+  const names = stubs
+    .calls()
+    .filter((c) => c[1] === 'run')
+    .map((c) => c[c.indexOf('--name') + 1]);
+  assert.deepEqual(names, ['cb-job', 'cb-jo-2']);
+});
+
 test('terminals passes every label as --label k=v', async () => {
   const stubs = useStubs();
   stubs.setLive([
