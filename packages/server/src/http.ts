@@ -1,6 +1,7 @@
 // Request plumbing shared by every route: the error type the app maps onto a
 // status, the JSON body reader, and schema validation with messages that name
-// the offending field.
+// the offending field. It sits apart from app.ts because app.ts imports the
+// routes, and the routes and app.ts both need these.
 import type { Context, Hono, Handler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { RUN_HEADER } from '@cronbot/protocol';

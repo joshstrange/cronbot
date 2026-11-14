@@ -72,7 +72,7 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
       const { job, warnings } = ctx.jobs.create({
         ...input,
         cwd: input.cwd,
-        origin: input.origin === undefined ? { tool: 'http' } : input.origin,
+        origin: input.origin ?? { tool: 'http' },
       });
       return c.json(reply(job, warnings), 201);
     },

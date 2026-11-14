@@ -269,6 +269,13 @@ test('create records the origin the caller sends', async () => {
   assert.deepEqual(job.origin, origin);
 });
 
+test('create refuses a null origin (only legacy records lack one)', async () => {
+  const h = harness();
+  const body = { text: 'x', in: '1h', cwd: h.cwd, origin: null };
+  const err = fails(await call(h, 'POST', '/v1/jobs', { body }), 400, 'bad_request');
+  assert.match(err.message, /origin/);
+});
+
 test('list ?all=1 includes done jobs', async () => {
   const h = harness();
   const a = await make(h, { text: 'one' });

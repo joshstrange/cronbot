@@ -164,6 +164,8 @@ test('a job with no recorded origin parses, and create may carry one', () => {
     origin: { tool: 'cli', cwd: '/home/test' },
   });
   assert.equal(create.origin?.tool, 'cli');
+  const nullOrigin = { text: 'x', in: '1h', cwd: '/home/test', origin: null };
+  assert.ok(!CreateJobSchema.safeParse(nullOrigin).success, 'a creator always has an origin');
 });
 
 test('ReportSchema accepts if_unreported with a raw hook payload and a session id', () => {

@@ -149,6 +149,8 @@ export async function listenAll(
  */
 export async function serve(ctx: Ctx): Promise<void> {
   const token = ensureToken();
+  // As claude-reminders' server did: a hand-edited short token is refused
+  // rather than served. ensureToken writes 64 hex chars.
   if (token.length < 32) {
     process.stderr.write(
       `cronbot serve: the token in ${paths().token} is too short; ` +
