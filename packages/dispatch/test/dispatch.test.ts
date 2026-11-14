@@ -228,9 +228,16 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
   // agent null → config.default_agent (codex), at its configured mode.
   const codex = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
   const codexArgv = agentArgv(h.hcRuns()[0] as string[]);
-  assert.deepEqual(codexArgv.slice(0, 4), [
+  // The run id, and the dirs this dispatcher resolved, so the agent's `report`
+  // reaches this instance's server with its token whatever env hc starts it in.
+  const pinned = [
+    `CRONBOT_STATE_DIR=${paths().stateDir}`,
+    `CRONBOT_CONFIG_DIR=${paths().configDir}`,
+  ];
+  assert.deepEqual(codexArgv.slice(0, 6), [
     '/usr/bin/env',
     `CRONBOT_RUN=${codex.run?.id}`,
+    ...pinned,
     AGENT_STUB,
     '--approve-for-me',
   ]);
@@ -244,9 +251,10 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
     { promote: false, consume: true },
   );
   const claudeArgv = agentArgv(h.hcRuns()[1] as string[]);
-  assert.deepEqual(claudeArgv.slice(0, 5), [
+  assert.deepEqual(claudeArgv.slice(0, 7), [
     '/usr/bin/env',
     `CRONBOT_RUN=${claude.run?.id}`,
+    ...pinned,
     AGENT_STUB,
     '--permission-mode',
     'plan',
@@ -255,9 +263,12 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
 
   // The argv really starts the agent, with the run id in its environment.
   const agentLog = join(h.dir, 'agent.jsonl');
+  const herdrEnv: NodeJS.ProcessEnv = { ...process.env, STUB_AGENT_LOG: agentLog };
+  delete herdrEnv['CRONBOT_STATE_DIR'];
+  delete herdrEnv['CRONBOT_CONFIG_DIR'];
   const child = spawn(claudeArgv[0] as string, claudeArgv.slice(1), {
     cwd: h.cwd,
-    env: { ...process.env, STUB_AGENT_LOG: agentLog },
+    env: herdrEnv,
     stdio: 'ignore',
   });
   try {
@@ -267,6 +278,8 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
   }
   const started = JSON.parse(readFileSync(agentLog, 'utf8').trim()) as Record<string, unknown>;
   assert.equal(started['cronbot_run'], claude.run?.id);
+  assert.equal(started['state_dir'], paths().stateDir);
+  assert.equal(started['config_dir'], paths().configDir);
   assert.equal(started['cwd'], h.cwd);
 });
 
@@ -289,7 +302,7 @@ test('the agent command is resolved to an absolute path on the dispatcher PATH',
   }
   // hc starts the program with Herdr's own PATH, so argv must never carry a bare name.
   const argv = agentArgv(h.hcRuns()[0] as string[]);
-  assert.equal(argv[2], link);
+  assert.equal(argv[4], link);
   assert.equal(h.ctx.runs.listForJob(job.id)[0]?.state, 'running');
 });
 

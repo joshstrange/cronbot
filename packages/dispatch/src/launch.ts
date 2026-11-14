@@ -232,6 +232,9 @@ export async function launch(
       runDir: join(paths().runsDir, run.id),
       permissionMode: permissionModeFor(job, ctx.config),
       command: program,
+      // The dirs this dispatcher uses, so the agent's report reaches the same
+      // server with the same token, whatever environment hc starts it in.
+      env: { CRONBOT_STATE_DIR: paths().stateDir, CRONBOT_CONFIG_DIR: paths().configDir },
     });
     const terminal = await ctx.herdr.run({
       name: hcNameFor(job.label, now),

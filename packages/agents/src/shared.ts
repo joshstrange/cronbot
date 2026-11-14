@@ -8,9 +8,17 @@ export function shellQuote(word: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
-/** The start of every agent argv: the run id in the environment. */
-export function envPrefix(runId: string): string[] {
-  return ['/usr/bin/env', `CRONBOT_RUN=${runId}`];
+/**
+ * The start of every agent argv: the run id, then any `env` the caller pins,
+ * in the environment. hc starts the program from Herdr's environment, so
+ * nothing of the caller's own environment reaches the agent otherwise.
+ */
+export function envPrefix(runId: string, env: Record<string, string> = {}): string[] {
+  return [
+    '/usr/bin/env',
+    `CRONBOT_RUN=${runId}`,
+    ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
+  ];
 }
 
 /** The shell command an agent's stop / waiting signal runs. Its payload arrives on stdin. */

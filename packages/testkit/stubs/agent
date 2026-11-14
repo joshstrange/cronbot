@@ -3,7 +3,9 @@
 // was started, then sleeps until it is killed, like an agent waiting on input.
 //
 //   STUB_AGENT_LOG  when set, one JSON line is appended per start:
-//                   {"argv": [...args after the program], "cronbot_run": "<$CRONBOT_RUN or null>", "cwd": "..."}
+//                   {"argv": [...args after the program], "cronbot_run": "<$CRONBOT_RUN or null>",
+//                    "state_dir": "<$CRONBOT_STATE_DIR or null>", "config_dir": "<$CRONBOT_CONFIG_DIR or null>",
+//                    "cwd": "..."}
 //
 // Written to run as either an ES module or CommonJS (it has no extension).
 import('node:fs').then(({ appendFileSync }) => {
@@ -12,6 +14,8 @@ import('node:fs').then(({ appendFileSync }) => {
     const line = {
       argv: process.argv.slice(2),
       cronbot_run: process.env.CRONBOT_RUN ?? null,
+      state_dir: process.env.CRONBOT_STATE_DIR ?? null,
+      config_dir: process.env.CRONBOT_CONFIG_DIR ?? null,
       cwd: process.cwd(),
     };
     appendFileSync(log, JSON.stringify(line) + '\n');

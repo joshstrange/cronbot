@@ -1,6 +1,6 @@
 import { testConfigDir, testHome, testStateDir } from '@cronbot/testkit/env';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
@@ -204,4 +204,34 @@ test('uninstall removes the service files and the shim but keeps the database an
   assert.ok(existsSync(testStateDir));
   const again = await cli(['uninstall']);
   assert.equal(again.code, 0, again.stderr);
+});
+
+test('install pins the resolved state and config dirs into the services and the shim', async () => {
+  // XDG dirs from the installing shell; launchd and hc never see those variables.
+  const xdg = join(testHome, 'xdg');
+  const state = join(xdg, 'state', 'cronbot');
+  const config = join(xdg, 'config', 'cronbot');
+  const r = await cli(['install'], {
+    CRONBOT_STATE_DIR: undefined,
+    CRONBOT_CONFIG_DIR: undefined,
+    XDG_STATE_HOME: join(xdg, 'state'),
+    XDG_CONFIG_HOME: join(xdg, 'config'),
+  });
+  assert.equal(r.code, 0, r.stderr);
+  for (const f of serviceFiles()) {
+    const text = readFileSync(f.path, 'utf8');
+    assert.ok(text.includes(state) && text.includes('CRONBOT_STATE_DIR'), f.path);
+    assert.ok(text.includes(config) && text.includes('CRONBOT_CONFIG_DIR'), f.path);
+  }
+  const shimFile = join(state, 'bin', 'cronbot');
+  const seen = spawnSync(
+    '/bin/sh',
+    [
+      '-c',
+      `eval "$(grep '^export ' "$0")"; printf '%s\\n%s' "$CRONBOT_STATE_DIR" "$CRONBOT_CONFIG_DIR"`,
+      shimFile,
+    ],
+    { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } },
+  );
+  assert.equal(seen.stdout, `${state}\n${config}`);
 });

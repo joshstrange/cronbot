@@ -7,14 +7,15 @@ import { ensureToken } from '@cronbot/server';
 import { cliEntry, doubleQuote, runCommands, shimPath } from './service.js';
 import type { Register } from './types.js';
 
-/** The environment embedded in service files: only where cronbot's own dirs were redirected. Never secrets. */
-function serviceEnv(vars: NodeJS.ProcessEnv): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const k of ['CRONBOT_CONFIG_DIR', 'CRONBOT_STATE_DIR']) {
-    const v = vars[k];
-    if (v) out[k] = v;
-  }
-  return out;
+/**
+ * The environment embedded in service files and exported by the shim: the
+ * state and config dirs resolved now, absolute. launchd/systemd and agents
+ * started by hc see neither CRONBOT_* overrides nor XDG variables from this
+ * shell, so without these they would use different dirs (another token,
+ * another port). Never secrets.
+ */
+function pinnedDirs(): Record<string, string> {
+  return { CRONBOT_STATE_DIR: paths().stateDir, CRONBOT_CONFIG_DIR: paths().configDir };
 }
 
 function writeFile(path: string, contents: string, mode?: number): void {
@@ -55,7 +56,14 @@ export const install: Register = (program, env) => {
       const node = process.execPath;
       const entry = cliEntry();
       const shim = shimPath();
-      writeFile(shim, `#!/bin/sh\nexec ${doubleQuote(node)} ${doubleQuote(entry)} "$@"\n`, 0o755);
+      const exports = Object.entries(pinnedDirs())
+        .map(([k, v]) => `export ${k}=${doubleQuote(v)}\n`)
+        .join('');
+      writeFile(
+        shim,
+        `#!/bin/sh\n${exports}exec ${doubleQuote(node)} ${doubleQuote(entry)} "$@"\n`,
+        0o755,
+      );
       env.out(`wrote ${shim}\n`);
 
       ensureToken();
@@ -66,7 +74,7 @@ export const install: Register = (program, env) => {
         nodePath: node,
         cliPath: entry,
         stateDir: paths().stateDir,
-        env: serviceEnv(env.vars),
+        env: pinnedDirs(),
       });
       for (const f of files) {
         writeFile(f.path, f.contents);

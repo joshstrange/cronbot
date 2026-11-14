@@ -87,7 +87,7 @@ export function claudeAdapter(config: Config): AgentAdapter {
       const sessionId = randomUUID();
       return {
         argv: [
-          ...envPrefix(o.runId),
+          ...envPrefix(o.runId, o.env),
           o.command ?? agent.command,
           '--permission-mode',
           o.permissionMode,

@@ -23,10 +23,15 @@ export interface LaunchOptions {
    * not the caller's, so a bare name there may not be found.
    */
   command?: string;
+  /**
+   * Environment the agent (and so its hooks and `cronbot report`) must see,
+   * after `CRONBOT_RUN`: the dispatcher pins its state and config dirs here.
+   */
+  env?: Record<string, string>;
 }
 
 export interface LaunchResult {
-  /** The full program argv, starting with '/usr/bin/env', 'CRONBOT_RUN=<id>'. */
+  /** The full program argv, starting with '/usr/bin/env', 'CRONBOT_RUN=<id>', then `env`. */
   argv: string[];
   /** The agent session id, when the agent lets it be set up front. */
   sessionId: string | null;
