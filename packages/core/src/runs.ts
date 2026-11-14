@@ -197,14 +197,32 @@ export class RunStore {
 
   /**
    * A dispatcher-written end: `skipped`, `degraded`, `failed`, or `no_report`
-   * from the timeout backstop. A one-off finishes on any of them but `failed`.
+   * from the timeout backstop. A one-off finishes on any of them but `failed`,
+   * unless `finishOneOff` is false (a manual fire that does not consume the job).
    */
-  end(id: string, state: DispatchEnd, reason: string): Run {
+  end(
+    id: string,
+    state: DispatchEnd,
+    reason: string,
+    { finishOneOff: finish = true }: { finishOneOff?: boolean } = {},
+  ): Run {
     const now = this.clock();
     return transaction(this.db, () => {
       const run = mustRun(this.db, id);
-      finishOneOff(this.db, liveJob(this.db, run.job_id), state);
+      if (finish) finishOneOff(this.db, liveJob(this.db, run.job_id), state);
       return patchRun(this.db, run, { state, reason, ended_at: instant(now) });
+    });
+  }
+
+  /**
+   * `end`, but only while the run is still `running`, checked in the same
+   * transaction. Null when the run already has an outcome (a report that
+   * landed first wins).
+   */
+  endIfRunning(id: string, state: DispatchEnd, reason: string): Run | null {
+    return transaction(this.db, () => {
+      if (mustRun(this.db, id).state !== 'running') return null;
+      return this.end(id, state, reason);
     });
   }
 

@@ -1,0 +1,175 @@
+import { type Job, NotFound, type Run } from '@cronbot/core';
+import { HerdrError } from '@cronbot/herdr';
+import type { Ctx } from './ctx.js';
+import { degrade, notify } from './degrade.js';
+
+/** Promoted cronbot tabs one Herdr space may hold before another is refused. */
+export const MAX_PROMOTED_PER_SPACE = 8;
+/** Promotions deferred by a closed Herdr window (~30 min of ticks) before degrading. */
+export const MAX_PROMOTE_DEFERRALS = 30;
+
+/** Workspace name → its space id, shared by the promotions of one tick. */
+export type SpaceCache = Map<string, { id: string; isNew: boolean }>;
+
+export type PromoteOutcome = 'promoted' | 'deferred' | 'degraded';
+
+const TRANSIENT = new Set(['no_herdr', 'unreachable', 'timeout', 'unparseable']);
+
+/** Herdr is closed or restarting, rather than refusing: try again later. */
+export function isTransient(e: unknown): e is HerdrError {
+  return e instanceof HerdrError && TRANSIENT.has(e.code);
+}
+
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Turn keep off, then kill. Logged and swallowed: the terminal may already be gone. */
+export async function closeTerminal(address: string, ctx: Ctx): Promise<void> {
+  try {
+    await ctx.herdr.keep(address, false);
+  } catch (e) {
+    ctx.log(`keep off ${address} failed: ${errorText(e)}`);
+  }
+  try {
+    await ctx.herdr.kill(address);
+  } catch (e) {
+    ctx.log(`kill ${address} failed: ${errorText(e)}`);
+  }
+}
+
+/**
+ * Close a run's terminal after `delayMs`, so an agent's own `report` call
+ * gets its reply first. Returns at once.
+ */
+export function quietClose(run: Run, ctx: Ctx, delayMs = 1500): void {
+  const address = run.terminal;
+  if (!address) return;
+  setTimeout(() => {
+    void closeTerminal(address, ctx);
+  }, delayMs);
+}
+
+function liveJob(ctx: Ctx, id: string): Job | null {
+  try {
+    return ctx.jobs.get(id);
+  } catch (e) {
+    if (e instanceof NotFound) return null;
+    throw e;
+  }
+}
+
+/**
+ * Promotion failed for good. The hidden terminal is closed (nobody can see it,
+ * and a live one would be promoted again next tick), a still-running run ends
+ * `degraded`, and the user is told once.
+ */
+async function giveUp(job: Job, run: Run, reason: string, ctx: Ctx): Promise<'degraded'> {
+  ctx.log(`promote ${run.id} gave up: ${reason}`);
+  if (run.terminal) await closeTerminal(run.terminal, ctx);
+  const ended = ctx.runs.endIfRunning(run.id, 'degraded', reason) ?? ctx.runs.get(run.id);
+  await degrade(job, ended, reason, ctx);
+  return 'degraded';
+}
+
+/** Cosmetic, so it never fails a promotion: the terminal is already labelled and kept. */
+async function nameTab(
+  run: Run,
+  tab: string,
+  tabName: string,
+  space: { id: string; isNew: boolean },
+  workspace: string,
+  ctx: Ctx,
+): Promise<void> {
+  let adopted = false;
+  try {
+    adopted = await ctx.herdr.waitAdopted(tab);
+  } catch (e) {
+    ctx.log(`${run.id}: waiting for tab ${tab} failed: ${errorText(e)}`);
+  }
+  if (!adopted) {
+    ctx.log(`${run.id}: window never showed tab ${tab}; left unnamed`);
+    return;
+  }
+  const renames: ['tab' | 'space', string, string][] = [['tab', tab, tabName]];
+  if (space.isNew) renames.push(['space', space.id, workspace]);
+  for (const [kind, id, name] of renames) {
+    try {
+      await ctx.herdr.rename(kind, id, name);
+    } catch (e) {
+      ctx.log(`${run.id}: ${kind}.rename ${id} failed: ${errorText(e)}`);
+    }
+  }
+  if (space.isNew) ctx.log(`created space ${workspace} (${space.id})`);
+}
+
+/**
+ * Show a hidden run in the Herdr window (spec §8.3): label its terminal into
+ * the job's space with a freshly minted tab id (adoption, never `tab.new`,
+ * so focus is never stolen), keep it, name the tab, record `promoted_at` and
+ * send the "ready" notification that focuses the tab when clicked.
+ *
+ * A closed window defers (counted on the run) and degrades after
+ * MAX_PROMOTE_DEFERRALS. A space already holding MAX_PROMOTED_PER_SPACE
+ * cronbot tabs degrades. Promoting a promoted run does nothing.
+ */
+export async function promote(
+  runId: string,
+  ctx: Ctx,
+  { spaces = new Map() }: { spaces?: SpaceCache } = {},
+): Promise<PromoteOutcome> {
+  const run = ctx.runs.get(runId);
+  if (run.promoted_at !== null) return 'promoted';
+  const job = liveJob(ctx, run.job_id);
+  if (job === null) {
+    // The user removed the job; there is nobody to show it to.
+    ctx.log(`promote ${run.id}: job ${run.job_id} is gone; closing its terminal`);
+    if (run.terminal) await closeTerminal(run.terminal, ctx);
+    ctx.runs.endIfRunning(run.id, 'degraded', 'job was removed');
+    return 'degraded';
+  }
+  const address = run.terminal;
+  if (!address) return giveUp(job, run, 'run has no terminal to show', ctx);
+
+  const workspace = job.workspace;
+  let space: { id: string; isNew: boolean };
+  let tab: string;
+  try {
+    space = spaces.get(workspace) ?? (await ctx.herdr.spaceId(workspace));
+    spaces.set(workspace, space);
+    if (!space.isNew) {
+      const open = await ctx.herdr.terminals({ cronbot: '1', 'herdr.space': space.id });
+      if (open.length >= MAX_PROMOTED_PER_SPACE) {
+        return await giveUp(
+          job,
+          run,
+          `${open.length} cronbot tabs already open in ${workspace}`,
+          ctx,
+        );
+      }
+    }
+    tab = ctx.herdr.mintId('tb');
+    await ctx.herdr.label(address, { 'herdr.space': space.id, 'herdr.tab': tab });
+    await ctx.herdr.keep(address, true);
+  } catch (e) {
+    if (!isTransient(e)) return giveUp(job, run, errorText(e), ctx);
+    const n = ctx.runs.bumpPromoteDeferral(run.id);
+    if (n >= MAX_PROMOTE_DEFERRALS) {
+      return giveUp(job, run, `promotion deferrals exhausted: ${errorText(e)}`, ctx);
+    }
+    ctx.log(`promote ${run.id} deferred (${n}/${MAX_PROMOTE_DEFERRALS}): ${errorText(e)}`);
+    return 'deferred';
+  }
+  // Later promotions this tick join the space rather than mint a second one.
+  spaces.set(workspace, { id: space.id, isNew: false });
+
+  const tabName = run.tab_label ?? `${ctx.config.tab_prefix}${job.label}`;
+  await nameTab(run, tab, tabName, space, workspace, ctx);
+  ctx.runs.markPromoted(run.id);
+  ctx.log(`promoted run ${run.id} of ${job.id} into ${workspace} (${address})`);
+  await notify(ctx, {
+    title: `${ctx.config.tab_prefix}ready`,
+    message: job.label,
+    focusArgv: ctx.herdr.focusCommand(address),
+    group: job.label,
+  });
+  return 'promoted';
+}

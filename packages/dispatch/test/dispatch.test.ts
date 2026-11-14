@@ -1,0 +1,846 @@
+import { testHome, testRoot, testStateDir } from '@cronbot/testkit/env';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { DateTime } from 'luxon';
+import { type Db, Forbidden, type Job, loadConfig, openDb, paths, type Run } from '@cronbot/core';
+import type { NotifyOptions, Platform } from '@cronbot/platform';
+import { type Stubs, useStubs } from '@cronbot/testkit';
+import { type Ctx, makeCtx, resolveCronbotBin } from '../src/ctx.js';
+import { degrade } from '../src/degrade.js';
+import { hcNameFor, launch } from '../src/launch.js';
+import { promote, quietClose } from '../src/promote.js';
+import { fire, tick, tryLock } from '../src/tick.js';
+
+const ZONE = 'America/New_York';
+const BIN = '"/opt/test/node" "/opt/test/main.js"';
+const AGENT_STUB = fileURLToPath(
+  new URL('../stubs/agent', import.meta.resolve('@cronbot/testkit')),
+);
+const START = DateTime.fromISO('2026-11-14T09:00:00', { zone: ZONE });
+const NAME_RE = /^[a-z0-9_-]{1,32}$/;
+
+delete process.env['CODEX_HOME'];
+chmodSync(AGENT_STUB, 0o755);
+
+interface Harness {
+  ctx: Ctx;
+  db: Db;
+  stubs: Stubs;
+  notes: NotifyOptions[];
+  logs: string[];
+  clock: { now: DateTime };
+  cwd: string;
+  dir: string;
+  /** A job due an hour ago (a one-off unless `every` is given). */
+  due(extra?: Record<string, unknown>): Job;
+  job(id: string): Job;
+  set(id: string, fields: Record<string, string | number | null>): void;
+  setRun(id: string, fields: Record<string, string | number | null>): void;
+  hcRuns(): string[][];
+  appCalls(): string[][];
+}
+
+let harnessCount = 0;
+
+function harness(opts: { config?: string } = {}): Harness {
+  harnessCount += 1;
+  const stubs = useStubs();
+  const dir = mkdtempSync(join(testRoot, `dispatch-${harnessCount}-`));
+  const configFile = join(dir, 'config.toml');
+  writeFileSync(
+    configFile,
+    `${opts.config ?? ''}\n[agents.claude]\ncommand = ${JSON.stringify(AGENT_STUB)}\n` +
+      `[agents.codex]\ncommand = ${JSON.stringify(AGENT_STUB)}\n`,
+  );
+  const config = loadConfig(configFile);
+  const db = openDb(join(dir, 'cronbot.db'));
+  const clock = { now: START };
+  const notes: NotifyOptions[] = [];
+  const logs: string[] = [];
+  const platform: Platform = {
+    serviceFiles: () => [],
+    installCommands: () => [],
+    uninstallCommands: () => [],
+    restartHint: () => '',
+    notify: async (o) => {
+      notes.push(o);
+    },
+  };
+  const ctx = makeCtx({
+    config,
+    db,
+    clock: () => clock.now,
+    platform,
+    cronbotBin: BIN,
+    log: (m) => logs.push(m),
+  });
+  const cwd = mkdtempSync(join(dir, 'cwd-'));
+  const update = (table: string, id: string, fields: Record<string, string | number | null>) => {
+    const keys = Object.keys(fields);
+    db.raw
+      .prepare(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
+      .run(...keys.map((k) => fields[k] ?? null), id);
+  };
+  return {
+    ctx,
+    db,
+    stubs,
+    notes,
+    logs,
+    clock,
+    cwd,
+    dir,
+    due(extra = {}) {
+      return ctx.jobs.create({
+        text: 'Check the mirror',
+        label: 'mirror',
+        at: '2026-11-14 08:00',
+        cwd,
+        tz: ZONE,
+        ...extra,
+      }).job;
+    },
+    job: (id) => ctx.jobs.get(id),
+    set: (id, fields) => update('jobs', id, fields),
+    setRun: (id, fields) => update('runs', id, fields),
+    hcRuns: () => stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'run'),
+    appCalls: () => stubs.calls().filter((c) => c[0] === 'herdr-app'),
+  };
+}
+
+function labelsOf(call: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < call.length && call[i] !== '--'; i++) {
+    if (call[i] === '--label') {
+      const kv = call[i + 1] as string;
+      out[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
+    }
+  }
+  return out;
+}
+
+/** Notification titles so far (a function, so earlier asserts don't narrow the array). */
+const titles = (h: Harness): string[] => h.notes.map((n) => n.title);
+const argOf = (call: string[], flag: string) => call[call.indexOf(flag) + 1];
+const agentArgv = (call: string[]) => call.slice(call.indexOf('--') + 1);
+
+async function until(cond: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** Run with an agent config in the test HOME, then remove it. */
+async function withAgentConfigs<T>(
+  files: { claude?: unknown; codex?: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const claude = join(testHome, '.claude.json');
+  const codex = join(testHome, '.codex', 'config.toml');
+  if (files.claude !== undefined) writeFileSync(claude, JSON.stringify(files.claude));
+  if (files.codex !== undefined) {
+    mkdirSync(join(testHome, '.codex'), { recursive: true });
+    writeFileSync(codex, files.codex);
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync(claude, { force: true });
+    rmSync(codex, { force: true });
+  }
+}
+
+// --- launch -------------------------------------------------------------------
+
+test('hidden_launch_has_no_herdr_window_labels_and_sends_no_notification', async () => {
+  const h = harness();
+  const job = h.due();
+  const res = await launch(job, START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  const run = res.run as Run;
+
+  const [call, ...more] = h.hcRuns();
+  assert.ok(call);
+  assert.equal(more.length, 0);
+  for (const flag of ['--bg', '--json', '--no-parent', '--outlive-parent', '--rm']) {
+    assert.ok(call.includes(flag), flag);
+  }
+  assert.ok(!call.includes('--keep'));
+  assert.equal(argOf(call, '--cwd'), h.cwd);
+  assert.deepEqual(labelsOf(call), {
+    cronbot: '1',
+    'cronbot.job': job.id,
+    'cronbot.run': run.id,
+    'cronbot.tab': '⏰ mirror',
+  });
+  assert.deepEqual(h.appCalls(), [], 'the window is never asked about a hidden run');
+  assert.deepEqual(h.notes, []);
+
+  assert.equal(run.state, 'running');
+  assert.equal(run.promoted_at, null);
+  assert.equal(run.terminal, 't42');
+  assert.equal(run.agent_name, 'cron-mirror-11140900');
+  assert.equal(run.tab_label, '⏰ mirror');
+  assert.equal(run.occurrence, job.due);
+  assert.match(run.session_id ?? '', /^[0-9a-f-]{36}$/);
+  assert.ok(
+    run.brief_path && readFileSync(run.brief_path, 'utf8').includes('# Job: Check the mirror'),
+  );
+  assert.equal(h.job(job.id).status, 'pending');
+});
+
+test('launch_works_with_the_window_closed (hidden needs only hc)', async () => {
+  const h = harness();
+  process.env['STUB_HERDR_MODE'] = 'unreachable';
+  const res = await launch(h.due(), START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  assert.equal(h.hcRuns().length, 1);
+});
+
+test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async () => {
+  const h = harness({ config: 'default_agent = "codex"' });
+
+  // agent null → config.default_agent (codex), at its configured mode.
+  const codex = await launch(h.due(), START, h.ctx, { promote: false });
+  const codexArgv = agentArgv(h.hcRuns()[0] as string[]);
+  assert.deepEqual(codexArgv.slice(0, 4), [
+    '/usr/bin/env',
+    `CRONBOT_RUN=${codex.run?.id}`,
+    AGENT_STUB,
+    '--approve-for-me',
+  ]);
+  assert.equal(codex.run?.agent, 'codex');
+
+  // The job's own agent, at the job's own (tighter) permission mode.
+  const claude = await launch(
+    h.due({ text: 'other', label: 'other', agent: 'claude', permission_mode: 'plan' }),
+    START,
+    h.ctx,
+    { promote: false },
+  );
+  const claudeArgv = agentArgv(h.hcRuns()[1] as string[]);
+  assert.deepEqual(claudeArgv.slice(0, 5), [
+    '/usr/bin/env',
+    `CRONBOT_RUN=${claude.run?.id}`,
+    AGENT_STUB,
+    '--permission-mode',
+    'plan',
+  ]);
+  assert.equal(claude.run?.agent, 'claude');
+
+  // The argv really starts the agent, with the run id in its environment.
+  const agentLog = join(h.dir, 'agent.jsonl');
+  const child = spawn(claudeArgv[0] as string, claudeArgv.slice(1), {
+    cwd: h.cwd,
+    env: { ...process.env, STUB_AGENT_LOG: agentLog },
+    stdio: 'ignore',
+  });
+  try {
+    await until(() => existsSync(agentLog) && readFileSync(agentLog, 'utf8').includes('\n'));
+  } finally {
+    child.kill();
+  }
+  const started = JSON.parse(readFileSync(agentLog, 'utf8').trim()) as Record<string, unknown>;
+  assert.equal(started['cronbot_run'], claude.run?.id);
+  assert.equal(started['cwd'], h.cwd);
+});
+
+test('open_tab_with_same_label_skips', async () => {
+  const h = harness();
+  h.stubs.setLive([{ address: 't9', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror' } }]);
+  const job = h.due();
+  const res = await launch(job, START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'skipped');
+  assert.equal(res.detail, 'tab already open (t9)');
+  assert.equal(res.run?.state, 'skipped');
+  assert.equal(h.hcRuns().length, 0);
+  assert.equal(h.job(job.id).status, 'done', 'a skipped one-off is finished (spec §6)');
+});
+
+test('legacy_remind_tab_label_also_skips', async () => {
+  const h = harness();
+  h.stubs.setLive([{ address: 't8', labels: { remind: '1', 'remind.tab': '⏰ mirror' } }]);
+  const res = await launch(h.due(), START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'skipped');
+  assert.equal(res.detail, 'tab already open (t8)');
+  assert.equal(h.hcRuns().length, 0);
+});
+
+test('recurring_label_carries_the_date_so_yesterday_does_not_block', async () => {
+  const h = harness();
+  h.stubs.setLive([{ address: 't7', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror 1113' } }]);
+  const job = h.due({ every: '1d' });
+  const res = await launch(job, START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  assert.equal(res.run?.tab_label, '⏰ mirror 1114');
+
+  h.stubs.setLive([{ address: 't6', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror 1114' } }]);
+  assert.equal((await launch(job, START, h.ctx, { promote: false })).outcome, 'skipped');
+});
+
+test('untrusted_cwd_degrades_with_agent_specific_help (through a makeCtx-built ctx)', async () => {
+  const h = harness();
+  await withAgentConfigs({ claude: { projects: {} }, codex: '[projects]\n' }, async () => {
+    // makeCtx wires the agents' real trust check into JobStore too.
+    const created = h.ctx.jobs.create({ text: 'x', at: '2026-11-14 08:00', cwd: h.cwd, tz: ZONE });
+    assert.deepEqual(
+      created.warnings.map((w) => w.code),
+      ['cwd_untrusted'],
+    );
+
+    const claude = await launch(h.due(), START, h.ctx, { promote: false });
+    assert.equal(claude.outcome, 'degraded');
+    assert.match(claude.detail, /^Claude Code has never run in /);
+    assert.equal(claude.run?.state, 'degraded');
+
+    const codex = await launch(
+      h.due({ text: 'codex job', label: 'codexjob', agent: 'codex' }),
+      START,
+      h.ctx,
+      { promote: false },
+    );
+    assert.equal(codex.outcome, 'degraded');
+    assert.match(codex.detail, /^Codex has not been told to trust /);
+  });
+  assert.equal(h.hcRuns().length, 0);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)', '⏰ job (no tab)']);
+});
+
+test('missing_cwd_falls_back_to_home_with_note', async () => {
+  const h = harness();
+  const gone = mkdtempSync(join(h.dir, 'gone-'));
+  const job = h.due({ cwd: gone });
+  rmSync(gone, { recursive: true });
+  const res = await launch(job, START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  assert.equal(argOf(h.hcRuns()[0] as string[], '--cwd'), testHome);
+  const brief = readFileSync(res.run?.brief_path as string, 'utf8');
+  assert.ok(brief.includes(`The directory this job was created in (\`${gone}\`) no longer exists`));
+});
+
+test('name_taken_retries_once_with_suffix', async () => {
+  const h = harness();
+  process.env['STUB_HC_NAME_TAKEN'] = '1';
+  const res = await launch(h.due(), START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  const names = h.hcRuns().map((c) => argOf(c, '--name'));
+  assert.deepEqual(names, ['cron-mirror-11140900', 'cron-mirror-11140900-2']);
+  assert.equal(res.run?.agent_name, 'cron-mirror-11140900-2');
+});
+
+test('free_text_label_becomes_a_valid_hc_name', async () => {
+  const h = harness();
+  const res = await launch(
+    h.due({ label: 'Ünïcode Label!! with spaces and a VERY long tail' }),
+    START,
+    h.ctx,
+    { promote: false },
+  );
+  const name = res.run?.agent_name as string;
+  assert.match(name, /^cron-[a-z0-9_-]+-11140900$/);
+  assert.match(`${name}-2`, NAME_RE, 'even the name_taken retry fits');
+  assert.equal(hcNameFor('!!!', START), 'cron-x-11140900');
+  assert.match(`${hcNameFor('a'.repeat(40), START)}-2`, NAME_RE);
+});
+
+// --- tick: deferral -------------------------------------------------------------
+
+test('hc_unreachable_defers_and_30_deferrals_degrade', async () => {
+  const h = harness();
+  const down = join(h.dir, 'hc-down');
+  writeFileSync(down, '#!/bin/sh\necho "hc: cannot reach the core" >&2\nexit 2\n');
+  chmodSync(down, 0o755);
+  process.env['CRONBOT_HC_BIN'] = down;
+  const job = h.due();
+
+  const first = await tick(h.ctx);
+  assert.deepEqual(
+    first.dispatched.map((d) => [d.outcome, d.runId]),
+    [['defer', null]],
+  );
+  assert.equal(h.job(job.id).deferrals, 1);
+  assert.equal(h.job(job.id).status, 'pending');
+  assert.equal(h.job(job.id).claim_pid, null);
+  assert.deepEqual(h.ctx.runs.listForJob(job.id), [], 'a deferral is a counter, not a run');
+  assert.deepEqual(h.notes, []);
+
+  h.set(job.id, { deferrals: 29 });
+  const last = await tick(h.ctx);
+  assert.equal(last.dispatched[0]?.outcome, 'degraded');
+  assert.match(last.dispatched[0]?.detail ?? '', /^deferrals exhausted: /);
+  const after = h.job(job.id);
+  assert.equal(after.status, 'done');
+  assert.equal(after.deferrals, 0);
+  assert.deepEqual(
+    h.ctx.runs.listForJob(job.id).map((r) => r.state),
+    ['degraded'],
+  );
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+
+  await tick(h.ctx);
+  assert.equal(h.notes.length, 1, 'fire once, degrade once');
+});
+
+// --- promote --------------------------------------------------------------------
+
+async function hiddenRun(h: Harness, extra: Record<string, unknown> = {}): Promise<Run> {
+  const res = await launch(h.due(extra), START, h.ctx, { promote: false });
+  assert.equal(res.outcome, 'running');
+  return res.run as Run;
+}
+
+test('promote_labels_terminal_keeps_it_names_tab_and_notifies_with_focus', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  h.clock.now = START.plus({ minutes: 2 });
+
+  assert.equal(await promote(run.id, h.ctx), 'promoted');
+
+  const hc = h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] !== 'run' && c[1] !== 'ls');
+  const label = hc[0] as string[];
+  assert.equal(label[1], 'label');
+  assert.equal(label[2], 't42');
+  assert.equal(label[3], 'herdr.space=spTest');
+  assert.match(label[4] as string, /^herdr\.tab=tb[0-9a-f]{32}$/);
+  assert.deepEqual(hc[1], ['hc', 'keep', 't42']);
+  const tab = (label[4] as string).slice('herdr.tab='.length);
+  const renames = h.appCalls().filter((c) => c[1] === 'do');
+  assert.deepEqual(renames, [
+    ['herdr-app', 'do', 'tab.rename', '--id', tab, '--name', '⏰ mirror'],
+  ]);
+
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.promoted_at, '2026-11-14T14:02:00Z');
+  assert.equal(after.state, 'running');
+  assert.deepEqual(h.notes, [
+    {
+      title: '⏰ ready',
+      message: 'mirror',
+      focusArgv: h.ctx.herdr.focusCommand('t42'),
+      group: 'mirror',
+    },
+  ]);
+
+  // Promoting again changes nothing.
+  assert.equal(await promote(run.id, h.ctx), 'promoted');
+  assert.equal(h.notes.length, 1);
+});
+
+test('promote_mints_and_names_a_missing_space_once_per_tick', async () => {
+  const h = harness();
+  const runs: Run[] = [];
+  for (const [i, label] of ['first', 'second'].entries()) {
+    const job = h.ctx.jobs.create({
+      text: label,
+      label,
+      in: '3d',
+      cwd: h.cwd,
+      tz: ZONE,
+      workspace: 'fresh',
+    }).job;
+    const run = h.ctx.runs.start(job, job.due, 'claude');
+    h.setRun(run.id, { state: 'needs_you', terminal: `t${i + 1}`, tab_label: `⏰ ${label}` });
+    runs.push(run);
+  }
+  h.stubs.setLive([
+    { address: 't1', labels: { cronbot: '1' } },
+    { address: 't2', labels: { cronbot: '1' } },
+  ]);
+
+  const report = await tick(h.ctx);
+  assert.deepEqual(
+    report.promotions.map((p) => p.outcome),
+    ['promoted', 'promoted'],
+  );
+  const spaces = h.stubs
+    .calls()
+    .filter((c) => c[0] === 'hc' && c[1] === 'label')
+    .map((c) => c[3]);
+  assert.equal(spaces.length, 2);
+  assert.equal(spaces[0], spaces[1], 'the second promotion joins the minted space');
+  assert.match(spaces[0] as string, /^herdr\.space=sp[0-9a-f]{32}$/);
+  const spaceRenames = h.appCalls().filter((c) => c[2] === 'space.rename');
+  assert.equal(spaceRenames.length, 1);
+  assert.equal(argOf(spaceRenames[0] as string[], '--name'), 'fresh');
+  assert.equal(h.appCalls().filter((c) => c[2] === 'tab.rename').length, 2);
+});
+
+test('promote_with_window_closed_defers_then_degrades_after_30', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  process.env['STUB_HERDR_MODE'] = 'unreachable';
+
+  assert.equal(await promote(run.id, h.ctx), 'deferred');
+  assert.equal(h.ctx.runs.get(run.id).promote_deferrals, 1);
+  assert.deepEqual(h.notes, []);
+
+  h.setRun(run.id, { promote_deferrals: 29 });
+  assert.equal(await promote(run.id, h.ctx), 'degraded');
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'degraded');
+  assert.match(after.reason ?? '', /^promotion deferrals exhausted: /);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  const closing = h.stubs
+    .calls()
+    .filter((c) => c[0] === 'hc' && (c[1] === 'keep' || c[1] === 'kill'));
+  assert.deepEqual(closing, [
+    ['hc', 'keep', 't42', '--off'],
+    ['hc', 'kill', 't42'],
+  ]);
+});
+
+test('eight_promoted_tabs_in_space_degrades', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  h.stubs.setLive([
+    { address: 't42', labels: { cronbot: '1' } },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      address: `p${i}`,
+      labels: { cronbot: '1', 'herdr.space': 'spTest' },
+    })),
+  ]);
+  assert.equal(await promote(run.id, h.ctx), 'degraded');
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.reason, '8 cronbot tabs already open in cronbot');
+  assert.equal(after.promoted_at, null);
+  assert.equal(h.stubs.calls().filter((c) => c[1] === 'label').length, 0);
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+});
+
+test('quiet_close_turns_keep_off_then_kills_after_delay', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  const closing = () => h.stubs.calls().filter((c) => c[1] === 'keep' || c[1] === 'kill');
+  const started = Date.now();
+  quietClose(run, h.ctx, 150);
+  assert.deepEqual(closing(), []);
+  await until(() => closing().length === 2);
+  assert.ok(Date.now() - started >= 150);
+  assert.deepEqual(closing(), [
+    ['hc', 'keep', 't42', '--off'],
+    ['hc', 'kill', 't42'],
+  ]);
+
+  // A terminal that is already gone is logged, never thrown.
+  process.env['CRONBOT_HC_BIN'] = join(h.dir, 'no-such-hc');
+  quietClose(run, h.ctx, 0);
+  await until(() => h.logs.some((l) => l.startsWith('kill t42 failed')));
+});
+
+// --- the timeout backstop -------------------------------------------------------------
+
+test('timeout_backstop_promotes_alive_run_as_no_report', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+
+  const early = await tick(h.ctx, { now: START.plus({ minutes: 29 }) });
+  assert.deepEqual(early.timedOut, []);
+  assert.equal(h.ctx.runs.get(run.id).state, 'running');
+
+  h.clock.now = START.plus({ minutes: 31 });
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.timedOut, [{ runId: run.id, jobId: run.job_id, action: 'promoted' }]);
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'no_report');
+  assert.equal(after.reason, 'no report after 30 min');
+  assert.notEqual(after.promoted_at, null);
+  assert.equal(h.job(run.job_id).status, 'done', 'a one-off is finished');
+  assert.deepEqual(titles(h), ['⏰ ready']);
+  assert.equal(h.hcRuns().length, 1, 'the finished one-off is not launched again');
+});
+
+test('timeout_backstop_degrades_dead_run', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.clock.now = START.plus({ minutes: 31 });
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.timedOut, [{ runId: run.id, jobId: run.job_id, action: 'degraded' }]);
+  assert.equal(h.ctx.runs.get(run.id).state, 'no_report');
+  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.equal(h.job(run.job_id).status, 'pending', 'a recurring job carries on');
+  await tick(h.ctx);
+  assert.equal(h.notes.length, 1, 'degraded once');
+});
+
+test('a report that lands before the backstop wins', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.setRun(run.id, { state: 'nothing', ended_at: '2026-11-14T14:10:00Z' });
+  h.clock.now = START.plus({ minutes: 31 });
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.timedOut, []);
+  assert.equal(h.ctx.runs.get(run.id).state, 'nothing');
+});
+
+// --- tick: selection, caps and finalizing ---------------------------------------------
+
+test('caps: 3 per tick', async () => {
+  const h = harness();
+  for (let i = 0; i < 5; i++) h.due({ text: `job ${i}`, label: `job-${i}` });
+  const report = await tick(h.ctx);
+  assert.equal(report.dispatched.length, 3);
+  assert.equal(h.hcRuns().length, 3);
+  assert.equal(h.ctx.jobs.list().filter((j) => j.claim_pid !== null).length, 0, 'claims released');
+});
+
+test('caps: no launches when 6 running', async () => {
+  const h = harness();
+  for (let i = 0; i < 6; i++) {
+    const job = h.ctx.jobs.create({ text: `busy ${i}`, in: '3d', cwd: h.cwd, tz: ZONE }).job;
+    h.ctx.runs.start(job, job.due, 'claude');
+  }
+  h.due();
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.dispatched, []);
+  assert.deepEqual(h.stubs.calls(), [], 'young runs and nothing to launch: Herdr is not asked');
+});
+
+test('series_advances_from_original_due_and_six_weeks_overdue_fires_once', async () => {
+  const h = harness();
+  const job = h.due({ every: '1w' });
+  // Six weeks of missed Saturdays at 08:30.
+  h.set(job.id, { due: '2026-10-03T08:30:00' });
+  await tick(h.ctx);
+  assert.equal(h.hcRuns().length, 1);
+  assert.equal(h.job(job.id).due, '2026-11-21T08:30:00');
+
+  const run = h.ctx.runs.listForJob(job.id)[0] as Run;
+  assert.equal(run.occurrence, '2026-10-03T08:30:00');
+  h.setRun(run.id, { state: 'nothing', ended_at: '2026-11-14T14:05:00Z' });
+  await tick(h.ctx);
+  assert.equal(h.hcRuns().length, 1, 'six weeks overdue fires once');
+});
+
+test('until_reached_marks_done', async () => {
+  const h = harness();
+  const job = h.due({ every: '1d', until: '2026-11-14' });
+  await tick(h.ctx);
+  assert.equal(h.hcRuns().length, 1);
+  assert.equal(h.job(job.id).status, 'done');
+});
+
+test('asleep_past_series_due_and_retry_due_fires_once_advances_series_and_clears_retry', async () => {
+  const h = harness();
+  const job = h.due({ every: '1d' });
+  h.set(job.id, { due: '2026-11-11T08:00:00', retry_due: '2026-11-10T15:00:00' });
+  const report = await tick(h.ctx);
+  assert.equal(report.dispatched.length, 1);
+  assert.equal(h.hcRuns().length, 1);
+  const after = h.job(job.id);
+  assert.equal(after.due, '2026-11-15T08:00:00');
+  assert.equal(after.retry_due, null);
+  assert.equal(h.ctx.runs.listForJob(job.id)[0]?.occurrence, '2026-11-10T15:00:00');
+});
+
+test('oneoff_done_after_degraded_or_skipped_launch_but_pending_while_running', async () => {
+  const h = harness();
+  const untrusted = mkdtempSync(join(h.dir, 'untrusted-'));
+  const running = h.due({ text: 'runs', label: 'runs' });
+  const degraded = h.due({ text: 'degrades', label: 'degrades', cwd: untrusted });
+  const skipped = h.due({ text: 'skips', label: 'skips' });
+  h.stubs.setLive([{ address: 't5', labels: { cronbot: '1', 'cronbot.tab': '⏰ skips' } }]);
+  const claude = { projects: { [h.cwd]: { hasTrustDialogAccepted: true } } };
+  const report = await withAgentConfigs({ claude }, () => tick(h.ctx));
+  assert.deepEqual(Object.fromEntries(report.dispatched.map((d) => [d.jobId, d.outcome])), {
+    [running.id]: 'running',
+    [degraded.id]: 'degraded',
+    [skipped.id]: 'skipped',
+  });
+  assert.equal(h.job(running.id).status, 'pending');
+  assert.equal(h.job(degraded.id).status, 'done');
+  assert.equal(h.job(skipped.id).status, 'done');
+});
+
+test('dry_run_writes_nothing_and_launches_nothing', async () => {
+  const h = harness();
+  const job = h.due();
+  const old = h.ctx.jobs.create({ text: 'old', label: 'old', in: '3d', cwd: h.cwd, tz: ZONE }).job;
+  h.ctx.runs.start(old, old.due, 'claude');
+  const snapshot = () => ({
+    jobs: h.db.raw.prepare('SELECT * FROM jobs ORDER BY id').all(),
+    runs: h.db.raw.prepare('SELECT * FROM runs ORDER BY id').all(),
+  });
+  const before = snapshot();
+  const briefs = existsSync(paths().briefs) ? readdirSync(paths().briefs).length : 0;
+  const printed: string[] = [];
+
+  const report = await tick(h.ctx, {
+    dryRun: true,
+    now: START.plus({ minutes: 45 }),
+    print: (l) => printed.push(l),
+  });
+  assert.equal(report.dryRun, true);
+  assert.deepEqual(printed, report.lines);
+  assert.ok(printed.some((l) => l.includes(`would time out run`)));
+  assert.ok(printed.includes(`  would fire ${job.id}`));
+  assert.ok(printed.includes('    hc name    cron-mirror-11140945'));
+  assert.deepEqual(snapshot(), before);
+  assert.equal(h.hcRuns().length, 0);
+  assert.equal(existsSync(paths().briefs) ? readdirSync(paths().briefs).length : 0, briefs);
+  assert.deepEqual(h.notes, []);
+});
+
+test('a tick that finds the lock held does nothing, silently', async () => {
+  const h = harness();
+  h.due();
+  const release = tryLock(join(testStateDir, 'tick.lock'));
+  assert.ok(release);
+  try {
+    assert.equal(tryLock(join(testStateDir, 'tick.lock')), null);
+    const report = await tick(h.ctx);
+    assert.equal(report.busy, true);
+    assert.deepEqual(h.stubs.calls(), []);
+    assert.deepEqual(h.logs, []);
+  } finally {
+    release();
+  }
+  assert.equal((await tick(h.ctx)).dispatched.length, 1);
+});
+
+// --- fire -----------------------------------------------------------------------
+
+test('manual_fire_promotes_immediately', async () => {
+  const h = harness();
+  const job = h.ctx.jobs.create({
+    text: 'later',
+    label: 'later',
+    in: '3d',
+    cwd: h.cwd,
+    tz: ZONE,
+  }).job;
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  const res = await fire(job.label, h.ctx);
+  assert.equal(res.outcome, 'running');
+  assert.notEqual(res.run?.promoted_at, null);
+  assert.deepEqual(titles(h), ['⏰ ready']);
+  assert.deepEqual(h.job(job.id), job);
+});
+
+test('fire_quiet_stays_hidden', async () => {
+  const h = harness();
+  const job = h.due();
+  const res = await fire(job.id, h.ctx, { quiet: true });
+  assert.equal(res.outcome, 'running');
+  assert.equal(res.run?.promoted_at, null);
+  assert.deepEqual(h.appCalls(), []);
+  assert.deepEqual(h.notes, []);
+});
+
+test('fire_without_consume_leaves_job_untouched', async () => {
+  const h = harness();
+  const oneOff = h.due();
+  h.stubs.setLive([{ address: 't3', labels: { cronbot: '1', 'cronbot.tab': '⏰ mirror' } }]);
+  const skipped = await fire(oneOff.id, h.ctx);
+  assert.equal(skipped.outcome, 'skipped');
+  assert.deepEqual(h.job(oneOff.id), oneOff, 'a skip does not finish an unconsumed one-off');
+
+  h.stubs.setLive([]);
+  const series = h.due({ text: 'weekly', label: 'weekly', every: '1w' });
+  assert.equal((await fire(series.id, h.ctx, { quiet: true })).outcome, 'running');
+  assert.deepEqual(h.job(series.id), series);
+});
+
+test('fire with consume claims, finalizes like a tick, and releases', async () => {
+  const h = harness();
+  const series = h.due({ text: 'weekly', label: 'weekly', every: '1w' });
+  const res = await fire(series.id, h.ctx, { quiet: true, consume: true });
+  assert.equal(res.outcome, 'running');
+  const after = h.job(series.id);
+  assert.equal(after.due, '2026-11-21T08:00:00');
+  assert.equal(after.claim_pid, null);
+
+  const oneOff = h.due({ text: 'once', label: 'once' });
+  h.stubs.setLive([{ address: 't3', labels: { cronbot: '1', 'cronbot.tab': '⏰ once' } }]);
+  assert.equal((await fire(oneOff.id, h.ctx, { consume: true })).outcome, 'skipped');
+  assert.equal(h.job(oneOff.id).status, 'done');
+});
+
+// --- degrade and ctx ------------------------------------------------------------
+
+test('degrade pipes the job to push_command, notifies, and writes the notes file newest first', async () => {
+  const pushed = join(testRoot, 'pushed.jsonl');
+  const notesFile = join(testRoot, 'notes', 'cronbot.md');
+  const h = harness({
+    config:
+      `push_command = ${JSON.stringify(`cat >> ${pushed}; echo >> ${pushed}`)}\n` +
+      `notes_file = ${JSON.stringify(notesFile)}`,
+  });
+  const job = h.due();
+  await degrade(job, null, 'first reason', h.ctx);
+  h.clock.now = START.plus({ hours: 1 });
+  await degrade(job, null, 'second reason', h.ctx);
+
+  const payloads = readFileSync(pushed, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l) as unknown);
+  assert.deepEqual(payloads[0], {
+    job_id: job.id,
+    text: job.text,
+    cwd: job.cwd,
+    reason: 'first reason',
+  });
+  assert.deepEqual(h.notes[0], { title: '⏰ job (no tab)', message: 'Check the mirror' });
+
+  const stamp = (dt: DateTime) => dt.toLocal().toFormat('yyyy-MM-dd HH:mm');
+  const entry = (dt: DateTime, reason: string) =>
+    `- **${stamp(dt)}** - Check the mirror\n  - due ${job.due}, ${reason}\n` +
+    `  - \`cd ${job.cwd}\` then \`cronbot show ${job.id}\`\n`;
+  assert.equal(
+    readFileSync(notesFile, 'utf8'),
+    '# cronbot\n\nJobs that could not start an agent in Herdr. Newest first.\n\n## Undelivered\n\n' +
+      entry(START.plus({ hours: 1 }), 'second reason') +
+      '\n' +
+      entry(START, 'first reason') +
+      '\n',
+  );
+});
+
+test('a push_command that fails is logged and degrade still notifies', async () => {
+  const h = harness({ config: 'push_command = "exit 3"' });
+  await degrade(h.due(), null, 'why', h.ctx);
+  assert.ok(h.logs.some((l) => l.includes('push_command') && l.includes('exited 3')));
+  assert.equal(h.notes.length, 1);
+});
+
+test('cronbotBin is the installed shim when present, else this node and CLI entry, quoted', () => {
+  const entry = join(testRoot, 'dir with space', 'main.js');
+  assert.equal(
+    resolveCronbotBin(entry),
+    `${JSON.stringify(process.execPath)} ${JSON.stringify(entry)}`,
+  );
+  const shim = join(paths().binDir, 'cronbot');
+  mkdirSync(paths().binDir, { recursive: true });
+  writeFileSync(shim, '#!/bin/sh\n');
+  try {
+    assert.equal(resolveCronbotBin(entry), shim);
+  } finally {
+    rmSync(shim);
+  }
+});
+
+test('fire refuses a job awaiting approval and leaves it alone', async () => {
+  const h = harness();
+  const job = h.due();
+  h.set(job.id, { status: 'awaiting_approval' });
+  await assert.rejects(fire(job.id, h.ctx, { consume: true }), Forbidden);
+  assert.equal(h.hcRuns().length, 0);
+  assert.equal(h.job(job.id).claim_pid, null);
+});

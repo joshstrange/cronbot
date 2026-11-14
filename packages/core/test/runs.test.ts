@@ -133,6 +133,41 @@ test('end records a dispatch-level end with its reason', () => {
   assert.throws(() => h.runs.end('nope', 'failed', 'x'), NotFound);
 });
 
+test('end with finishOneOff false records the end and leaves a one-off pending', () => {
+  const h = harness();
+  const job = h.oneOff();
+  const ended = h.runs.end(h.started(job).id, 'skipped', 'tab already open', {
+    finishOneOff: false,
+  });
+  assert.equal(ended.state, 'skipped');
+  assert.equal(h.jobs.get(job.id).status, 'pending');
+});
+
+test('endIfRunning ends a running run, finishing a one-off, and returns it', () => {
+  const h = harness();
+  const job = h.oneOff();
+  const run = h.started(job);
+  h.clock.now = h.clock.now.plus({ minutes: 31 });
+  const ended = h.runs.endIfRunning(run.id, 'no_report', 'no report in 30 min');
+  assert.ok(ended);
+  assert.equal(ended.state, 'no_report');
+  assert.equal(ended.reason, 'no report in 30 min');
+  assert.equal(ended.ended_at, '2026-09-01T14:31:00Z');
+  assert.equal(h.jobs.get(job.id).status, 'done');
+});
+
+test('endIfRunning leaves a run that already reported alone and returns null', () => {
+  const h = harness();
+  const job = h.recurring();
+  const run = h.started(job);
+  h.report(run, { outcome: 'nothing', reason: 'quiet week' });
+  assert.equal(h.runs.endIfRunning(run.id, 'no_report', 'no report in 30 min'), null);
+  const after = h.runs.get(run.id);
+  assert.equal(after.state, 'nothing');
+  assert.equal(after.reason, 'quiet week');
+  assert.throws(() => h.runs.endIfRunning('nope', 'no_report', 'x'), NotFound);
+});
+
 test('listForJob is newest first; list filters by state and since; running lists open runs', () => {
   const h = harness();
   const a = h.recurring();

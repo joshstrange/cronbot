@@ -24,6 +24,12 @@ export const MIN_EVERY_SECONDS = 3600;
 export const CLAIM_STALE_SECONDS = 600;
 export const DONE_RETENTION_DAYS = 90;
 export const BRIEF_RETENTION_DAYS = 30;
+/** Deferred dispatches (Herdr unreachable) before a job is degraded instead. */
+export const MAX_DEFERRALS = 30;
+const MAX_ADVANCE_STEPS = 10_000;
+
+/** What a dispatch did: an agent is running, or it was skipped, degraded or deferred. */
+export type DispatchOutcome = 'running' | 'skipped' | 'degraded' | 'defer';
 
 export type JobStatus = 'pending' | 'done' | 'failed' | 'awaiting_approval';
 
@@ -445,6 +451,60 @@ export class JobStore {
     });
   }
 
+  // --- dispatching ------------------------------------------------------------
+
+  /**
+   * Record what one dispatch of a job did to its schedule, in one transaction
+   * on the re-read row (spec §8.5; Python's `finalize`):
+   *
+   * - `defer` counts a deferral. At MAX_DEFERRALS the count resets and the
+   *   dispatch is finished as `degraded`, and `exhausted` tells the caller to
+   *   degrade; below it, nothing else changes.
+   * - Otherwise deferrals reset. A recurring job whose series due has passed
+   *   advances from that original due (never from now) to the first
+   *   occurrence after now, and is done once that passes `until`; a
+   *   `retry_due` that has passed is cleared. A one-off stays pending only
+   *   while its run is `running`, and is otherwise done.
+   *
+   * Only pending, live jobs change. The claim is left for the caller to release.
+   */
+  finalizeDispatch(
+    id: string,
+    outcome: DispatchOutcome,
+    now: DateTime,
+  ): { job: Job | null; exhausted: boolean } {
+    return transaction(this.db, () => {
+      const row = first(
+        this.db,
+        this.db.selectFrom('jobs').selectAll().where('id', '=', id).where('deleted_at', 'is', null),
+      );
+      if (row === undefined) return { job: null, exhausted: false };
+      const job = jobFromRow(row);
+      if (job.status !== 'pending') return { job, exhausted: false };
+
+      let exhausted = false;
+      if (outcome === 'defer') {
+        job.deferrals += 1;
+        if (job.deferrals < MAX_DEFERRALS) {
+          this.save(job);
+          return { job, exhausted };
+        }
+        exhausted = true;
+        outcome = 'degraded';
+      }
+      job.deferrals = 0;
+
+      if (job.every === null) {
+        if (outcome !== 'running') job.status = 'done';
+      } else {
+        this.advanceSeries(job, now);
+        if (job.retry_due !== null && resolve(job.retry_due, job.tz) <= now) job.retry_due = null;
+      }
+      this.save(job);
+      return { job, exhausted };
+    });
+  }
+
   // --- dispatch claims --------------------------------------------------------
 
   /** Claim a job for dispatch. False when someone else already holds it. */
@@ -562,6 +622,34 @@ export class JobStore {
   }
 
   // --- internals --------------------------------------------------------------
+
+  /** Move a recurring job's passed series due to its first occurrence after now (in place). */
+  private advanceSeries(job: Job, now: DateTime): void {
+    let next = resolve(job.due, job.tz);
+    if (next > now) return;
+    for (let i = 0; next <= now; i++) {
+      if (i >= MAX_ADVANCE_STEPS) {
+        job.status = 'failed';
+        log(`${job.id}: could not advance past now, marking failed`);
+        return;
+      }
+      next = advance(next, job.every as string);
+    }
+    if (job.until) {
+      let limit: DateTime | null = null;
+      try {
+        limit = parseAt(job.until, { now, zone: job.tz });
+      } catch {
+        // An unparseable until never stops the series (as in Python).
+      }
+      if (limit !== null && next > limit) {
+        job.status = 'done';
+        return;
+      }
+    }
+    job.due = naive(next);
+    log(`${job.id} re-armed for ${job.due}`);
+  }
 
   private exists(id: string): boolean {
     return (
