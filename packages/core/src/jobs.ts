@@ -1,0 +1,633 @@
+import { readdirSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve as resolvePath } from 'node:path';
+import { DateTime } from 'luxon';
+import { AGENTS, type AgentName, type Config, isAtLeastAsStrict } from './config.js';
+import { all, type Db, exec, first, type JobsTable, transaction } from './db.js';
+import { Claimed, Invalid } from './errors.js';
+import { matchRef, newJobId, slugify, uniqueSlug } from './ids.js';
+import { log } from './log.js';
+import { paths } from './paths.js';
+import {
+  advance,
+  durationSeconds,
+  isValidZone,
+  localTzName,
+  naive,
+  parseAt,
+  parseDuration,
+  resolve,
+} from './time.js';
+
+export const MIN_EVERY_SECONDS = 3600;
+export const CLAIM_STALE_SECONDS = 600;
+export const DONE_RETENTION_DAYS = 90;
+export const BRIEF_RETENTION_DAYS = 30;
+
+export type JobStatus = 'pending' | 'done' | 'failed' | 'awaiting_approval';
+
+export interface Job {
+  id: string;
+  text: string;
+  context: string | null;
+  label: string;
+  /** Naive wall clock `YYYY-MM-DDTHH:MM:SS`, resolved in `tz` only at comparison time. */
+  due: string;
+  tz: string;
+  every: string | null;
+  until: string | null;
+  cwd: string;
+  workspace: string;
+  /** Null means `config.default_agent`. */
+  agent: AgentName | null;
+  /** Null means the agent's configured mode. Never looser than it. */
+  permission_mode: string | null;
+  status: JobStatus;
+  origin: Record<string, unknown> | null;
+  created_at: string;
+  claim_pid: number | null;
+  claim_at: string | null;
+  deferrals: number;
+  /** An extra one-off occurrence (naive, in `tz`) from an agent snooze on a recurring job. */
+  retry_due: string | null;
+  deleted_at: string | null;
+}
+
+export interface Warning {
+  code: 'cwd_untrusted' | 'warning';
+  message: string;
+}
+
+export interface CreateJob {
+  text: string;
+  at?: string;
+  in?: string;
+  cwd: string;
+  /** IANA zone the wall clock is written in. Defaults to this host's zone. */
+  tz?: string | null;
+  workspace?: string | null;
+  label?: string | null;
+  every?: string | null;
+  until?: string | null;
+  context?: string | null;
+  agent?: string | null;
+  permission_mode?: string | null;
+  origin?: Record<string, unknown> | null;
+}
+
+/** Absent leaves a field alone; `''` or `null` clears it. */
+export type EditJob = Partial<{
+  text: string;
+  at: string;
+  in: string;
+  tz: string | null;
+  cwd: string;
+  workspace: string | null;
+  label: string | null;
+  every: string | null;
+  until: string | null;
+  context: string | null;
+  agent: string | null;
+  permission_mode: string | null;
+}>;
+
+export interface EditResult {
+  job: Job;
+  changed: string[];
+  rephased: string | null;
+  warnings: Warning[];
+}
+
+/** Whether `agent` has trusted `cwd` (read-only; wired to the agent adapters by the caller). */
+export type TrustCheck = (agent: AgentName, cwd: string) => boolean;
+
+const AGENT_TITLES: Record<AgentName, string> = { claude: 'Claude Code', codex: 'Codex' };
+
+function isoSeconds(dt: DateTime): string {
+  return dt.set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
+}
+
+function toJob(row: JobsTable): Job {
+  return {
+    ...row,
+    agent: row.agent as AgentName | null,
+    status: row.status as JobStatus,
+    origin: row.origin === null ? null : (JSON.parse(row.origin) as Record<string, unknown>),
+  };
+}
+
+function toRow(job: Job): JobsTable {
+  return { ...job, origin: job.origin === null ? null : JSON.stringify(job.origin) };
+}
+
+function checkEvery(every: string): void {
+  const { kind, n } = parseDuration(every);
+  if (durationSeconds(kind, n) < MIN_EVERY_SECONDS) {
+    throw new Invalid('--every must be at least 1h (a tab every few minutes is a tab bomb)');
+  }
+}
+
+function checkZone(zone: string): void {
+  if (!isValidZone(zone)) {
+    throw new Invalid(`unknown timezone "${zone}". Use an IANA name, e.g. America/New_York.`);
+  }
+}
+
+function checkAgent(agent: string | null | undefined): AgentName | null {
+  if (!agent) return null;
+  if (!(AGENTS as readonly string[]).includes(agent)) {
+    throw new Invalid(`unknown agent "${agent}". Use one of: ${AGENTS.join(', ')}`);
+  }
+  return agent as AgentName;
+}
+
+function checkCwd(cwd: string | undefined): string {
+  if (!cwd) throw new Invalid('cwd is required');
+  const expanded = cwd === '~' || cwd.startsWith('~/') ? homedir() + cwd.slice(1) : cwd;
+  const abs = resolvePath(expanded);
+  let isDir: boolean;
+  try {
+    isDir = statSync(abs).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) throw new Invalid(`--cwd ${abs} is not a directory`);
+  return abs;
+}
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every rule about a job's fields and lifecycle, over the `jobs` table. Each
+ * mutation is one transaction that re-reads the row, so several stores (and
+ * processes) on one file never lose each other's updates.
+ */
+export class JobStore {
+  constructor(
+    private readonly db: Db,
+    private readonly clock: () => DateTime,
+    private readonly config: Config,
+    private readonly isTrusted: TrustCheck = () => true,
+  ) {}
+
+  // --- reading ---------------------------------------------------------------
+
+  /** Resolve a reference (id, id prefix, hex tail, or label). Tombstoned jobs are never found. */
+  get(ref: string, { includeDone = true }: { includeDone?: boolean } = {}): Job {
+    let q = this.db.selectFrom('jobs').selectAll().where('deleted_at', 'is', null);
+    if (!includeDone) q = q.where('status', '=', 'pending');
+    return matchRef(all(this.db, q).map(toJob), ref, 'job');
+  }
+
+  /** Pending jobs (every live job with `all`), pending first, then by resolved due. */
+  list({ all: everything = false }: { all?: boolean } = {}): Job[] {
+    let q = this.db.selectFrom('jobs').selectAll().where('deleted_at', 'is', null);
+    if (!everything) q = q.where('status', '=', 'pending');
+    const keyed = all(this.db, q).map((row) => {
+      const job = toJob(row);
+      let at = Number.POSITIVE_INFINITY;
+      try {
+        at = resolve(job.due, job.tz).toMillis();
+      } catch {
+        // An unresolvable row sorts last rather than breaking the list.
+      }
+      return { job, pending: job.status === 'pending' ? 0 : 1, at };
+    });
+    keyed.sort((a, b) => a.pending - b.pending || a.at - b.at);
+    return keyed.map((k) => k.job);
+  }
+
+  /** The earlier of `due` and `retry_due`. */
+  nextFire(job: Job): DateTime {
+    const due = resolve(job.due, job.tz);
+    if (job.retry_due === null) return due;
+    const retry = resolve(job.retry_due, job.tz);
+    return retry < due ? retry : due;
+  }
+
+  /**
+   * Due jobs, soonest first: pending, unclaimed, not deleted, with no `running`
+   * run, and `nextFire(job) <= now`. The predicate is absolute, never "came due
+   * since the last tick", so a machine asleep for days needs no catch-up.
+   */
+  selectDue(now: DateTime): Job[] {
+    const rows = all(
+      this.db,
+      this.db
+        .selectFrom('jobs')
+        .selectAll()
+        .where('status', '=', 'pending')
+        .where('claim_pid', 'is', null)
+        .where('deleted_at', 'is', null)
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('runs')
+                .select('runs.id')
+                .whereRef('runs.job_id', '=', 'jobs.id')
+                .where('runs.state', '=', 'running'),
+            ),
+          ),
+        ),
+    );
+    const due: { job: Job; at: number }[] = [];
+    for (const row of rows) {
+      const job = toJob(row);
+      let at: number;
+      try {
+        at = this.nextFire(job).toMillis();
+      } catch (e) {
+        log(`cannot resolve ${job.id} (${job.due} ${job.tz}): ${(e as Error).message}`);
+        continue;
+      }
+      if (at <= now.toMillis()) due.push({ job, at });
+    }
+    due.sort((a, b) => a.at - b.at);
+    return due.map((d) => d.job);
+  }
+
+  // --- creating and editing ---------------------------------------------------
+
+  create(input: CreateJob): { job: Job; warnings: Warning[] } {
+    // Everything that can fail, fails before the transaction.
+    if (!input.text || !input.text.trim()) throw new Invalid('text is required');
+    if (Boolean(input.at) === Boolean(input.in)) {
+      throw new Invalid('pass exactly one of --at or --in');
+    }
+    const now = this.clock();
+    const zone = input.tz || localTzName();
+    checkZone(zone);
+    const due = input.at
+      ? parseAt(input.at, { now, zone })
+      : advance(now, input.in as string).setZone(zone);
+    if (input.every) checkEvery(input.every);
+    if (input.until) parseAt(input.until, { now, zone });
+    const cwd = checkCwd(input.cwd);
+    const agent = checkAgent(input.agent);
+    const permissionMode = input.permission_mode || null;
+    if (permissionMode !== null) this.checkPermissionMode(agent, permissionMode);
+
+    const job = transaction(this.db, () => {
+      const id = newJobId((candidate) => this.exists(candidate), now);
+      const label = uniqueSlug(this.takenLabels(), input.label || slugify(input.text), id);
+      const job: Job = {
+        id,
+        text: input.text,
+        context: input.context || null,
+        label,
+        due: naive(due),
+        tz: zone,
+        every: input.every || null,
+        until: input.until || null,
+        cwd,
+        workspace: input.workspace || this.config.default_workspace,
+        agent,
+        permission_mode: permissionMode,
+        status: 'pending',
+        origin: input.origin ?? null,
+        created_at: isoSeconds(now),
+        claim_pid: null,
+        claim_at: null,
+        deferrals: 0,
+        retry_due: null,
+        deleted_at: null,
+      };
+      exec(this.db, this.db.insertInto('jobs').values(toRow(job)));
+      return job;
+    });
+    return { job, warnings: this.trustWarnings(job) };
+  }
+
+  /**
+   * Change a job in place, keeping its id. Identity and history (id,
+   * created_at, origin, runs) are not editable; status and deferrals move only
+   * as a consequence of rescheduling, as snooze moves them.
+   */
+  edit(ref: string, patch: EditJob, { force = false }: { force?: boolean } = {}): EditResult {
+    // Everything that can be checked without the row fails before the transaction.
+    if (patch.at && patch.in) throw new Invalid('pass at most one of --at or --in');
+    if (patch.every) checkEvery(patch.every);
+    if (patch.tz) checkZone(patch.tz);
+    const cwd = patch.cwd === undefined ? undefined : checkCwd(patch.cwd);
+    if (patch.text !== undefined && (typeof patch.text !== 'string' || !patch.text.trim())) {
+      throw new Invalid('text must be a non-empty string');
+    }
+    const agent = patch.agent === undefined ? undefined : checkAgent(patch.agent);
+
+    const changed = (
+      [
+        ['text', patch.text !== undefined],
+        ['due', Boolean(patch.at || patch.in)],
+        ['tz', patch.tz !== undefined],
+        ['cwd', patch.cwd !== undefined],
+        ['workspace', patch.workspace !== undefined],
+        ['label', patch.label !== undefined],
+        ['every', patch.every !== undefined],
+        ['until', patch.until !== undefined],
+        ['context', patch.context !== undefined],
+        ['agent', patch.agent !== undefined],
+        ['permission_mode', patch.permission_mode !== undefined],
+      ] as const
+    )
+      .filter(([, given]) => given)
+      .map(([name]) => name as string);
+    if (changed.length === 0) {
+      throw new Invalid(
+        'nothing to edit; pass at least one of --text/--at/--in/--tz/--cwd/--workspace/' +
+          '--label/--every/--until/--context/--agent/--permission-mode',
+      );
+    }
+
+    const now = this.clock();
+    let rephased: string | null = null;
+    const job = transaction(this.db, () => {
+      this.clearStaleClaims();
+      const job = this.get(ref);
+      if (job.claim_pid !== null && !force) {
+        throw new Claimed(
+          `${job.id} is being dispatched right now (pid ${job.claim_pid}, since ${job.claim_at}). ` +
+            'Retry in a minute, or pass --force.',
+        );
+      }
+
+      // The job's own zone, not this host's: an edit from another timezone must
+      // not silently re-zone a wall clock chosen on purpose. `tz` moves it.
+      const zone = patch.tz || job.tz || localTzName();
+
+      if (patch.text !== undefined) job.text = patch.text;
+      if (patch.every !== undefined) {
+        job.every = patch.every || null;
+        job.retry_due = null;
+        if (!job.every && job.until) {
+          // `until` is a stopping rule for a repeat that no longer exists.
+          job.until = null;
+          if (!changed.includes('until')) changed.push('until');
+        }
+      }
+      if (patch.at || patch.in) {
+        const due = patch.in
+          ? advance(now, patch.in).setZone(zone)
+          : parseAt(patch.at as string, { now, zone });
+        job.due = naive(due);
+        job.deferrals = 0;
+        job.retry_due = null;
+        // Redating into the future revives a finished job, but never approves one.
+        if ((job.status === 'done' || job.status === 'failed') && due > now) {
+          job.status = 'pending';
+        }
+        if (job.every) rephased = `every ${job.every} now runs from ${job.due.slice(11, 16)}`;
+      }
+      if (patch.tz !== undefined) {
+        job.tz = zone;
+        job.retry_due = null;
+      }
+      if (patch.context !== undefined) job.context = patch.context || null;
+      if (cwd !== undefined) job.cwd = cwd;
+      if (patch.workspace !== undefined) {
+        job.workspace = patch.workspace || this.config.default_workspace;
+      }
+      if (patch.until !== undefined) {
+        if (patch.until) parseAt(patch.until, { now, zone });
+        job.until = patch.until || null;
+      }
+      if (patch.label !== undefined) {
+        job.label = uniqueSlug(this.takenLabels(job.id), patch.label || slugify(job.text), job.id);
+      }
+      if (agent !== undefined) job.agent = agent;
+      if (patch.permission_mode !== undefined) job.permission_mode = patch.permission_mode || null;
+      if ((agent !== undefined || patch.permission_mode !== undefined) && job.permission_mode) {
+        this.checkPermissionMode(job.agent, job.permission_mode);
+      }
+
+      this.save(job);
+      return job;
+    });
+    return { job, changed, rephased, warnings: this.trustWarnings(job) };
+  }
+
+  // --- lifecycle --------------------------------------------------------------
+
+  /** Push the due out by `dur` from whichever is later, the due or now. */
+  snooze(ref: string, dur: string): Job {
+    parseDuration(dur);
+    const now = this.clock();
+    return transaction(this.db, () => {
+      const job = this.get(ref);
+      const due = resolve(job.due, job.tz);
+      const base = due > now ? due : now.setZone(job.tz);
+      job.due = naive(advance(base, dur));
+      if (job.status !== 'awaiting_approval') job.status = 'pending';
+      job.claim_pid = null;
+      job.claim_at = null;
+      job.deferrals = 0;
+      job.retry_due = null;
+      this.save(job);
+      return job;
+    });
+  }
+
+  done(ref: string): Job {
+    return transaction(this.db, () => {
+      const job = this.get(ref);
+      job.status = 'done';
+      job.claim_pid = null;
+      job.claim_at = null;
+      job.retry_due = null;
+      this.save(job);
+      return job;
+    });
+  }
+
+  /** Tombstone a job. It disappears from lists and lookups; its runs stay as history. */
+  remove(ref: string): Job {
+    const now = this.clock();
+    return transaction(this.db, () => {
+      const job = this.get(ref);
+      job.deleted_at = isoSeconds(now);
+      this.save(job);
+      return job;
+    });
+  }
+
+  // --- dispatch claims --------------------------------------------------------
+
+  /** Claim a job for dispatch. False when someone else already holds it. */
+  claim(id: string, pid: number): boolean {
+    const now = this.clock();
+    return (
+      exec(
+        this.db,
+        this.db
+          .updateTable('jobs')
+          .set({ claim_pid: pid, claim_at: isoSeconds(now) })
+          .where('id', '=', id)
+          .where('claim_pid', 'is', null),
+      ) === 1
+    );
+  }
+
+  release(id: string): void {
+    exec(
+      this.db,
+      this.db.updateTable('jobs').set({ claim_pid: null, claim_at: null }).where('id', '=', id),
+    );
+  }
+
+  /**
+   * A dispatcher killed mid-flight leaves a claim behind. When its pid is gone
+   * and the claim is older than CLAIM_STALE_SECONDS, the job goes back in the
+   * queue. Returns the ids released.
+   */
+  clearStaleClaims(): string[] {
+    const now = this.clock();
+    return transaction(this.db, () => {
+      const claimed = all(
+        this.db,
+        this.db
+          .selectFrom('jobs')
+          .select(['id', 'claim_pid', 'claim_at'])
+          .where('claim_pid', 'is not', null),
+      );
+      const cleared: string[] = [];
+      for (const { id, claim_pid: pid, claim_at: at } of claimed) {
+        const claimedAt = at === null ? null : DateTime.fromISO(at, { setZone: true });
+        const age =
+          claimedAt?.isValid === true
+            ? (now.toMillis() - claimedAt.toMillis()) / 1000
+            : CLAIM_STALE_SECONDS + 1;
+        if (isAlive(pid as number) || age <= CLAIM_STALE_SECONDS) continue;
+        this.release(id);
+        log(`cleared stale claim on ${id} (pid ${pid})`);
+        cleared.push(id);
+      }
+      return cleared;
+    });
+  }
+
+  // --- housekeeping -----------------------------------------------------------
+
+  /**
+   * Tombstone done jobs whose last run ended more than DONE_RETENTION_DAYS ago,
+   * and delete brief files older than BRIEF_RETENTION_DAYS. Runs are kept.
+   */
+  prune(now: DateTime): { tombstoned: string[]; briefsDeleted: number } {
+    const tombstoned = transaction(this.db, () => {
+      const rows = all(
+        this.db,
+        this.db
+          .selectFrom('jobs')
+          .innerJoin('runs', 'runs.job_id', 'jobs.id')
+          .select(['jobs.id as id', 'runs.started_at as started_at', 'runs.ended_at as ended_at'])
+          .where('jobs.status', '=', 'done')
+          .where('jobs.deleted_at', 'is', null),
+      );
+      const last = new Map<string, number>();
+      for (const row of rows) {
+        const at = DateTime.fromISO(row.ended_at ?? row.started_at, { setZone: true });
+        if (!at.isValid) continue;
+        last.set(row.id, Math.max(last.get(row.id) ?? 0, at.toMillis()));
+      }
+      const out: string[] = [];
+      for (const [id, at] of last) {
+        if (Math.floor((now.toMillis() - at) / 86_400_000) <= DONE_RETENTION_DAYS) continue;
+        exec(
+          this.db,
+          this.db
+            .updateTable('jobs')
+            .set({ deleted_at: isoSeconds(now) })
+            .where('id', '=', id),
+        );
+        out.push(id);
+      }
+      return out.sort();
+    });
+
+    let briefsDeleted = 0;
+    const cutoff = now.toMillis() - BRIEF_RETENTION_DAYS * 86_400_000;
+    const dir = paths().briefs;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      const file = join(dir, name);
+      try {
+        if (statSync(file).mtimeMs < cutoff) {
+          rmSync(file);
+          briefsDeleted += 1;
+        }
+      } catch {
+        // Gone already, or not ours to remove.
+      }
+    }
+    return { tombstoned, briefsDeleted };
+  }
+
+  // --- internals --------------------------------------------------------------
+
+  private exists(id: string): boolean {
+    return (
+      first(this.db, this.db.selectFrom('jobs').select('id').where('id', '=', id)) !== undefined
+    );
+  }
+
+  /** Labels held by live jobs that are not done, optionally ignoring one job. */
+  private takenLabels(excludeId?: string): Set<string> {
+    let q = this.db
+      .selectFrom('jobs')
+      .select('label')
+      .where('deleted_at', 'is', null)
+      .where('status', '!=', 'done');
+    if (excludeId !== undefined) q = q.where('id', '!=', excludeId);
+    return new Set(all(this.db, q).map((r) => r.label));
+  }
+
+  private save(job: Job): void {
+    const { id, ...fields } = toRow(job);
+    exec(this.db, this.db.updateTable('jobs').set(fields).where('id', '=', id));
+  }
+
+  private effectiveAgent(agent: AgentName | null): AgentName {
+    return agent ?? this.config.default_agent;
+  }
+
+  /** A job may set a mode equal to or stricter than its agent's configured one, never looser. */
+  private checkPermissionMode(agent: AgentName | null, mode: string): void {
+    const name = this.effectiveAgent(agent);
+    const configured = this.config.agents[name].permission_mode;
+    if (!isAtLeastAsStrict(name, mode, configured)) {
+      throw new Invalid(
+        `${name} permission mode "${mode}" is looser than the configured "${configured}"; ` +
+          'a job may only tighten permissions',
+      );
+    }
+  }
+
+  private trustWarnings(job: Job): Warning[] {
+    const agent = this.effectiveAgent(job.agent);
+    try {
+      if (this.isTrusted(agent, job.cwd)) return [];
+    } catch {
+      // Cannot tell. The job is already saved; do not fail the call on a guess.
+      return [];
+    }
+    return [
+      {
+        code: 'cwd_untrusted',
+        message:
+          `${AGENT_TITLES[agent]} has never run in ${job.cwd}, so it will open on the ` +
+          `folder-trust dialog when this fires. Run \`${agent}\` there once.`,
+      },
+    ];
+  }
+}
