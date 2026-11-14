@@ -1,0 +1,28 @@
+{
+  "name": "@cronbot/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "test": "node --import tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@cronbot/core": "*",
+    "@cronbot/dispatch": "*",
+    "@cronbot/protocol": "*",
+    "@hono/node-server": "^2.1.8",
+    "hono": "^4.13.18"
+  },
+  "devDependencies": {
+    "@cronbot/testkit": "*"
+  }
+}

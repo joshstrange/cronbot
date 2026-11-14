@@ -1,0 +1,40 @@
+{
+  "name": "cronbot",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Schedule AI coding agents to run later, in Herdr",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "cronbot": "dist/main.js"
+  },
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "scripts": {
+    "test": "node --import tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "@cronbot/agents": "*",
+    "@cronbot/client": "*",
+    "@cronbot/core": "*",
+    "@cronbot/dispatch": "*",
+    "@cronbot/herdr": "*",
+    "@cronbot/platform": "*",
+    "@cronbot/protocol": "*",
+    "@cronbot/server": "*",
+    "@cronbot/testkit": "*",
+    "tsup": "^9.0.0"
+  }
+}
