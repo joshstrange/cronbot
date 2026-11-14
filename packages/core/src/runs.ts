@@ -1,0 +1,422 @@
+import { sql } from 'kysely';
+import { DateTime } from 'luxon';
+import type { AgentName } from './config.js';
+import { all, type Db, exec, first, type JobsTable, type RunsTable, transaction } from './db.js';
+import { Forbidden, Invalid, NotFound } from './errors.js';
+import { matchRef, newRunId } from './ids.js';
+import { jobFromRow } from './job-rows.js';
+import type { Job } from './jobs.js';
+import { log } from './log.js';
+import { advance, naive, parseDuration, resolve } from './time.js';
+
+/** `running` ends in one of the rest. `skipped`, `degraded` and `failed` are dispatch-level ends. */
+export type RunState =
+  'running' | 'needs_you' | 'nothing' | 'snoozed' | 'no_report' | 'skipped' | 'degraded' | 'failed';
+
+/** States a dispatcher sets on a run (an agent never does). */
+export type DispatchEnd = 'skipped' | 'degraded' | 'failed' | 'no_report';
+
+export interface Run {
+  id: string;
+  job_id: string;
+  /** The agent that actually ran. */
+  agent: AgentName;
+  /** The due wall clock this run was for (series due or retry_due). */
+  occurrence: string;
+  /** UTC instants, `YYYY-MM-DDTHH:MM:SSZ`, so they sort as text. */
+  started_at: string;
+  /** When the outcome was recorded. Null while running, and after needs-you (the agent carries on). */
+  ended_at: string | null;
+  state: RunState;
+  /** When the tab was attached to the Herdr window; null for quiet runs. */
+  promoted_at: string | null;
+  reason: string | null;
+  summary: string | null;
+  /** For `snoozed`: the instant the agent asked to be tried again. */
+  snooze_until: string | null;
+  session_id: string | null;
+  terminal: string | null;
+  agent_name: string | null;
+  tab_label: string | null;
+  brief_path: string | null;
+  /** Promotion attempts deferred because the Herdr window was closed. */
+  promote_deferrals: number;
+  /** A run synthesised from a claude-reminders `fires[]` entry. */
+  legacy: boolean;
+  /** The agent's stop/waiting hook reported for it (it never reported itself). */
+  hook_reported: boolean;
+}
+
+export interface LaunchFields {
+  terminal: string | null;
+  agent_name: string | null;
+  tab_label: string | null;
+  brief_path: string | null;
+  session_id: string | null;
+}
+
+/**
+ * What an agent says about its run. `if_unreported` is the adapter's stop or
+ * waiting-on-input hook: it acts only on a run that is still `running`.
+ * `session_id` is already extracted from the hook input by the caller.
+ */
+export interface Report {
+  outcome: 'needs_you' | 'nothing' | 'snooze' | 'if_unreported';
+  reason?: string;
+  summary?: string;
+  /** Duration `N(m|h|d|w|mo|y)`; required for `snooze`. */
+  for?: string;
+  session_id?: string;
+}
+
+/** Work the caller does after replying: show the run, or close its hidden terminal. */
+export type Effect = { kind: 'promote' } | { kind: 'kill'; delayMs: typeof KILL_DELAY_MS };
+
+/** The agent's own `report` call must get its reply before its terminal goes. */
+export const KILL_DELAY_MS = 1500;
+
+export const UNREPORTED_REASON = 'agent stopped without reporting';
+export const SNOOZE_DROPPED = '(dropped: next scheduled run comes first)';
+
+const OUTCOMES: readonly Report['outcome'][] = ['needs_you', 'nothing', 'snooze', 'if_unreported'];
+
+/** A one-off whose run ends in one of these is finished (spec §6). */
+const FINISHES_ONE_OFF: ReadonlySet<RunState> = new Set([
+  'needs_you',
+  'nothing',
+  'no_report',
+  'degraded',
+  'skipped',
+]);
+
+function instant(dt: DateTime): string {
+  return dt.toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
+}
+
+function toRun(row: RunsTable): Run {
+  return {
+    ...row,
+    agent: row.agent as AgentName,
+    state: row.state as RunState,
+    legacy: row.legacy !== 0,
+    hook_reported: row.hook_reported !== 0,
+  };
+}
+
+function findRun(db: Db, id: string): Run | undefined {
+  const row = first(db, db.selectFrom('runs').selectAll().where('id', '=', id));
+  return row === undefined ? undefined : toRun(row);
+}
+
+/** Resolve a run reference: exact id, else a unique id prefix (or hex tail). */
+function getRun(db: Db, ref: string): Run {
+  const exact = findRun(db, ref);
+  if (exact) return exact;
+  const ids = all(db, db.selectFrom('runs').select('id'));
+  return findRun(db, matchRef(ids, ref, 'run').id) as Run;
+}
+
+function mustRun(db: Db, id: string): Run {
+  const run = findRun(db, id);
+  if (!run) throw new NotFound(`no run "${id}"`);
+  return run;
+}
+
+/** The job a run belongs to, unless it has been tombstoned. */
+function liveJob(db: Db, id: string): Job | null {
+  const row = first(
+    db,
+    db.selectFrom('jobs').selectAll().where('id', '=', id).where('deleted_at', 'is', null),
+  );
+  return row === undefined ? null : jobFromRow(row);
+}
+
+type JobPatch = Partial<Pick<JobsTable, 'due' | 'status' | 'retry_due' | 'deferrals'>>;
+
+function patchJob(db: Db, job: Job, patch: JobPatch): Job {
+  if (Object.keys(patch).length === 0) return job;
+  exec(db, db.updateTable('jobs').set(patch).where('id', '=', job.id));
+  return { ...job, ...patch } as Job;
+}
+
+type RunPatch = Partial<Omit<RunsTable, 'id' | 'job_id'>>;
+
+function patchRun(db: Db, run: Run, patch: RunPatch): Run {
+  if (Object.keys(patch).length > 0) {
+    exec(db, db.updateTable('runs').set(patch).where('id', '=', run.id));
+  }
+  return mustRun(db, run.id);
+}
+
+/** A one-off finishes when its run lands in a finishing state. Never un-approves. */
+function finishOneOff(db: Db, job: Job | null, state: RunState): Job | null {
+  if (job === null || job.every !== null || !FINISHES_ONE_OFF.has(state)) return job;
+  if (job.status !== 'pending') return job;
+  return patchJob(db, job, { status: 'done' });
+}
+
+/**
+ * The runs table: one row per dispatch attempt that got as far as a decision.
+ * The setters take an exact run id (the dispatcher's own); `get` takes a ref.
+ */
+export class RunStore {
+  constructor(
+    private readonly db: Db,
+    private readonly clock: () => DateTime,
+  ) {}
+
+  start(job: Job, occurrence: string, agent: AgentName): Run {
+    const now = this.clock();
+    return transaction(this.db, () => {
+      const id = newRunId((candidate) => findRun(this.db, candidate) !== undefined);
+      const row: RunsTable = {
+        id,
+        job_id: job.id,
+        agent,
+        occurrence,
+        started_at: instant(now),
+        ended_at: null,
+        state: 'running',
+        promoted_at: null,
+        reason: null,
+        summary: null,
+        snooze_until: null,
+        session_id: null,
+        terminal: null,
+        agent_name: null,
+        tab_label: null,
+        brief_path: null,
+        promote_deferrals: 0,
+        legacy: 0,
+        hook_reported: 0,
+      };
+      exec(this.db, this.db.insertInto('runs').values(row));
+      return toRun(row);
+    });
+  }
+
+  /**
+   * A dispatcher-written end: `skipped`, `degraded`, `failed`, or `no_report`
+   * from the timeout backstop. A one-off finishes on any of them but `failed`.
+   */
+  end(id: string, state: DispatchEnd, reason: string): Run {
+    const now = this.clock();
+    return transaction(this.db, () => {
+      const run = mustRun(this.db, id);
+      finishOneOff(this.db, liveJob(this.db, run.job_id), state);
+      return patchRun(this.db, run, { state, reason, ended_at: instant(now) });
+    });
+  }
+
+  get(ref: string): Run {
+    return getRun(this.db, ref);
+  }
+
+  /** A job's runs, newest first. */
+  listForJob(jobId: string, limit = 50): Run[] {
+    return all(
+      this.db,
+      this.db
+        .selectFrom('runs')
+        .selectAll()
+        .where('job_id', '=', jobId)
+        .orderBy('started_at', 'desc')
+        .orderBy(sql`rowid`, 'desc')
+        .limit(limit),
+    ).map(toRun);
+  }
+
+  /** Runs newest first, optionally in one or more states and started at or after `since` (an ISO instant). */
+  list({
+    state,
+    since,
+    limit = 100,
+  }: { state?: RunState | readonly RunState[]; since?: string; limit?: number } = {}): Run[] {
+    let q = this.db.selectFrom('runs').selectAll();
+    if (state !== undefined) {
+      const states = typeof state === 'string' ? [state] : [...state];
+      if (states.length === 0) return [];
+      q = q.where('state', 'in', states);
+    }
+    if (since !== undefined) {
+      const at = DateTime.fromISO(since, { setZone: true });
+      if (!at.isValid) throw new Invalid(`since must be an ISO instant, got "${since}"`);
+      q = q.where('started_at', '>=', instant(at));
+    }
+    return all(
+      this.db,
+      q
+        .orderBy('started_at', 'desc')
+        .orderBy(sql`rowid`, 'desc')
+        .limit(limit),
+    ).map(toRun);
+  }
+
+  /** Every run still `running`, oldest first. */
+  running(): Run[] {
+    return all(
+      this.db,
+      this.db
+        .selectFrom('runs')
+        .selectAll()
+        .where('state', '=', 'running')
+        .orderBy('started_at', 'asc')
+        .orderBy(sql`rowid`, 'asc'),
+    ).map(toRun);
+  }
+
+  setLaunch(id: string, fields: LaunchFields): void {
+    const { terminal, agent_name, tab_label, brief_path, session_id } = fields;
+    this.update(id, { terminal, agent_name, tab_label, brief_path, session_id });
+  }
+
+  setSession(id: string, session_id: string): void {
+    this.update(id, { session_id });
+  }
+
+  /** Record the first promotion; a repeat keeps the original time. */
+  markPromoted(id: string): void {
+    const now = this.clock();
+    transaction(this.db, () => {
+      const run = mustRun(this.db, id);
+      if (run.promoted_at === null) patchRun(this.db, run, { promoted_at: instant(now) });
+    });
+  }
+
+  /** One more deferred promotion; the new count. */
+  bumpPromoteDeferral(id: string): number {
+    return transaction(this.db, () => {
+      const run = mustRun(this.db, id);
+      return patchRun(this.db, run, { promote_deferrals: run.promote_deferrals + 1 })
+        .promote_deferrals;
+    });
+  }
+
+  private update(id: string, patch: RunPatch): void {
+    const changed = exec(this.db, this.db.updateTable('runs').set(patch).where('id', '=', id));
+    if (changed === 0) throw new NotFound(`no run "${id}"`);
+  }
+}
+
+function checkReport(r: Report): void {
+  if (!OUTCOMES.includes(r.outcome)) {
+    throw new Invalid(`unknown outcome "${String(r.outcome)}". Use one of: ${OUTCOMES.join(', ')}`);
+  }
+  if (r.outcome === 'snooze') {
+    if (!r.for) throw new Invalid('snooze needs a duration, e.g. cronbot report snooze 1d');
+    parseDuration(r.for);
+  }
+}
+
+/**
+ * Record an agent's report on its run and apply what it means for the job, in
+ * one transaction. Returns the effects the caller runs after replying:
+ *
+ * - `promote` for needs-you (or a stop without a report) on an unpromoted, open run;
+ * - `kill` for nothing/snooze on an unpromoted, open run, so a hidden agent goes away.
+ *
+ * A promoted run never yields `kill`: the user may be looking at it. A run that
+ * already ended without being shown (a late report after `skipped`, say) is
+ * recorded and yields nothing. A tombstoned job is never changed.
+ */
+export function applyReport(
+  db: Db,
+  clock: () => DateTime,
+  runRef: string,
+  r: Report,
+): { run: Run; job: Job | null; effects: Effect[] } {
+  checkReport(r);
+  const now = clock();
+  return transaction(db, () => {
+    const run = getRun(db, runRef);
+    let job = liveJob(db, run.job_id);
+    const open = run.ended_at === null;
+    const hidden = run.promoted_at === null && open;
+
+    if (r.outcome === 'if_unreported' && run.state !== 'running') {
+      // The agent already said its piece. Only a session id still adds anything.
+      const fill = r.session_id && run.session_id === null ? { session_id: r.session_id } : {};
+      return { run: patchRun(db, run, fill), job, effects: [] };
+    }
+
+    const patch: RunPatch = {};
+    if (r.session_id) patch.session_id = r.session_id;
+    if (r.summary !== undefined) patch.summary = r.summary;
+    const effects: Effect[] = [];
+
+    switch (r.outcome) {
+      case 'needs_you':
+      case 'if_unreported': {
+        patch.state = 'needs_you';
+        if (r.outcome === 'if_unreported') {
+          patch.reason = UNREPORTED_REASON;
+          patch.hook_reported = 1;
+        } else {
+          patch.reason = r.reason ?? null;
+        }
+        if (hidden) effects.push({ kind: 'promote' });
+        job = finishOneOff(db, job, 'needs_you');
+        break;
+      }
+      case 'nothing': {
+        patch.state = 'nothing';
+        patch.reason = r.reason ?? null;
+        if (open) patch.ended_at = instant(now);
+        if (hidden) effects.push({ kind: 'kill', delayMs: KILL_DELAY_MS });
+        job = finishOneOff(db, job, 'nothing');
+        break;
+      }
+      case 'snooze': {
+        const dur = r.for as string;
+        let reason = r.reason ?? null;
+        if (job !== null) {
+          const until = advance(now.setZone(job.tz), dur);
+          patch.snooze_until = instant(until);
+          if (job.every === null) {
+            job = patchJob(db, job, {
+              due: naive(until),
+              status: job.status === 'awaiting_approval' ? job.status : 'pending',
+              deferrals: 0,
+              retry_due: null,
+            });
+          } else if (until >= resolve(job.due, job.tz)) {
+            job = patchJob(db, job, { retry_due: null });
+            reason = reason ? `${reason} ${SNOOZE_DROPPED}` : SNOOZE_DROPPED;
+          } else {
+            job = patchJob(db, job, { retry_due: naive(until) });
+          }
+        } else {
+          patch.snooze_until = instant(advance(now, dur));
+        }
+        patch.state = 'snoozed';
+        patch.reason = reason;
+        if (open) patch.ended_at = instant(now);
+        if (hidden) effects.push({ kind: 'kill', delayMs: KILL_DELAY_MS });
+        break;
+      }
+    }
+
+    return { run: patchRun(db, run, patch), job, effects };
+  });
+}
+
+/**
+ * The series guard (spec §8.4). A request made from inside a run that has not
+ * been promoted may not snooze, edit, finish or remove that run's own job; an
+ * agent working alone may only snooze its occurrence through `report`.
+ */
+export function assertMayMutate(
+  db: Db,
+  runRef: string | undefined,
+  jobId: string,
+  verb: string,
+): void {
+  if (!runRef) return;
+  const run = findRun(db, runRef);
+  if (!run || run.job_id !== jobId || run.promoted_at !== null) return;
+  log(`refused ${verb} on ${jobId} from unpromoted run ${run.id}`);
+  throw new Forbidden(
+    `run ${run.id} has not been promoted; an agent may only snooze this occurrence: ` +
+      'cronbot report snooze <dur> --reason "…"',
+  );
+}

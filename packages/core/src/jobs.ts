@@ -3,9 +3,10 @@ import { homedir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { DateTime } from 'luxon';
 import { AGENTS, type AgentName, type Config, isAtLeastAsStrict } from './config.js';
-import { all, type Db, exec, first, type JobsTable, transaction } from './db.js';
+import { all, type Db, exec, first, transaction } from './db.js';
 import { Claimed, Invalid } from './errors.js';
 import { matchRef, newJobId, slugify, uniqueSlug } from './ids.js';
+import { jobFromRow, jobToRow } from './job-rows.js';
 import { log } from './log.js';
 import { paths } from './paths.js';
 import {
@@ -107,19 +108,6 @@ function isoSeconds(dt: DateTime): string {
   return dt.set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
 }
 
-function toJob(row: JobsTable): Job {
-  return {
-    ...row,
-    agent: row.agent as AgentName | null,
-    status: row.status as JobStatus,
-    origin: row.origin === null ? null : (JSON.parse(row.origin) as Record<string, unknown>),
-  };
-}
-
-function toRow(job: Job): JobsTable {
-  return { ...job, origin: job.origin === null ? null : JSON.stringify(job.origin) };
-}
-
 function checkEvery(every: string): void {
   const { kind, n } = parseDuration(every);
   if (durationSeconds(kind, n) < MIN_EVERY_SECONDS) {
@@ -184,7 +172,7 @@ export class JobStore {
   get(ref: string, { includeDone = true }: { includeDone?: boolean } = {}): Job {
     let q = this.db.selectFrom('jobs').selectAll().where('deleted_at', 'is', null);
     if (!includeDone) q = q.where('status', '=', 'pending');
-    return matchRef(all(this.db, q).map(toJob), ref, 'job');
+    return matchRef(all(this.db, q).map(jobFromRow), ref, 'job');
   }
 
   /** Pending jobs (every live job with `all`), pending first, then by resolved due. */
@@ -192,7 +180,7 @@ export class JobStore {
     let q = this.db.selectFrom('jobs').selectAll().where('deleted_at', 'is', null);
     if (!everything) q = q.where('status', '=', 'pending');
     const keyed = all(this.db, q).map((row) => {
-      const job = toJob(row);
+      const job = jobFromRow(row);
       let at = Number.POSITIVE_INFINITY;
       try {
         at = resolve(job.due, job.tz).toMillis();
@@ -240,7 +228,7 @@ export class JobStore {
     );
     const due: { job: Job; at: number }[] = [];
     for (const row of rows) {
-      const job = toJob(row);
+      const job = jobFromRow(row);
       let at: number;
       try {
         at = this.nextFire(job).toMillis();
@@ -300,7 +288,7 @@ export class JobStore {
         retry_due: null,
         deleted_at: null,
       };
-      exec(this.db, this.db.insertInto('jobs').values(toRow(job)));
+      exec(this.db, this.db.insertInto('jobs').values(jobToRow(job)));
       return job;
     });
     return { job, warnings: this.trustWarnings(job) };
@@ -593,7 +581,7 @@ export class JobStore {
   }
 
   private save(job: Job): void {
-    const { id, ...fields } = toRow(job);
+    const { id, ...fields } = jobToRow(job);
     exec(this.db, this.db.updateTable('jobs').set(fields).where('id', '=', id));
   }
 
