@@ -225,7 +225,17 @@ describe('claude launch', () => {
     getAdapter('claude', config()).launch(o);
     const settings = JSON.parse(readFileSync(join(o.runDir, 'claude-settings.json'), 'utf8'));
     const expected = [{ hooks: [{ type: 'command', command: HOOK_CMD }] }];
-    assert.deepEqual(settings, { hooks: { Stop: expected, Notification: expected } });
+    assert.deepEqual(settings.hooks, { Stop: expected, Notification: expected });
+  });
+
+  test('settings file allows exactly one command: cronbot report, by the prefix the brief uses', () => {
+    for (const cronbotBin of [BIN, '/home/test/.local/state/cronbot/bin/cronbot']) {
+      const o = launchOpts({ cronbotBin, permissionMode: 'manual' });
+      getAdapter('claude', config()).launch(o);
+      const settings = JSON.parse(readFileSync(join(o.runDir, 'claude-settings.json'), 'utf8'));
+      assert.deepEqual(Object.keys(settings).sort(), ['hooks', 'permissions']);
+      assert.deepEqual(settings.permissions, { allow: [`Bash(${cronbotBin} report:*)`] });
+    }
   });
 
   test('the hook command hands the hook JSON to cronbot on stdin', () => {

@@ -4,7 +4,8 @@
 // - Stop / waiting signals: the `Stop` and `Notification` hooks, from a
 //   per-run settings file passed with --settings. Each runs
 //   `report --if-unreported`, which reads the hook JSON (with `session_id`)
-//   on stdin.
+//   on stdin. The same file allows the one `<cronbot> report` Bash command,
+//   so reporting needs no approval in the stricter modes.
 // - Trust: ~/.claude.json `projects[<path>].hasTrustDialogAccepted`. That
 //   file is Claude Code's live state, rewritten by every running session, so
 //   it is only ever read here.
@@ -75,10 +76,14 @@ export function claudeAdapter(config: Config): AgentAdapter {
       ];
       const settingsFile = join(o.runDir, CLAUDE_SETTINGS_FILE);
       mkdirSync(o.runDir, { recursive: true });
-      writeFileSync(
-        settingsFile,
-        `${JSON.stringify({ hooks: { Stop: hook, Notification: hook } }, null, 2)}\n`,
-      );
+      const settings = {
+        hooks: { Stop: hook, Notification: hook },
+        // Exactly the reporting command, written as the brief writes it, so a
+        // run under a stricter mode (manual, acceptEdits, dontAsk) can still
+        // end quietly. Nothing broader; the user's own settings are untouched.
+        permissions: { allow: [`Bash(${o.cronbotBin} report:*)`] },
+      };
+      writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
       const sessionId = randomUUID();
       return {
         argv: [
