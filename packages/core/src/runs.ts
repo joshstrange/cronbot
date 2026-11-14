@@ -4,7 +4,8 @@ import type { AgentName } from './config.js';
 import { all, type Db, exec, first, type JobsTable, type RunsTable, transaction } from './db.js';
 import { Forbidden, Invalid, NotFound } from './errors.js';
 import { matchRef, newRunId } from './ids.js';
-import type { Job, JobStatus } from './jobs.js';
+import { jobFromRow } from './job-rows.js';
+import type { Job } from './jobs.js';
 import { log } from './log.js';
 import { advance, naive, parseDuration, resolve } from './time.js';
 
@@ -102,15 +103,6 @@ function toRun(row: RunsTable): Run {
   };
 }
 
-function toJob(row: JobsTable): Job {
-  return {
-    ...row,
-    agent: row.agent as AgentName | null,
-    status: row.status as JobStatus,
-    origin: row.origin === null ? null : (JSON.parse(row.origin) as Record<string, unknown>),
-  };
-}
-
 function findRun(db: Db, id: string): Run | undefined {
   const row = first(db, db.selectFrom('runs').selectAll().where('id', '=', id));
   return row === undefined ? undefined : toRun(row);
@@ -136,7 +128,7 @@ function liveJob(db: Db, id: string): Job | null {
     db,
     db.selectFrom('jobs').selectAll().where('id', '=', id).where('deleted_at', 'is', null),
   );
-  return row === undefined ? null : toJob(row);
+  return row === undefined ? null : jobFromRow(row);
 }
 
 type JobPatch = Partial<Pick<JobsTable, 'due' | 'status' | 'retry_due' | 'deferrals'>>;

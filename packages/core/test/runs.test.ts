@@ -211,7 +211,7 @@ test('setLaunch, setSession, markPromoted and bumpPromoteDeferral record dispatc
 
 // --- applyReport ------------------------------------------------------------------
 
-test('needs_you_on_running: state needs_you, effects [promote], job untouched', () => {
+test('needs_you_on_running: state needs_you, effects [promote], recurring job untouched', () => {
   const h = harness();
   const job = h.recurring();
   const run = h.started(job);
@@ -265,6 +265,14 @@ test('snooze_oneoff_moves_due_to_now_plus_D: due = naive(now+1d), status pending
   assert.equal(out.job?.retry_due, null);
   assert.deepEqual(h.jobs.get(job.id), out.job);
   assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+});
+
+test('the job a report returns has the shape JobStore returns, origin included', () => {
+  const h = harness();
+  const job = h.oneOff({ origin: { source: 'test', n: 1 } });
+  const out = h.report(h.started(job), { outcome: 'snooze', for: '1d' });
+  assert.deepEqual(out.job?.origin, { source: 'test', n: 1 });
+  assert.deepEqual(out.job, h.jobs.get(job.id));
 });
 
 test('snooze_recurring_sets_retry_due_only: retry_due = now+1d, due unchanged', () => {
