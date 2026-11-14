@@ -3,6 +3,7 @@ import { done } from './done.js';
 import { doctor } from './doctor.js';
 import { edit } from './edit.js';
 import { fire } from './fire.js';
+import { importCmd } from './import.js';
 import { install } from './install.js';
 import { list } from './list.js';
 import { next } from './next.js';
@@ -34,4 +35,5 @@ export const commands: Register[] = [
   install,
   uninstall,
   doctor,
+  importCmd,
 ];
