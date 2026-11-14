@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { getPlatform, setupPath, type PlatformDeps } from '../src/index.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const golden = join(here, '..', 'test', 'golden');
+
+const opts = {
+  nodePath: '/opt/test/node',
+  cliPath: '/opt/test/cronbot/cli.js',
+  stateDir: '/home/test/.local/state/cronbot',
+  env: { PATH: '/usr/bin:/bin', HOME: '/home/test' },
+};
+
+type Call = { file: string; args: string[] };
+function stubs(present: string[] = [], failFirst = false) {
+  const calls: Call[] = [];
+  const deps: Partial<PlatformDeps> = {
+    execFile: async (file, args) => {
+      calls.push({ file, args });
+      if (failFirst && calls.length === 1) throw new Error('boom');
+    },
+    exists: (p) => present.includes(p),
+    homeDir: () => '/home/test',
+    uid: () => 501,
+  };
+  return { calls, deps };
+}
+
+function checkGolden(os: string, files: { path: string; contents: string }[]) {
+  for (const f of files) {
+    const g = join(golden, os, f.path.replace(/^.*\//, ''));
+    if (process.env['UPDATE_GOLDEN']) {
+      mkdirSync(dirname(g), { recursive: true });
+      writeFileSync(g, f.contents);
+    }
+    assert.equal(f.contents, readFileSync(g, 'utf8'), g);
+  }
+}
+
+describe('darwin service files', () => {
+  const p = getPlatform('darwin', stubs().deps);
+  const files = p.serviceFiles(opts);
+
+  test('match golden files at the LaunchAgents paths', () => {
+    assert.deepEqual(
+      files.map((f) => f.path),
+      [
+        '/home/test/Library/LaunchAgents/com.cronbot.serve.plist',
+        '/home/test/Library/LaunchAgents/com.cronbot.tick.plist',
+      ],
+    );
+    checkGolden('darwin', files);
+  });
+
+  test('serve is KeepAlive+RunAtLoad, tick is StartInterval 60+RunAtLoad', () => {
+    const [serve, tick] = files.map((f) => f.contents);
+    assert.match(serve!, /<key>KeepAlive<\/key>\s*<true\/>/);
+    assert.match(serve!, /<key>RunAtLoad<\/key>\s*<true\/>/);
+    assert.match(tick!, /<key>StartInterval<\/key>\s*<integer>60<\/integer>/);
+    assert.match(tick!, /<key>RunAtLoad<\/key>\s*<true\/>/);
+    assert.match(
+      serve!,
+      /<string>\/opt\/test\/node<\/string>\s*<string>\/opt\/test\/cronbot\/cli.js<\/string>\s*<string>serve<\/string>/,
+    );
+    assert.match(tick!, /<string>tick<\/string>/);
+    assert.match(serve!, /launchd-serve\.log/);
+    assert.match(tick!, /launchd-tick\.log/);
+  });
+
+  test('escapes XML in values', () => {
+    const f = p.serviceFiles({ ...opts, env: { X: 'a&b<c>' } });
+    assert.match(f[0]!.contents, /a&amp;b&lt;c&gt;/);
+  });
+
+  test('install and uninstall commands', () => {
+    assert.deepEqual(p.installCommands(files), [
+      ['launchctl', 'bootout', 'gui/501/com.cronbot.serve'],
+      ['launchctl', 'bootstrap', 'gui/501', files[0]!.path],
+      ['launchctl', 'bootout', 'gui/501/com.cronbot.tick'],
+      ['launchctl', 'bootstrap', 'gui/501', files[1]!.path],
+    ]);
+    assert.deepEqual(p.uninstallCommands(), [
+      ['launchctl', 'bootout', 'gui/501/com.cronbot.serve'],
+      ['launchctl', 'bootout', 'gui/501/com.cronbot.tick'],
+    ]);
+    assert.match(p.restartHint(), /launchctl kickstart/);
+  });
+});
+
+describe('linux service files', () => {
+  const p = getPlatform('linux', stubs().deps);
+  const files = p.serviceFiles(opts);
+
+  test('match golden files at the systemd user paths', () => {
+    assert.deepEqual(
+      files.map((f) => f.path),
+      [
+        '/home/test/.config/systemd/user/cronbot-serve.service',
+        '/home/test/.config/systemd/user/cronbot-tick.service',
+        '/home/test/.config/systemd/user/cronbot-tick.timer',
+      ],
+    );
+    checkGolden('linux', files);
+  });
+
+  test('required directives', () => {
+    const [serve, tickSvc, timer] = files.map((f) => f.contents);
+    assert.match(serve!, /^Restart=always$/m);
+    assert.match(serve!, /^ExecStart=\/opt\/test\/node \/opt\/test\/cronbot\/cli\.js serve$/m);
+    assert.match(tickSvc!, /^Type=oneshot$/m);
+    assert.match(timer!, /^OnBootSec=60$/m);
+    assert.match(timer!, /^OnUnitActiveSec=60$/m);
+    assert.match(timer!, /^Persistent=true$/m);
+  });
+
+  test('quotes paths with spaces', () => {
+    const f = p.serviceFiles({ ...opts, nodePath: '/opt/my node/node' });
+    assert.match(f[0]!.contents, /^ExecStart="\/opt\/my node\/node" /m);
+  });
+
+  test('install and uninstall commands', () => {
+    assert.deepEqual(p.installCommands(files), [
+      ['systemctl', '--user', 'daemon-reload'],
+      ['systemctl', '--user', 'enable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
+    ]);
+    assert.deepEqual(p.uninstallCommands()[0]?.slice(0, 3), ['systemctl', '--user', 'disable']);
+    assert.match(p.restartHint(), /systemctl --user restart/);
+  });
+});
+
+test('service files carry no token or secret', () => {
+  for (const os of ['darwin', 'linux']) {
+    for (const f of getPlatform(os, stubs().deps).serviceFiles(opts)) {
+      assert.doesNotMatch(f.contents, /token|secret|password/i);
+    }
+  }
+});
+
+test('unsupported platform throws', () => {
+  assert.throws(() => getPlatform('win32'), /unsupported/);
+});
+
+describe('setupPath', () => {
+  const saved = process.env['PATH'];
+  afterEach(() => {
+    process.env['PATH'] = saved;
+  });
+
+  test('puts the standard dirs first, keeps existing, no duplicates', () => {
+    process.env['PATH'] = '/usr/bin:/custom/bin::/opt/homebrew/bin:/custom/bin';
+    setupPath();
+    const parts = process.env['PATH']!.split(':');
+    const home = process.env['HOME']!;
+    assert.deepEqual(parts.slice(0, 8), [
+      `${home}/.local/bin`,
+      `${home}/bin`,
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+    ]);
+    assert.deepEqual(parts.slice(8), ['/custom/bin']);
+    assert.equal(new Set(parts).size, parts.length);
+  });
+
+  test('works with an empty PATH', () => {
+    delete process.env['PATH'];
+    setupPath();
+    assert.equal(process.env['PATH']!.split(':').length, 8);
+  });
+});
+
+describe('darwin notify', () => {
+  const brew = '/opt/homebrew/bin/terminal-notifier';
+  const intel = '/usr/local/bin/terminal-notifier';
+
+  test('terminal-notifier with -execute and per-group -group', async () => {
+    const { calls, deps } = stubs([brew]);
+    await getPlatform('darwin', deps).notify({
+      title: 'T',
+      message: 'M',
+      focusArgv: ['/opt/test/herdr', 'do', 'agent.focus', '--terminal', 'a b'],
+      group: 'job1',
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.file, brew);
+    const a = calls[0]!.args;
+    assert.equal(a[a.indexOf('-group') + 1], 'cronbot/job1');
+    assert.equal(a[a.indexOf('-title') + 1], 'T');
+    assert.equal(a[a.indexOf('-message') + 1], 'M');
+    assert.equal(a[a.indexOf('-execute') + 1], "/opt/test/herdr do agent.focus --terminal 'a b'");
+  });
+
+  test('falls back to /usr/local/bin when homebrew path is absent', async () => {
+    const { calls, deps } = stubs([intel]);
+    await getPlatform('darwin', deps).notify({ title: 'T', message: 'M', focusArgv: ['x'] });
+    assert.equal(calls[0]!.file, intel);
+    assert.ok(calls[0]!.args.includes('cronbot/default'));
+  });
+
+  test('osascript when there is no focusArgv, text passed as args', async () => {
+    const { calls, deps } = stubs([brew]);
+    const evil = 'He said "hi" \\ end run';
+    await getPlatform('darwin', deps).notify({ title: 'T"', message: evil });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.file, '/usr/bin/osascript');
+    const a = calls[0]!.args;
+    assert.deepEqual(a.slice(-2), ['T"', evil]);
+    assert.ok(a.includes('on run argv'));
+    assert.ok(!a.slice(0, -2).some((s) => s.includes(evil)));
+  });
+
+  test('osascript when terminal-notifier is not installed', async () => {
+    const { calls, deps } = stubs([]);
+    await getPlatform('darwin', deps).notify({ title: 'T', message: 'M', focusArgv: ['x'] });
+    assert.equal(calls[0]!.file, '/usr/bin/osascript');
+  });
+
+  test('osascript when terminal-notifier fails', async () => {
+    const { calls, deps } = stubs([brew], true);
+    await getPlatform('darwin', deps).notify({ title: 'T', message: 'M', focusArgv: ['x'] });
+    assert.deepEqual(
+      calls.map((c) => c.file),
+      [brew, '/usr/bin/osascript'],
+    );
+  });
+});
+
+test('linux notify uses notify-send', async () => {
+  const { calls, deps } = stubs();
+  await getPlatform('linux', deps).notify({
+    title: 'T',
+    message: 'M',
+    focusArgv: ['x'],
+    group: 'g',
+  });
+  assert.deepEqual(calls, [{ file: 'notify-send', args: ['T', 'M'] }]);
+});
+
+test('golden dir exists', () => {
+  assert.ok(existsSync(golden));
+});
