@@ -65,9 +65,9 @@ function liveJob(ctx: Ctx, id: string): Job | null {
 
 /**
  * Promotion failed for good. The run is marked given up (so it is never
- * promoted or degraded again), the hidden terminal is closed, a still-running run ends
- * `degraded` (finishing a one-off only when the run consumes it), and the
- * user is told once.
+ * promoted or degraded again), the hidden terminal is closed, a still-running
+ * run ends `degraded` (finishing a one-off only when the run consumes it), and
+ * the user is told once.
  */
 async function giveUp(job: Job, run: Run, reason: string, ctx: Ctx): Promise<'degraded'> {
   ctx.log(`promote ${run.id} gave up: ${reason}`);

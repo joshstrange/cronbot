@@ -151,9 +151,9 @@ function jobOf(ctx: Ctx, id: string): Job | null {
 
 /**
  * The timeout backstop (spec §8.4) for one run: it becomes `no_report`
- * (finishing a one-off the run consumes), unless a report landed first. An unpromoted run is
- * then promoted while its terminal lives, or degraded once it is gone. A
- * promoted run was already shown, so it only gets its state.
+ * (finishing a one-off the run consumes), unless a report landed first. An
+ * unpromoted run is then promoted while its terminal lives, or degraded once
+ * it is gone. A promoted run was already shown, so it only gets its state.
  */
 async function backstop(
   run: Run,
