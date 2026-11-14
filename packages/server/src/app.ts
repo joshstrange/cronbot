@@ -4,6 +4,7 @@ import { type Ctx, errorText } from '@cronbot/dispatch';
 import type { ErrorResponse, Health } from '@cronbot/protocol';
 import { requireToken } from './auth.js';
 import { HttpError, route } from './http.js';
+import { mountCompat } from './routes/compat.js';
 import { jobRoutes, type SpawnDetached, spawnDetachedShell } from './routes/jobs.js';
 import { optionsRoutes } from './routes/options.js';
 import { runRoutes } from './routes/runs.js';
@@ -63,6 +64,7 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   optionsRoutes(app, ctx);
   jobRoutes(app, ctx, options.spawnDetached ?? spawnDetachedShell(ctx.log));
   runRoutes(app, ctx);
+  if (ctx.config.compat.claude_reminders_api) mountCompat(app, ctx);
 
   app.notFound((c) => {
     const body: ErrorResponse = { error: { code: 'not_found', message: 'no such route' } };
