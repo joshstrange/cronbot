@@ -23,6 +23,8 @@
     "hono": "^4.13.18"
   },
   "devDependencies": {
-    "@cronbot/testkit": "*"
+    "@cronbot/testkit": "*",
+    "@types/luxon": "^3.7.6",
+    "luxon": "^3.7.2"
   }
 }

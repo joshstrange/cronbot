@@ -69,7 +69,8 @@ const jobFields = {
   cwd: z.string(),
   workspace: z.string(),
   status: JobStatusSchema,
-  origin: OriginSchema,
+  /** Null for a job whose creator recorded none. */
+  origin: OriginSchema.nullable(),
   created_at: z.string(),
   claim: ClaimSchema.nullable(),
   deferrals: z.number(),
@@ -110,6 +111,14 @@ export const CreateJobSchema = z.strictObject({
   at: str.optional(),
   in: str.optional(),
   ...writable,
+  /**
+   * Where the request came from. The CLI is an HTTP client, so it sends its
+   * own `{ tool: 'cli', cwd, session_id, git_branch }` to have it recorded
+   * faithfully. Absent: the server records `{ tool: 'http' }`. Not nullable:
+   * only legacy records lack an origin. Clients choose `tool` freely, so it
+   * must never decide whether a job needs approval.
+   */
+  origin: OriginSchema.optional(),
 });
 export type CreateJob = z.infer<typeof CreateJobSchema>;
 
