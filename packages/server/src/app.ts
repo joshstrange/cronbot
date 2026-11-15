@@ -1,13 +1,15 @@
 import { Hono } from 'hono';
 import { CronbotError, SessionStore } from '@cronbot/core';
-import { type Ctx, errorText } from '@cronbot/dispatch';
+import { type Ctx, errorText, resumeCommand } from '@cronbot/dispatch';
 import type { ErrorResponse, Health } from '@cronbot/protocol';
 import { authenticate } from './auth.js';
 import { HttpError, route } from './http.js';
+import { calendarRoutes } from './routes/calendar.js';
 import { mountCompat } from './routes/compat.js';
+import { type Doctor, doctorRoutes } from './routes/doctor.js';
 import { jobRoutes, type SpawnDetached, spawnDetachedShell } from './routes/jobs.js';
 import { optionsRoutes } from './routes/options.js';
-import { runRoutes } from './routes/runs.js';
+import { type ResumeCommand, runRoutes } from './routes/runs.js';
 import { uiRoutes } from './routes/ui.js';
 import { staticRoutes } from './static.js';
 
@@ -16,7 +18,17 @@ export interface AppOptions {
   spawnDetached?: SpawnDetached;
   /** The built web UI served at `/ui/*`; none serves a page saying how to build it. */
   webDir?: string | null;
+  /**
+   * The checks `GET /v1/doctor` returns. Given the daemon's open store; must never close it.
+   * The daemon passes dispatch's `runDoctor` (it alone knows the service paths); default: none.
+   */
+  doctor?: Doctor;
+  /** The `resume_command` of `GET /v1/runs/{id}`; default: dispatch's `resumeCommand`. */
+  resumeCommand?: ResumeCommand;
 }
+
+// Without the daemon's service paths there is nothing honest to check.
+const noChecks: Doctor = async () => [];
 
 const RETRY_AFTER = { 'Retry-After': '2' };
 
@@ -69,7 +81,9 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   });
   optionsRoutes(app, ctx);
   jobRoutes(app, ctx, options.spawnDetached ?? spawnDetachedShell(ctx.log));
-  runRoutes(app, ctx);
+  runRoutes(app, ctx, options.resumeCommand ?? resumeCommand);
+  calendarRoutes(app, ctx);
+  doctorRoutes(app, ctx, options.doctor ?? noChecks);
   if (ctx.config.compat.claude_reminders_api) mountCompat(app, ctx);
   uiRoutes(app, sessions);
   // Last: it answers every /ui/* path the routes above did not.
