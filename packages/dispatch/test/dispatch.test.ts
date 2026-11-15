@@ -89,6 +89,9 @@ function harness(opts: { config?: string; claudeCommand?: string } = {}): Harnes
     installCommands: () => [],
     uninstallCommands: () => [],
     restartHint: () => '',
+    legacyServicePaths: () => [],
+    legacyUninstallCommands: () => [],
+    serviceLoaded: async () => true,
     notify: async (o) => {
       notes.push(o);
     },

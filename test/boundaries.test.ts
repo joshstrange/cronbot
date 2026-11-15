@@ -91,7 +91,9 @@ function sourceFiles(dir: string): string[] {
 }
 
 /** Every module specifier in a file: static, side-effect, re-export, dynamic and require. */
-function specifiers(source: string): string[] {
+function specifiers(raw: string): string[] {
+  // Comments are prose ("dismissed from \"Waiting on you\""), not imports.
+  const source = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const patterns = [
     /\bfrom\s*['"]([^'"]+)['"]/g,
     /\bimport\s*['"]([^'"]+)['"]/g,
