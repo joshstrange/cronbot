@@ -2,12 +2,12 @@ import { ApiError } from '@cronbot/client';
 import type { Job, Options } from '@cronbot/protocol';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
-import { Notify, QDate, QInput, QLayout, QPageContainer, QSelect, Quasar } from 'quasar';
+import { Notify, QInput, QLayout, QPageContainer, QSelect, Quasar } from 'quasar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, markRaw } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { api } from '../../src/api';
-import { formatWhen } from '../../src/format';
+import { formatDay, formatTime } from '../../src/format';
 import JobFormPage from '../../src/pages/JobFormPage.vue';
 import routes from '../../src/router/routes';
 
@@ -101,16 +101,28 @@ function select(w: VueWrapper, label: string) {
 }
 
 async function chip(w: VueWrapper, label: string) {
-  const c = w.findAll('.q-chip').find((el) => el.text().includes(label));
+  const c = w.findAll('[data-test="preset-chip"]').find((el) => el.text().includes(label));
   if (!c) throw new Error(`no chip ${label}`);
   await c.trigger('click');
 }
 
+function footerButton(w: VueWrapper, label: string) {
+  const b = w
+    .find('[data-test="form-footer"]')
+    .findAll('button')
+    .find((el) => el.text().includes(label));
+  if (!b) throw new Error(`no ${label} button in the footer`);
+  return b;
+}
+
 async function save(w: VueWrapper) {
-  const b = w.findAll('button').find((el) => el.text().includes('Save'));
-  if (!b) throw new Error('no Save button');
-  await b.trigger('click');
+  await footerButton(w, 'Save').trigger('click');
   await flushPromises();
+}
+
+/** The Advanced section's body is hidden with v-show while it is collapsed. */
+function advancedShown(w: VueWrapper): boolean {
+  return !(w.find('#form-advanced').attributes('style') ?? '').includes('display: none');
 }
 
 async function typeText(w: VueWrapper, text: string) {
@@ -172,7 +184,7 @@ describe('job form', () => {
     const w = await mountForm('/jobs/new');
     await typeText(w, 'check the deploy');
     await chip(w, 'In 1 hour');
-    w.findComponent(QDate).vm.$emit('update:modelValue', '2026-11-20');
+    await w.find('[data-field="start"] input[type="date"]').setValue('2026-11-20');
     await flushPromises();
     await save(w);
     const body = mocked.createJob.mock.calls[0]?.[0];
@@ -223,9 +235,15 @@ describe('job form', () => {
     expect(mocked.previewJob).toHaveBeenLastCalledWith(
       expect.objectContaining({ preset: 'next-9am', every: '1d' }),
     );
-    const now = new Date().toISOString();
-    const shown = w.findAll('[data-test="next-run"]').map((r) => r.text());
-    expect(shown).toEqual(NEXT.map((iso) => formatWhen(iso, now)));
+    // Each row is a time column: the time in the browser's zone, and the day when not today.
+    const rows = w.findAll('[data-test="next-run"]');
+    expect(rows.map((r) => r.find('time').attributes('datetime'))).toEqual(NEXT);
+    const today = new Date().toDateString();
+    rows.forEach((r, i) => {
+      const iso = NEXT[i] as string;
+      const day = new Date(iso).toDateString() === today ? '' : formatDay(iso);
+      expect(r.text()).toBe(`${formatTime(iso)}${day}`);
+    });
   });
 
   it("the preview shows the server's warning that a past first run runs at once", async () => {
@@ -283,7 +301,7 @@ describe('job form', () => {
 
   it('a whitespace-only label or tz change neither enables Save nor is sent', async () => {
     const w = await mountForm('/jobs/abc123/edit');
-    const saveBtn = () => w.findAll('button').find((el) => el.text().includes('Save'))!;
+    const saveBtn = () => footerButton(w, 'Save');
     expect(saveBtn().classes()).toContain('disabled');
     const input = (label: string) =>
       w.findAllComponents(QInput).find((c) => c.props('label') === label)!;
@@ -296,5 +314,112 @@ describe('job form', () => {
     await flushPromises();
     await save(w);
     expect(mocked.editJob).toHaveBeenCalledWith('abc123', { label: 'renamed' });
+  });
+  it('is laid out in What, When, Where and Advanced sections, Advanced collapsed', async () => {
+    const w = await mountForm('/jobs/new');
+    expect(w.find('h1').text()).toBe('New job');
+    const titles = w.findAll('[data-test="section-title"]').map((t) => t.text());
+    expect(titles).toEqual(['What', 'When', 'Where', 'Advanced']);
+    const toggle = w.find('[data-section="advanced"] button[aria-expanded]');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(advancedShown(w)).toBe(false);
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(advancedShown(w)).toBe(true);
+  });
+
+  it('puts each field in its section', async () => {
+    const w = await mountForm('/jobs/new');
+    const fields = (section: string) =>
+      w.findAll(`[data-section="${section}"] [data-field]`).map((f) => f.attributes('data-field'));
+    expect(fields('what')).toEqual(['label', 'text', 'context']);
+    expect(fields('when')).toEqual(expect.arrayContaining(['start', 'tz']));
+    expect(fields('where')).toEqual(['agent', 'cwd', 'workspace']);
+    expect(fields('advanced')).toEqual(['permission_mode']);
+  });
+
+  it('shows the next-runs preview under When', async () => {
+    const w = await mountForm('/jobs/new');
+    await typeText(w, 'check the deploy');
+    await chip(w, 'Every day');
+    await vi.waitFor(() =>
+      expect(w.findAll('[data-section="when"] [data-test="next-run"]')).toHaveLength(3),
+    );
+  });
+
+  it('titles the edit form Edit job', async () => {
+    const w = await mountForm('/jobs/abc123/edit');
+    expect(w.find('h1').text()).toBe('Edit job');
+  });
+
+  it('keeps Cancel and Save in the footer, and Cancel goes back', async () => {
+    const w = await mountForm('/jobs/abc123/edit');
+    expect(w.find('[data-test="form-footer"]').exists()).toBe(true);
+    await footerButton(w, 'Cancel').trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/jobs/abc123'));
+  });
+
+  it('disables Save with a reason until the job has text and a first run', async () => {
+    const w = await mountForm('/jobs/new');
+    const hint = () => w.find('[data-test="save-hint"]');
+    expect(footerButton(w, 'Save').classes()).toContain('disabled');
+    expect(hint().text()).toBe('Write what to check to save.');
+    await typeText(w, '   ');
+    expect(hint().text()).toBe('Write what to check to save.');
+    await typeText(w, 'check the deploy');
+    expect(footerButton(w, 'Save').classes()).toContain('disabled');
+    expect(hint().text()).toBe('Pick a first run to save.');
+    await chip(w, 'In 1 hour');
+    expect(footerButton(w, 'Save').classes()).not.toContain('disabled');
+    expect(hint().exists()).toBe(false);
+  });
+
+  it('an edit cannot save an empty text or no change, and says why', async () => {
+    const w = await mountForm('/jobs/abc123/edit');
+    const hint = () => w.find('[data-test="save-hint"]');
+    expect(footerButton(w, 'Save').classes()).toContain('disabled');
+    expect(hint().text()).toBe('Change something to save.');
+    await typeText(w, '');
+    expect(footerButton(w, 'Save').classes()).toContain('disabled');
+    expect(hint().text()).toBe('Write what to check to save.');
+    await save(w);
+    expect(mocked.editJob).not.toHaveBeenCalled();
+  });
+
+  it('shows a first-run error under the date and time', async () => {
+    mocked.previewJob.mockRejectedValue(new ApiError(400, 'bad_request', 'at: is not a date'));
+    const w = await mountForm('/jobs/new');
+    await typeText(w, 'check the deploy');
+    await chip(w, 'In 1 hour');
+    await vi.waitFor(() =>
+      expect(w.find('[data-field="start"]').text()).toContain('at: is not a date'),
+    );
+  });
+
+  it('shows a time zone error under Time zone', async () => {
+    mocked.previewJob.mockRejectedValue(
+      new ApiError(400, 'bad_request', 'unknown timezone: Mars/Base'),
+    );
+    const w = await mountForm('/jobs/new');
+    await typeText(w, 'check the deploy');
+    await chip(w, 'In 1 hour');
+    await vi.waitFor(() =>
+      expect(w.find('[data-field="tz"]').text()).toContain('unknown timezone: Mars/Base'),
+    );
+  });
+
+  it('opens Advanced to show a permission mode error under its field', async () => {
+    mocked.previewJob.mockRejectedValue(
+      new ApiError(400, 'bad_request', 'permission_mode: looser than the agent allows'),
+    );
+    const w = await mountForm('/jobs/new');
+    await typeText(w, 'check the deploy');
+    await chip(w, 'In 1 hour');
+    await vi.waitFor(() =>
+      expect(w.find('[data-field="permission_mode"]').text()).toContain(
+        'permission_mode: looser than the agent allows',
+      ),
+    );
+    expect(advancedShown(w)).toBe(true);
   });
 });
