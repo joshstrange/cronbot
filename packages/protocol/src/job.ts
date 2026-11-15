@@ -89,6 +89,17 @@ export type Job = z.infer<typeof JobSchema>;
 
 const str = z.string();
 
+/** One preset vocabulary for create, edit, preview and snooze-next. The server resolves it in the job's tz. */
+export const PresetSchema = z.enum([
+  'in-1h',
+  'in-3h',
+  'in-1w',
+  'next-9am',
+  'tomorrow-9am',
+  'next-monday-9am',
+]);
+export type Preset = z.infer<typeof PresetSchema>;
+
 /** Writable fields shared by create and edit. In an edit, `null` clears the field. */
 const writable = {
   tz: str.nullable().optional(),
@@ -110,6 +121,7 @@ export const CreateJobSchema = z.strictObject({
   text: str,
   at: str.optional(),
   in: str.optional(),
+  preset: PresetSchema.optional(),
   ...writable,
   /**
    * Where the request came from. The CLI is an HTTP client, so it sends its
@@ -127,6 +139,7 @@ export const EditJobSchema = z.strictObject({
   text: str.optional(),
   at: str.optional(),
   in: str.optional(),
+  preset: PresetSchema.optional(),
   ...writable,
   /** Edit even while the job is claimed by a dispatcher. */
   force: z.boolean().optional(),
@@ -136,5 +149,21 @@ export type EditJob = z.infer<typeof EditJobSchema>;
 export const SnoozeSchema = z.strictObject({ duration: str.min(1) });
 export type Snooze = z.infer<typeof SnoozeSchema>;
 
-export const FireSchema = z.strictObject({ quiet: z.boolean().optional() });
+/** POST /v1/jobs/{ref}/fire. `consume` defaults to true on the server. */
+export const FireSchema = z.strictObject({
+  quiet: z.boolean().optional(),
+  consume: z.boolean().optional(),
+});
 export type Fire = z.infer<typeof FireSchema>;
+
+/**
+ * POST /v1/jobs/{ref}/snooze-next. Exactly one of the three is required (the
+ * server enforces it). `until` is an ISO instant with an offset; `at` is a
+ * wall-clock `YYYY-MM-DDTHH:MM` in the job's tz, as on create.
+ */
+export const SnoozeNextSchema = z.strictObject({
+  until: str.optional(),
+  at: str.optional(),
+  preset: PresetSchema.optional(),
+});
+export type SnoozeNext = z.infer<typeof SnoozeNextSchema>;

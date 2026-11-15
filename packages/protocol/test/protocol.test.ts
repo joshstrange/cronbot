@@ -3,7 +3,12 @@ import { test } from 'node:test';
 import {
   CompatReminderSchema,
   CreateJobSchema,
+  CalendarResponseSchema,
   EditJobSchema,
+  FireSchema,
+  OptionsSchema,
+  PresetSchema,
+  SnoozeNextSchema,
   JobSchema,
   ReportSchema,
   RUN_HEADER,
@@ -147,6 +152,9 @@ test('RunSchema parses a run', () => {
     tab_label: null,
     brief_path: null,
     legacy: false,
+    acknowledged_at: null,
+    tab_closed_at: null,
+    waiting: false,
   });
   assert.equal(run.state, 'running');
 });
@@ -174,4 +182,101 @@ test('ReportSchema accepts if_unreported with a raw hook payload and a session i
   assert.equal(r.hook_raw, '{"session_id":"s1"}');
   assert.ok(ReportSchema.safeParse({ outcome: 'nothing', session_id: 's1' }).success);
   assert.ok(!ReportSchema.safeParse({ outcome: 'if_unreported', for: '1d' }).success);
+});
+
+const runSample = {
+  id: 'run1',
+  job_id: 'j-1',
+  agent: 'claude',
+  occurrence: '2026-11-15T09:00:00',
+  started_at: '2026-11-15T09:00:01',
+  ended_at: null,
+  state: 'running',
+  promoted_at: null,
+  reason: null,
+  summary: null,
+  snooze_until: null,
+  session_id: null,
+  terminal: null,
+  agent_name: null,
+  tab_label: null,
+  brief_path: null,
+  legacy: false,
+  acknowledged_at: null,
+  tab_closed_at: null,
+  waiting: false,
+};
+
+test('FireSchema accepts consume', () => {
+  assert.deepEqual(FireSchema.parse({ quiet: true, consume: false }), {
+    quiet: true,
+    consume: false,
+  });
+  assert.ok(!FireSchema.safeParse({ consume: 'yes' }).success);
+});
+
+test('SnoozeNextSchema rejects unknown keys', () => {
+  assert.ok(SnoozeNextSchema.safeParse({ preset: 'in-1h' }).success);
+  assert.ok(SnoozeNextSchema.safeParse({ until: '2026-11-15T09:00:00-05:00' }).success);
+  assert.ok(SnoozeNextSchema.safeParse({ at: '2026-11-15T09:00' }).success);
+  assert.ok(!SnoozeNextSchema.safeParse({ preset: 'in-1h', duration: '1h' }).success);
+  assert.ok(!SnoozeNextSchema.safeParse({ preset: 'in-2h' }).success);
+});
+
+test('PresetSchema lists exactly the six presets', () => {
+  assert.deepEqual(PresetSchema.options, [
+    'in-1h',
+    'in-3h',
+    'in-1w',
+    'next-9am',
+    'tomorrow-9am',
+    'next-monday-9am',
+  ]);
+  assert.ok(CreateJobSchema.safeParse({ text: 'x', preset: 'in-1h', cwd: '/c' }).success);
+  assert.ok(EditJobSchema.safeParse({ preset: 'tomorrow-9am' }).success);
+});
+
+test('CalendarResponseSchema parses a sample', () => {
+  const body = CalendarResponseSchema.parse({
+    from: '2026-11-01T00:00:00-04:00',
+    to: '2026-12-01T00:00:00-05:00',
+    occurrences: [{ job_id: 'j-1', at: '2026-11-15T09:00:00-05:00', kind: 'repeat' }],
+    runs: [runSample],
+  });
+  assert.equal(body.occurrences[0]?.kind, 'repeat');
+  assert.ok(
+    !CalendarResponseSchema.safeParse({
+      from: 'a',
+      to: 'b',
+      occurrences: [{ job_id: 'j', at: 'x', kind: 'nope' }],
+      runs: [],
+    }).success,
+  );
+});
+
+test('RunSchema requires waiting', () => {
+  const { waiting: _waiting, ...without } = runSample;
+  assert.ok(!RunSchema.safeParse(without).success);
+  assert.ok(RunSchema.safeParse(runSample).success);
+});
+
+test('OptionsSchema requires permission_modes', () => {
+  const base = {
+    cwds: { claude: [], codex: [] },
+    workspaces: [],
+    workspaces_status: 'ok',
+    defaults: { workspace: 'cronbot', agent: 'claude', cwd: null, hour: 9 },
+    default_permission_mode: { claude: 'auto', codex: 'approve-for-me' },
+    host_tz: 'UTC',
+    now: '2026-11-15T09:00:00',
+  };
+  assert.ok(!OptionsSchema.safeParse(base).success);
+  const full = {
+    ...base,
+    permission_modes: {
+      claude: ['plan', 'dontAsk', 'manual', 'acceptEdits', 'auto'],
+      codex: ['read-only', 'ask', 'approve-for-me'],
+    },
+  };
+  assert.ok(OptionsSchema.safeParse(full).success);
 });

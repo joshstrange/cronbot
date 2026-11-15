@@ -620,6 +620,20 @@ test('options lists trusted cwds per agent and the workspaces', async () => {
   assert.equal(body.host_tz, localTzName());
 });
 
+test('options lists tighten-only modes ending at the configured one', async () => {
+  const h = harness();
+  const body = ok(await call(h, 'GET', '/v1/options'), OptionsSchema);
+  assert.deepEqual(body.permission_modes.claude, [
+    'plan',
+    'dontAsk',
+    'manual',
+    'acceptEdits',
+    'auto',
+  ]);
+  assert.deepEqual(body.permission_modes.codex, ['read-only', 'ask', 'approve-for-me']);
+  assert.deepEqual(body.default_permission_mode, { claude: 'auto', codex: 'approve-for-me' });
+});
+
 test('untrusted and missing dirs are not offered', async () => {
   const h = harness();
   const gone = join(testHome, 'deleted-worktree');

@@ -1,25 +1,41 @@
 import {
   AcceptedResponseSchema,
+  CalendarResponseSchema,
+  DoctorResponseSchema,
   ErrorResponseSchema,
   HealthSchema,
   JobResponseSchema,
   JobsResponseSchema,
+  LoginLinkResponseSchema,
   OptionsSchema,
+  PreviewResponseSchema,
   RemovedResponseSchema,
+  RevokedResponseSchema,
   RUN_HEADER,
   RunResponseSchema,
   RunsResponseSchema,
+  RunSummaryResponseSchema,
+  UI_HEADER,
+  UiSessionsResponseSchema,
   type AcceptedResponse,
+  type CalendarResponse,
   type CreateJob,
+  type DoctorResponse,
   type EditJob,
   type Health,
   type JobResponse,
   type JobsResponse,
+  type LoginLinkResponse,
   type Options,
+  type PreviewResponse,
   type RemovedResponse,
   type Report,
+  type Run,
   type RunResponse,
   type RunsResponse,
+  type RunSummary,
+  type SnoozeNext,
+  type UiSession,
 } from '@cronbot/protocol';
 import type { z } from 'zod';
 
@@ -59,8 +75,10 @@ export class ResponseSchemaError extends Error {
 }
 
 export interface ClientOptions {
+  /** `''` is allowed in cookie mode: requests then go to the page's own origin. */
   baseUrl: string;
-  token: string;
+  /** Absent means cookie mode: no `Authorization`, `credentials: 'same-origin'` and `X-Cronbot-UI`. */
+  token?: string;
   /** Sent as `X-Cronbot-Run` so the server knows the caller is inside this run. */
   runId?: string;
   fetch?: typeof fetch;
@@ -69,11 +87,16 @@ export interface ClientOptions {
 export interface RunQuery {
   state?: string;
   since?: string;
+  job?: string;
+  before?: string;
+  limit?: number;
+  until?: string;
+  waiting?: boolean;
 }
 
 export class CronbotClient {
   readonly #baseUrl: string;
-  readonly #token: string;
+  readonly #token: string | undefined;
   readonly #runId: string | undefined;
   readonly #fetch: typeof fetch;
 
@@ -125,17 +148,95 @@ export class CronbotClient {
     });
   }
 
-  fire(ref: string, opts: { quiet?: boolean } = {}): Promise<AcceptedResponse> {
-    const body = opts.quiet === undefined ? undefined : { quiet: opts.quiet };
-    return this.#request('POST', `${jobPath(ref)}/fire`, AcceptedResponseSchema, { body });
+  snoozeNext(ref: string, body: SnoozeNext): Promise<JobResponse> {
+    return this.#request('POST', `${jobPath(ref)}/snooze-next`, JobResponseSchema, { body });
+  }
+
+  fire(ref: string, opts: { quiet?: boolean; consume?: boolean } = {}): Promise<AcceptedResponse> {
+    const body: { quiet?: boolean; consume?: boolean } = {};
+    if (opts.quiet !== undefined) body.quiet = opts.quiet;
+    if (opts.consume !== undefined) body.consume = opts.consume;
+    return this.#request('POST', `${jobPath(ref)}/fire`, AcceptedResponseSchema, {
+      body: Object.keys(body).length ? body : undefined,
+    });
+  }
+
+  calendar(from: string, to: string): Promise<CalendarResponse> {
+    const qs = new URLSearchParams({ from, to }).toString();
+    return this.#request('GET', `/v1/calendar?${qs}`, CalendarResponseSchema);
+  }
+
+  previewJob(body: CreateJob): Promise<PreviewResponse> {
+    return this.#request('POST', '/v1/jobs/preview', PreviewResponseSchema, { body });
+  }
+
+  previewEdit(ref: string, patch: EditJob): Promise<PreviewResponse> {
+    return this.#request('POST', `${jobPath(ref)}/preview`, PreviewResponseSchema, {
+      body: patch,
+    });
   }
 
   listRuns(q: RunQuery = {}): Promise<RunsResponse> {
+    return this.runsPage(q);
+  }
+
+  /** Like `listRuns`; named for callers that read `next_before` to page. */
+  runsPage(q: RunQuery = {}): Promise<RunsResponse> {
     const params = new URLSearchParams();
     if (q.state) params.set('state', q.state);
     if (q.since) params.set('since', q.since);
+    if (q.job) params.set('job', q.job);
+    if (q.before) params.set('before', q.before);
+    if (q.limit !== undefined) params.set('limit', String(q.limit));
+    if (q.until) params.set('until', q.until);
+    if (q.waiting !== undefined) params.set('waiting', q.waiting ? '1' : '0');
     const qs = params.toString();
     return this.#request('GET', `/v1/runs${qs ? `?${qs}` : ''}`, RunsResponseSchema);
+  }
+
+  async jobRunsSummary(ref: string): Promise<RunSummary> {
+    const res = await this.#request(
+      'GET',
+      `${jobPath(ref)}/runs?summary=1`,
+      RunSummaryResponseSchema,
+    );
+    return res.summary;
+  }
+
+  getRunDetail(id: string): Promise<RunResponse> {
+    return this.getRun(id);
+  }
+
+  async dismissRun(id: string): Promise<Run> {
+    const res = await this.#request('POST', `${runPath(id)}/dismiss`, RunResponseSchema);
+    return res.run;
+  }
+
+  doctor(): Promise<DoctorResponse> {
+    return this.#request('GET', '/v1/doctor', DoctorResponseSchema);
+  }
+
+  createLoginLink(): Promise<LoginLinkResponse> {
+    return this.#request('POST', '/v1/ui/login-links', LoginLinkResponseSchema);
+  }
+
+  async sessions(): Promise<UiSession[]> {
+    const res = await this.#request('GET', '/v1/ui/sessions', UiSessionsResponseSchema);
+    return res.sessions;
+  }
+
+  async revokeSession(id: string): Promise<number> {
+    const res = await this.#request(
+      'DELETE',
+      `/v1/ui/sessions/${encodeURIComponent(id)}`,
+      RevokedResponseSchema,
+    );
+    return res.revoked;
+  }
+
+  async revokeAllSessions(): Promise<number> {
+    const res = await this.#request('DELETE', '/v1/ui/sessions', RevokedResponseSchema);
+    return res.revoked;
   }
 
   jobRuns(ref: string): Promise<RunsResponse> {
@@ -157,9 +258,15 @@ export class CronbotClient {
     opts: { body?: unknown; auth?: boolean } = {},
   ): Promise<z.output<S>> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (opts.auth !== false) headers['Authorization'] = `Bearer ${this.#token}`;
-    if (this.#runId) headers[RUN_HEADER] = this.#runId;
     const init: RequestInit = { method, headers };
+    if (this.#token === undefined) {
+      // Cookie mode: the browser attaches the session cookie; the header is the CSRF guard.
+      init.credentials = 'same-origin';
+      headers[UI_HEADER] = '1';
+    } else if (opts.auth !== false) {
+      headers['Authorization'] = `Bearer ${this.#token}`;
+    }
+    if (this.#runId) headers[RUN_HEADER] = this.#runId;
     if (opts.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(opts.body);
