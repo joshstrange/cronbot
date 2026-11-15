@@ -1,188 +1,205 @@
 <template>
-  <q-page padding>
-    <div class="job-form q-mx-auto">
-      <div class="row items-center q-mb-md">
-        <q-btn flat round dense icon="arrow_back" aria-label="Back" @click="leave" />
-        <div class="text-h6 q-ml-sm">{{ editId ? 'Edit job' : 'Add job' }}</div>
+  <div class="form-page">
+    <PageHeader :title="editId ? 'Edit job' : 'New job'" :back="backTo" />
+
+    <div class="form-page__body">
+      <div v-if="formError" class="callout status-danger" role="alert" data-test="form-error">
+        <q-icon name="error_outline" size="18px" class="callout__icon" aria-hidden="true" />
+        <span>{{ formError }}</span>
       </div>
 
-      <q-banner
-        v-if="formError"
-        rounded
-        class="bg-negative text-white q-mb-md"
-        data-test="form-error"
-      >
-        {{ formError }}
-      </q-banner>
-
-      <div v-if="!opts" class="row justify-center q-pa-lg">
-        <q-spinner size="2em" />
+      <div v-if="!opts" class="form-skeleton" aria-busy="true" aria-label="Loading the form">
+        <q-skeleton v-for="n in 5" :key="n" type="rect" height="56px" />
       </div>
 
-      <div v-else class="column q-gutter-md">
-        <div data-field="text">
-          <q-input
-            v-model="form.text"
-            type="textarea"
-            autogrow
-            outlined
-            label="What to check"
-            :error="!!errors.text"
-            :error-message="errors.text"
-          />
-        </div>
-
-        <div data-field="context">
-          <q-input
-            v-model="form.context"
-            type="textarea"
-            autogrow
-            outlined
-            label="Context for a cold agent"
-            hint="Optional: what an agent starting from nothing needs to know"
-            :error="!!errors.context"
-            :error-message="errors.context"
-          />
-        </div>
-
-        <q-btn-toggle
-          v-model="form.repeats"
-          spread
-          no-caps
-          toggle-color="primary"
-          :options="[
-            { label: 'Once', value: false },
-            { label: 'Repeats', value: true },
-          ]"
-        />
-
-        <PresetChips :preset="form.preset" :every="every(form)" @pick="pickPreset" />
-
-        <div data-field="start">
-          <div class="text-subtitle2">First run</div>
-          <div v-if="tzNote" class="text-caption text-grey q-mb-xs">{{ tzNote }}</div>
-          <div class="row q-gutter-sm">
-            <q-date
-              :model-value="form.date"
-              mask="YYYY-MM-DD"
-              minimal
-              flat
-              bordered
-              @update:model-value="pickDate"
-            />
-            <q-time
-              :model-value="form.time"
-              mask="HH:mm"
-              flat
-              bordered
-              @update:model-value="pickTime"
+      <template v-else>
+        <section class="form-section" data-section="what" aria-labelledby="form-what">
+          <h2 id="form-what" class="cb-section form-section__title" data-test="section-title">
+            What
+          </h2>
+          <div data-field="label">
+            <q-input
+              v-model="form.label"
+              outlined
+              label="Label"
+              hint="Optional: a short name, made from the text when empty"
+              :error="!!errors.label"
+              :error-message="errors.label"
             />
           </div>
-          <div v-if="errors.start" class="text-negative text-caption q-mt-xs">
-            {{ errors.start }}
+          <div data-field="text">
+            <q-input
+              v-model="form.text"
+              type="textarea"
+              autogrow
+              outlined
+              label="What to check"
+              :error="!!errors.text"
+              :error-message="errors.text"
+            />
           </div>
-        </div>
+          <div data-field="context">
+            <q-input
+              v-model="form.context"
+              type="textarea"
+              autogrow
+              outlined
+              label="Context for a cold agent"
+              hint="Optional: what an agent starting from nothing needs to know"
+              :error="!!errors.context"
+              :error-message="errors.context"
+            />
+          </div>
+        </section>
 
-        <div v-if="form.repeats" data-field="every" class="row q-col-gutter-sm items-start">
-          <q-input
-            v-model.number="form.everyN"
-            class="col-4"
-            type="number"
-            min="1"
-            outlined
-            label="Every"
-            :error="!!errors.every"
-            :error-message="errors.every"
+        <section class="form-section" data-section="when" aria-labelledby="form-when">
+          <h2 id="form-when" class="cb-section form-section__title" data-test="section-title">
+            When
+          </h2>
+          <PresetChips :preset="form.preset" :every="every(form)" @pick="pickPreset" />
+
+          <div data-field="start">
+            <div class="form-row form-row--start">
+              <q-input
+                :model-value="form.date ?? ''"
+                type="date"
+                outlined
+                stack-label
+                label="First run date"
+                :error="!!errors.start"
+                hide-bottom-space
+                @update:model-value="pickDate"
+              />
+              <q-input
+                :model-value="form.time"
+                type="time"
+                outlined
+                stack-label
+                label="Time"
+                :error="!!errors.start"
+                hide-bottom-space
+                @update:model-value="pickTime"
+              />
+            </div>
+            <p v-if="errors.start" class="field-error">{{ errors.start }}</p>
+            <p v-else-if="tzNote" class="cb-caption field-note">{{ tzNote }}</p>
+          </div>
+
+          <div data-field="tz">
+            <q-input
+              v-model="form.tz"
+              outlined
+              label="Time zone"
+              hint="An IANA name, e.g. America/New_York"
+              :error="!!errors.tz"
+              :error-message="errors.tz"
+            />
+          </div>
+
+          <q-btn-toggle
+            v-model="form.repeats"
+            class="repeat-toggle"
+            spread
+            no-caps
+            unelevated
+            toggle-color="primary"
+            :options="[
+              { label: 'Once', value: false },
+              { label: 'Repeats', value: true },
+            ]"
           />
-          <q-select
-            v-model="form.everyUnit"
-            class="col"
-            outlined
-            emit-value
-            map-options
-            label="Unit"
-            :options="UNIT_OPTIONS"
-            hint="At least 1 hour"
+
+          <div v-if="form.repeats" data-field="every" class="form-row form-row--every">
+            <q-input
+              v-model.number="form.everyN"
+              type="number"
+              min="1"
+              outlined
+              label="Every"
+              :error="!!errors.every"
+              :error-message="errors.every"
+            />
+            <q-select
+              v-model="form.everyUnit"
+              outlined
+              emit-value
+              map-options
+              label="Unit"
+              :options="UNIT_OPTIONS"
+              hint="At least 1 hour"
+            />
+          </div>
+
+          <div v-if="form.repeats" data-field="until">
+            <q-input
+              v-model="form.until"
+              type="date"
+              outlined
+              stack-label
+              clearable
+              label="Until (optional)"
+              :error="!!errors.until"
+              :error-message="errors.until"
+            />
+          </div>
+
+          <NextRunsPreview
+            :next="preview?.next ?? []"
+            :warnings="otherWarnings"
+            :rephased="preview?.rephased ?? null"
+            :loading="previewLoading"
+            :hint="previewHint"
           />
-        </div>
+        </section>
 
-        <div v-if="form.repeats" data-field="until">
-          <q-input
-            v-model="form.until"
-            type="date"
-            outlined
-            stack-label
-            clearable
-            label="Until (optional)"
-            :error="!!errors.until"
-            :error-message="errors.until"
-          />
-        </div>
-
-        <NextRunsPreview
-          :next="preview?.next ?? []"
-          :warnings="otherWarnings"
-          :rephased="preview?.rephased ?? null"
-          :loading="previewLoading"
-          :hint="previewHint"
-        />
-
-        <div>
-          <q-select
-            v-model="form.cwd"
-            outlined
-            emit-value
-            map-options
-            label="Folder"
-            :options="folderOptions"
-            :error="!!errors.cwd"
-            :error-message="errors.cwd"
-          >
-            <template #option="scope">
-              <q-item v-bind="scope.itemProps">
-                <q-item-section>
-                  <q-item-label>{{ scope.opt.label }}</q-item-label>
-                  <q-item-label caption>{{ scope.opt.caption }}</q-item-label>
-                </q-item-section>
-              </q-item>
-            </template>
-          </q-select>
-          <q-banner
-            v-for="w in cwdWarnings"
-            :key="w.message"
-            dense
-            rounded
-            class="bg-warning text-black q-mt-xs"
-            data-test="cwd-warning"
-          >
-            {{ w.message }}
-          </q-banner>
-        </div>
-
-        <q-select
-          v-model="form.agent"
-          outlined
-          emit-value
-          map-options
-          label="Agent"
-          :options="agentOptions"
-          :error="!!errors.agent"
-          :error-message="errors.agent"
-        />
-
-        <q-select
-          v-model="form.permission_mode"
-          outlined
-          emit-value
-          map-options
-          label="Permission mode"
-          :options="permissionOptions"
-          :error="!!errors.permission_mode"
-          :error-message="errors.permission_mode"
-        />
-
-        <q-expansion-item v-model="advancedOpen" label="Advanced" dense-toggle>
-          <div class="column q-gutter-md q-pt-sm">
+        <section class="form-section" data-section="where" aria-labelledby="form-where">
+          <h2 id="form-where" class="cb-section form-section__title" data-test="section-title">
+            Where
+          </h2>
+          <div data-field="agent">
+            <q-select
+              v-model="form.agent"
+              outlined
+              emit-value
+              map-options
+              label="Agent"
+              :options="agentOptions"
+              :error="!!errors.agent"
+              :error-message="errors.agent"
+            />
+          </div>
+          <div data-field="cwd">
+            <q-select
+              v-model="form.cwd"
+              outlined
+              emit-value
+              map-options
+              label="Folder"
+              :options="folderOptions"
+              :error="!!errors.cwd"
+              :error-message="errors.cwd"
+            >
+              <template #option="scope">
+                <q-item v-bind="scope.itemProps">
+                  <q-item-section>
+                    <q-item-label>{{ scope.opt.label }}</q-item-label>
+                    <q-item-label caption>{{ scope.opt.caption }}</q-item-label>
+                  </q-item-section>
+                </q-item>
+              </template>
+            </q-select>
+            <div
+              v-for="w in cwdWarnings"
+              :key="w.message"
+              class="callout status-attention"
+              role="status"
+              data-test="cwd-warning"
+            >
+              <q-icon name="warning_amber" size="18px" class="callout__icon" aria-hidden="true" />
+              <span>{{ w.message }}</span>
+            </div>
+          </div>
+          <div data-field="workspace">
             <q-select
               v-model="form.workspace"
               outlined
@@ -194,39 +211,69 @@
               :error="!!errors.workspace"
               :error-message="errors.workspace"
             />
-            <q-input
-              v-model="form.label"
-              outlined
-              label="Label"
-              hint="Optional: a short name, made from the text when empty"
-              :error="!!errors.label"
-              :error-message="errors.label"
-            />
-            <q-input
-              v-model="form.tz"
-              outlined
-              label="Time zone"
-              hint="An IANA name, e.g. America/New_York"
-              :error="!!errors.tz"
-              :error-message="errors.tz"
-            />
           </div>
-        </q-expansion-item>
+        </section>
 
-        <div class="row justify-end q-gutter-sm">
-          <q-btn flat no-caps label="Cancel" @click="leave" />
+        <section class="form-section" data-section="advanced">
+          <h2 class="cb-section form-section__title">
+            <button
+              type="button"
+              class="disclosure"
+              :class="{ 'is-open': advancedOpen }"
+              :aria-expanded="advancedOpen"
+              aria-controls="form-advanced"
+              @click="advancedOpen = !advancedOpen"
+            >
+              <span data-test="section-title">Advanced</span>
+              <q-icon name="expand_more" size="22px" class="disclosure__icon" aria-hidden="true" />
+            </button>
+          </h2>
+          <div v-show="advancedOpen" id="form-advanced" class="form-section__body">
+            <div data-field="permission_mode">
+              <q-select
+                v-model="form.permission_mode"
+                outlined
+                emit-value
+                map-options
+                label="Permission mode"
+                hint="As strict as the agent's own setting, or stricter"
+                :options="permissionOptions"
+                :error="!!errors.permission_mode"
+                :error-message="errors.permission_mode"
+              />
+            </div>
+          </div>
+        </section>
+      </template>
+    </div>
+
+    <div class="form-footer" data-test="form-footer">
+      <div class="form-footer__inner">
+        <p
+          v-if="saveHint"
+          id="save-hint"
+          class="cb-caption form-footer__hint"
+          data-test="save-hint"
+        >
+          {{ saveHint }}
+        </p>
+        <div class="form-footer__actions">
+          <q-btn flat no-caps label="Cancel" class="form-footer__btn" @click="leave" />
           <q-btn
             color="primary"
+            unelevated
             no-caps
             label="Save"
+            class="form-footer__btn"
             :loading="saving"
             :disable="!canSave"
+            :aria-describedby="saveHint ? 'save-hint' : undefined"
             @click="save"
           />
         </div>
       </div>
     </div>
-  </q-page>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -244,9 +291,10 @@ import type {
 } from '@cronbot/protocol';
 import { Notify } from 'quasar';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import NextRunsPreview from '../components/NextRunsPreview.vue';
 import PresetChips from '../components/PresetChips.vue';
+import PageHeader from '../components/ui/PageHeader.vue';
 import { api } from '../api';
 import { useOptionsStore } from '../stores/options';
 import { useSessionStore } from '../stores/session';
@@ -303,7 +351,8 @@ const EVERY_RE = /^(\d+)(mo|m|h|d|w|y)$/;
 const DEBOUNCE_MS = 400;
 const AGENTS: readonly AgentName[] = ['claude', 'codex'];
 const AGENT_TITLES: Record<AgentName, string> = { claude: 'Claude Code', codex: 'Codex' };
-const ADVANCED: readonly Field[] = ['workspace', 'label', 'tz'];
+/** Fields inside the collapsed Advanced section: an error in one opens it. */
+const ADVANCED: readonly Field[] = ['permission_mode'];
 
 const route = useRoute();
 const router = useRouter();
@@ -311,6 +360,10 @@ const session = useSessionStore();
 const optionsStore = useOptionsStore();
 
 const editId = route.name === 'job-edit' ? String(route.params.id) : null;
+/** Leaving an edit goes back to the job; leaving a new job goes back to Upcoming. */
+const backTo: RouteLocationRaw = editId
+  ? { name: 'job', params: { id: editId } }
+  : { name: 'upcoming' };
 const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const opts = ref<Options | null>(null);
@@ -420,14 +473,17 @@ function pickPreset(choice: { preset: Preset; every: string | null }): void {
   }
 }
 
-function pickDate(date: string | null): void {
+/** From the date input: `YYYY-MM-DD`, or empty when cleared. */
+function pickDate(value: string | number | null): void {
+  const date = typeof value === 'string' && value ? value : null;
   form.date = date;
   if (date) form.preset = null;
 }
 
-function pickTime(time: string | null): void {
-  if (!time) return;
-  form.time = time;
+/** From the time input: `HH:MM`, or empty while half typed. */
+function pickTime(value: string | number | null): void {
+  if (typeof value !== 'string' || !value) return;
+  form.time = value;
   if (form.date) form.preset = null;
 }
 
@@ -546,11 +602,15 @@ function editPatch(): EditJob {
 
 const hasStart = computed(() => Boolean(form.preset || form.date));
 
-const canSave = computed(() => {
-  if (!opts.value || saving.value) return false;
-  if (editId) return Object.keys(editPatch()).length > 0;
-  return form.text.trim() !== '' && hasStart.value;
+/** Why Save is disabled, in words; null when the form can be saved (or is loading or saving). */
+const saveHint = computed(() => {
+  if (!opts.value || saving.value) return null;
+  if (!form.text.trim()) return 'Write what to check to save.';
+  if (editId) return Object.keys(editPatch()).length > 0 ? null : 'Change something to save.';
+  return hasStart.value ? null : 'Pick a first run to save.';
 });
+
+const canSave = computed(() => !!opts.value && !saving.value && saveHint.value === null);
 
 // --- preview ------------------------------------------------------------------
 
@@ -682,12 +742,159 @@ async function save(): Promise<void> {
 }
 
 function leave(): void {
-  void router.push(editId ? { name: 'job', params: { id: editId } } : { name: 'upcoming' });
+  void router.push(backTo);
 }
 </script>
 
 <style scoped>
-.job-form {
-  max-width: 640px;
+/* The page fills the page area so the footer sits at its bottom even when the form is short. */
+.form-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: var(--cb-surface);
+}
+.form-page__body {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  flex: 1;
+  width: 100%;
+  max-width: calc(640px + 32px);
+  padding: 16px 16px 32px;
+}
+
+.form-section,
+.form-section__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form-section__title {
+  margin: 0;
+}
+
+.form-row {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+.form-row--start {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+.form-row--every {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.field-error,
+.field-note {
+  margin: 4px 12px 0;
+}
+.field-error {
+  color: var(--cb-danger);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.repeat-toggle {
+  border: 1px solid var(--cb-line);
+  border-radius: var(--cb-radius-control);
+  overflow: hidden;
+}
+.repeat-toggle :deep(.q-btn) {
+  min-height: 44px;
+}
+
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--cb-radius-control);
+  background: var(--cb-status-tint);
+  color: var(--cb-text);
+  font-size: 14px;
+  line-height: 20px;
+}
+.callout:first-child {
+  margin-top: 0;
+}
+.callout__icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--cb-status);
+}
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  margin: -11px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.disclosure__icon {
+  color: var(--cb-muted);
+  transition: transform 160ms ease;
+}
+.disclosure.is-open .disclosure__icon {
+  transform: rotate(180deg);
+}
+
+.form-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Cancel and Save stay in reach at the bottom of the page area. The footer takes no
+   env(safe-area-inset-bottom) of its own: on phones the shell's bottom bar is always below the
+   page area (MainLayout: `v-if="!wide"`, grid rows `minmax(0, 1fr) auto`) and already pads for
+   the safe area, so padding here would double it. A job-form test guards that layout. */
+.form-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  border-top: 1px solid var(--cb-line);
+  background: var(--cb-surface);
+}
+.form-footer__inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(640px + 32px);
+  padding: 8px 16px;
+}
+.form-footer__hint {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.form-footer__actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.form-footer__btn {
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+@media (min-width: 1024px) {
+  .form-page__body {
+    max-width: calc(640px + 48px);
+    padding: 24px 24px 40px;
+  }
+  .form-footer__inner {
+    max-width: calc(640px + 48px);
+    padding: 10px 24px;
+  }
 }
 </style>
