@@ -116,6 +116,56 @@ export function advance(dt: DateTime, spec: string): DateTime {
   }
 }
 
+/** Named first-run times. The server resolves them in the job's zone; clients send only the name. */
+export const PRESETS = [
+  'in-1h',
+  'in-3h',
+  'in-1w',
+  'next-9am',
+  'tomorrow-9am',
+  'next-monday-9am',
+] as const;
+export type Preset = (typeof PRESETS)[number];
+
+const MONDAY = 1;
+
+/** 09:00 on `date`'s calendar day plus `days`, in `zone`. */
+function nineAm(date: DateTime, days: number, zone: string): DateTime {
+  const day = DateTime.fromObject(
+    { year: date.year, month: date.month, day: date.day },
+    { zone: 'UTC' },
+  ).plus({ days });
+  return fromWall(
+    { year: day.year, month: day.month, day: day.day, hour: DEFAULT_HOUR, minute: 0, second: 0 },
+    zone,
+  );
+}
+
+export function resolvePreset(p: Preset, now: DateTime, zone: string): DateTime {
+  const local = now.setZone(zone);
+  switch (p) {
+    case 'in-1h':
+      return advance(local, '1h');
+    case 'in-3h':
+      return advance(local, '3h');
+    case 'in-1w':
+      return advance(local, '1w');
+    case 'next-9am': {
+      const today = nineAm(local, 0, zone);
+      return today > local ? today : nineAm(local, 1, zone);
+    }
+    case 'tomorrow-9am':
+      return nineAm(local, 1, zone);
+    case 'next-monday-9am': {
+      const days = (MONDAY - local.weekday + 7) % 7;
+      const cand = nineAm(local, days, zone);
+      return cand > local ? cand : nineAm(local, days + 7, zone);
+    }
+    default:
+      throw new Invalid(`unknown preset "${String(p)}". Use one of: ${PRESETS.join(', ')}`);
+  }
+}
+
 const DATE_TIME_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/;
 const DATE_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
 const TIME_RE = /^(\d{1,2}):(\d{1,2})$/;
@@ -186,7 +236,11 @@ export function resolve(due: string, tz: string): DateTime {
 }
 
 export function human(dt: DateTime): string {
-  return dt.setLocale('en-US').toFormat("ccc LLL d 'at' h:mma").replace('AM', 'am').replace('PM', 'pm');
+  return dt
+    .setLocale('en-US')
+    .toFormat("ccc LLL d 'at' h:mma")
+    .replace('AM', 'am')
+    .replace('PM', 'pm');
 }
 
 export function relative(dt: DateTime, ref: DateTime): string {

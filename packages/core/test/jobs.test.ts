@@ -814,3 +814,196 @@ test('finalizeDispatch: a tombstoned or missing job is left alone', () => {
     exhausted: false,
   });
 });
+
+// --- presets and preview -----------------------------------------------------
+
+function errorOf(fn: () => unknown): { cls: string; message: string } {
+  try {
+    fn();
+  } catch (e) {
+    return { cls: (e as Error).constructor.name, message: (e as Error).message };
+  }
+  assert.fail('expected an error');
+}
+
+test('previewCreate rejects exactly what create rejects', () => {
+  const h = harness();
+  const base = { text: 'x', in: '1d', cwd: h.cwd, tz: ZONE };
+  const bad = [
+    { ...base, text: '' },
+    { ...base, at: '2026-09-02 09:00' },
+    { ...base, every: '30m' },
+    { ...base, tz: 'Mars/Olympus' },
+    { ...base, cwd: '' },
+  ];
+  for (const input of bad) {
+    const fromCreate = errorOf(() => h.store.create(input));
+    assert.equal(fromCreate.cls, 'Invalid', JSON.stringify(input));
+    assert.deepEqual(
+      errorOf(() => h.store.previewCreate(input)),
+      fromCreate,
+    );
+  }
+  assert.equal((h.db.raw.prepare('SELECT COUNT(*) AS n FROM jobs').get() as { n: number }).n, 0);
+});
+
+test('previewCreate inserts nothing', () => {
+  const h = harness();
+  const taken = h.add('daily standup');
+  const { job, warnings } = h.store.previewCreate({
+    text: 'daily standup',
+    preset: 'next-9am',
+    every: '1d',
+    cwd: h.cwd,
+    tz: ZONE,
+  });
+  assert.equal(job.id, 'preview');
+  assert.equal(job.due, '2026-09-02T09:00:00');
+  assert.equal(job.every, '1d');
+  assert.equal(job.status, 'pending');
+  assert.notEqual(job.label, taken.label);
+  assert.deepEqual(warnings, []);
+  const ids = h.db.raw.prepare('SELECT id FROM jobs').all() as { id: string }[];
+  assert.deepEqual(
+    ids.map((r) => r.id),
+    [taken.id],
+  );
+});
+
+test('create with preset tomorrow-9am uses the job tz', () => {
+  const h = harness();
+  // 10:00 in New York is 23:00 in Tokyo, so Tokyo's tomorrow is 09-02 there.
+  const tokyo = h.add('tokyo', { in: undefined, preset: 'tomorrow-9am', tz: 'Asia/Tokyo' });
+  assert.equal(tokyo.tz, 'Asia/Tokyo');
+  assert.equal(tokyo.due, '2026-09-02T09:00:00');
+  assert.equal(resolve(tokyo.due, tokyo.tz).toUTC().toISO(), '2026-09-02T00:00:00.000Z');
+  const ny = h.add('ny', { in: undefined, preset: 'tomorrow-9am' });
+  assert.equal(ny.due, '2026-09-02T09:00:00');
+});
+
+test('a preset with at or in is refused; without one the old messages stand', () => {
+  const h = harness();
+  const create = (extra: Record<string, unknown>) =>
+    errorOf(() => h.store.create({ text: 'x', cwd: h.cwd, tz: ZONE, ...extra }));
+  const only = 'pass only one of --at, --in or a preset';
+  assert.deepEqual(create({ preset: 'in-1h', in: '1d' }), { cls: 'Invalid', message: only });
+  assert.deepEqual(create({ preset: 'in-1h', at: '09:00' }), { cls: 'Invalid', message: only });
+  assert.deepEqual(create({}), { cls: 'Invalid', message: 'pass exactly one of --at or --in' });
+  assert.deepEqual(create({ preset: 'in-2h' }).cls, 'Invalid');
+
+  const job = h.add('edited');
+  const edit = (patch: Record<string, unknown>) => errorOf(() => h.store.edit(job.id, patch));
+  assert.deepEqual(edit({ preset: 'in-1h', in: '1d' }), { cls: 'Invalid', message: only });
+  assert.deepEqual(edit({ at: '09:00', in: '1d' }), {
+    cls: 'Invalid',
+    message: 'pass at most one of --at or --in',
+  });
+  const res = h.store.edit(job.id, { preset: 'in-1w' });
+  assert.equal(res.job.due, '2026-09-08T10:00:00');
+  assert.deepEqual(res.changed, ['due']);
+});
+
+test('previewEdit returns rephased and does not save', () => {
+  const h = harness();
+  const job = h.add('daily', { every: '1d' });
+  const before = h.row(job.id);
+  h.store.claim(job.id, process.pid);
+  const res = h.store.previewEdit(job.id, { preset: 'next-monday-9am', text: 'weekly' });
+  assert.equal(res.job.due, '2026-09-07T09:00:00');
+  assert.equal(res.job.text, 'weekly');
+  assert.equal(res.rephased, 'every 1d now runs from 09:00');
+  assert.deepEqual(res.changed, ['text', 'due']);
+  const after = h.row(job.id);
+  assert.equal(after.due, before.due);
+  assert.equal(after.text, before.text);
+  assert.throws(() => h.store.previewEdit(job.id, {}), Invalid);
+  assert.throws(() => h.store.previewEdit('j-nope', { text: 'x' }), NotFound);
+});
+
+// --- snoozeOccurrence --------------------------------------------------------
+
+test('snoozeOccurrence on a daily 19:30 job keeps the series time', () => {
+  const h = harness();
+  const job = h.add('daily', { in: undefined, at: '19:30', every: '1d' });
+  assert.equal(job.due, '2026-09-01T19:30:00');
+  const until = DateTime.fromISO('2026-09-01T22:00:00', { zone: ZONE });
+  const { job: snoozed, warnings } = h.store.snoozeOccurrence(job.id, until);
+  assert.equal(snoozed.due, '2026-09-02T19:30:00');
+  assert.equal(snoozed.retry_due, '2026-09-01T22:00:00');
+  assert.deepEqual(warnings, []);
+  assert.equal(h.row(job.id).retry_due, '2026-09-01T22:00:00');
+  assert.equal(h.store.nextFire(snoozed).toISO(), until.toISO());
+
+  // Snoozing again replaces the pending retry and leaves the series alone.
+  const later = until.plus({ hours: 1 });
+  const again = h.store.snoozeOccurrence(job.id, later).job;
+  assert.equal(again.due, '2026-09-02T19:30:00');
+  assert.equal(again.retry_due, '2026-09-01T23:00:00');
+});
+
+test('snoozeOccurrence on a one-off moves due', () => {
+  const h = harness();
+  const job = h.add('once');
+  h.set(job.id, { deferrals: 3 });
+  // The job's zone, not the instant's, writes the wall clock.
+  const until = DateTime.fromISO('2026-09-05T16:00:00Z');
+  const { job: snoozed, warnings } = h.store.snoozeOccurrence(job.id, until);
+  assert.equal(snoozed.due, '2026-09-05T12:00:00');
+  assert.equal(snoozed.retry_due, null);
+  assert.equal(snoozed.deferrals, 0);
+  assert.equal(snoozed.status, 'pending');
+  assert.deepEqual(warnings, []);
+});
+
+test('snoozeOccurrence past later occurrences warns with the count', () => {
+  const h = harness();
+  const job = h.add('daily', { in: undefined, at: '19:30', every: '1d' });
+  const { job: snoozed, warnings } = h.store.snoozeOccurrence(
+    job.id,
+    h.clock.now.plus({ weeks: 1 }),
+  );
+  assert.equal(snoozed.due, '2026-09-02T19:30:00');
+  assert.equal(snoozed.retry_due, '2026-09-08T10:00:00');
+  assert.deepEqual(warnings, [
+    { code: 'warning', message: '6 scheduled run(s) of this series come before the snoozed one' },
+  ]);
+});
+
+test('snoozeOccurrence when the skipped run was the last before until runs once then ends', () => {
+  const h = harness();
+  const job = h.add('ending', { in: undefined, at: '19:30', every: '1d', until: '2026-09-02' });
+  const until = DateTime.fromISO('2026-09-01T22:00:00', { zone: ZONE });
+  const { job: snoozed } = h.store.snoozeOccurrence(job.id, until);
+  assert.equal(snoozed.due, '2026-09-01T22:00:00');
+  assert.equal(snoozed.retry_due, null);
+  assert.equal(snoozed.status, 'pending');
+  const fired = h.store.finalizeDispatch(job.id, 'running', until.plus({ minutes: 1 })).job;
+  assert.equal(fired?.status, 'done');
+});
+
+test('snoozeOccurrence refuses done, past times and claimed jobs', () => {
+  const h = harness();
+  const soon = h.clock.now.plus({ hours: 2 });
+
+  const finished = h.add('finished');
+  h.store.done(finished.id);
+  assert.deepEqual(
+    errorOf(() => h.store.snoozeOccurrence(finished.id, soon)),
+    { cls: 'Invalid', message: "only a scheduled job's next run can be snoozed" },
+  );
+
+  const pending = h.add('pending');
+  for (const when of [h.clock.now, h.clock.now.minus({ minutes: 1 })]) {
+    assert.deepEqual(
+      errorOf(() => h.store.snoozeOccurrence(pending.id, when)),
+      {
+        cls: 'Invalid',
+        message: 'snooze time must be in the future',
+      },
+    );
+  }
+
+  assert.ok(h.store.claim(pending.id, process.pid));
+  assert.throws(() => h.store.snoozeOccurrence(pending.id, soon), Claimed);
+  assert.equal(h.row(pending.id).due, pending.due);
+});

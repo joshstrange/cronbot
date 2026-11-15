@@ -12,8 +12,10 @@ import {
   naive,
   parseAt,
   parseDuration,
+  PRESETS,
   relative,
   resolve,
+  resolvePreset,
 } from '../src/time.js';
 
 const NY = 'America/New_York';
@@ -124,4 +126,56 @@ test('zones', () => {
   assert.ok(!isValidZone('Mars/Olympus'));
   assert.ok(!isValidZone(''));
   assert.ok(isValidZone(localTzName()));
+});
+
+const iso = (dt: DateTime) => dt.toISO({ suppressMilliseconds: true });
+
+test('resolvePreset for each name at 08:00 and 10:00 in New York', () => {
+  // 2026-11-14 is a Saturday.
+  const expected: Record<string, [string, string]> = {
+    'in-1h': ['2026-11-14T09:00:00-05:00', '2026-11-14T11:00:00-05:00'],
+    'in-3h': ['2026-11-14T11:00:00-05:00', '2026-11-14T13:00:00-05:00'],
+    'in-1w': ['2026-11-21T08:00:00-05:00', '2026-11-21T10:00:00-05:00'],
+    'next-9am': ['2026-11-14T09:00:00-05:00', '2026-11-15T09:00:00-05:00'],
+    'tomorrow-9am': ['2026-11-15T09:00:00-05:00', '2026-11-15T09:00:00-05:00'],
+    'next-monday-9am': ['2026-11-16T09:00:00-05:00', '2026-11-16T09:00:00-05:00'],
+  };
+  assert.deepEqual([...PRESETS].sort(), Object.keys(expected).sort());
+  for (const p of PRESETS) {
+    const [eight, ten] = expected[p] as [string, string];
+    assert.equal(iso(resolvePreset(p, at('2026-11-14T08:00:00'), NY)), eight, `${p} at 08:00`);
+    assert.equal(iso(resolvePreset(p, at('2026-11-14T10:00:00'), NY)), ten, `${p} at 10:00`);
+  }
+});
+
+test("resolvePreset reads the wall clock in the zone it is given, not now's", () => {
+  // 13:00Z is 08:00 in New York.
+  const now = DateTime.fromISO('2026-11-14T13:00:00Z', { zone: 'UTC' });
+  assert.equal(iso(resolvePreset('next-9am', now, NY)), '2026-11-14T09:00:00-05:00');
+});
+
+test('tomorrow-9am across spring-forward', () => {
+  assert.equal(
+    iso(resolvePreset('tomorrow-9am', at('2027-03-13T10:00:00'), NY)),
+    '2027-03-14T09:00:00-04:00',
+  );
+});
+
+test('next-monday-9am on a Monday at 08:00 is today', () => {
+  // 2026-11-16 is a Monday.
+  assert.equal(
+    iso(resolvePreset('next-monday-9am', at('2026-11-16T08:00:00'), NY)),
+    '2026-11-16T09:00:00-05:00',
+  );
+  assert.equal(
+    iso(resolvePreset('next-monday-9am', at('2026-11-16T09:00:00'), NY)),
+    '2026-11-23T09:00:00-05:00',
+  );
+});
+
+test('resolvePreset rejects an unknown name', () => {
+  assert.throws(
+    () => resolvePreset('in-2h' as never, at('2026-11-14T08:00:00'), NY),
+    (e: unknown) => e instanceof Invalid && /unknown preset "in-2h"/.test(e.message),
+  );
 });
