@@ -324,7 +324,7 @@ test('an agent binary that is not on PATH degrades at once, without launching', 
   assert.match(res.detail, /^agent binary not found: "cronbot-no-such-agent" /);
   assert.equal(res.run?.state, 'degraded');
   assert.equal(h.hcRuns().length, 0);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   const next = h.due({ text: 'next', label: 'next' });
   const dry: string[] = [];
   await tick(h.ctx, { dryRun: true, print: (l) => dry.push(l) });
@@ -392,7 +392,10 @@ test('untrusted_cwd_degrades_with_agent_specific_help (through a makeCtx-built c
     assert.match(codex.detail, /^Codex has not been told to trust /);
   });
   assert.equal(h.hcRuns().length, 0);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)', '⏰ job (no tab)']);
+  assert.deepEqual(titles(h), [
+    "⏰ mirror: couldn't open a tab",
+    "⏰ codexjob: couldn't open a tab",
+  ]);
 });
 
 test('missing_cwd_falls_back_to_home_with_note', async () => {
@@ -513,7 +516,7 @@ test('hc_unreachable_defers_and_30_deferrals_degrade', async () => {
     h.ctx.runs.listForJob(job.id).map((r) => r.state),
     ['degraded'],
   );
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
 
   await tick(h.ctx);
   assert.equal(h.notes.length, 1, 'fire once, degrade once');
@@ -663,7 +666,7 @@ test('promote_with_window_closed_defers_then_degrades_after_30', async () => {
   const after = h.ctx.runs.get(run.id);
   assert.equal(after.state, 'degraded');
   assert.match(after.reason ?? '', /^promotion deferrals exhausted: /);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   const closing = h.stubs
     .calls()
     .filter((c) => c[0] === 'hc' && (c[1] === 'keep' || c[1] === 'kill'));
@@ -688,7 +691,7 @@ test('eight_promoted_tabs_in_space_degrades', async () => {
   assert.equal(after.reason, '8 cronbot tabs already open in cronbot');
   assert.equal(after.promoted_at, null);
   assert.equal(h.stubs.calls().filter((c) => c[1] === 'label').length, 0);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
 });
 
 test('quiet_close_turns_keep_off_then_kills_after_delay', async () => {
@@ -741,7 +744,7 @@ test('timeout_backstop_degrades_dead_run', async () => {
   const report = await tick(h.ctx);
   assert.deepEqual(report.timedOut, [{ runId: run.id, jobId: run.job_id, action: 'degraded' }]);
   assert.equal(h.ctx.runs.get(run.id).state, 'no_report');
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   assert.equal(h.job(run.job_id).status, 'pending', 'a recurring job carries on');
   await tick(h.ctx);
   assert.equal(h.notes.length, 1, 'degraded once');
@@ -771,7 +774,7 @@ test('an unpromoted needs-you run whose terminal died is degraded once, then lef
 
   const report = await tick(h.ctx);
   assert.deepEqual(report.promotions, [{ runId: run.id, outcome: 'degraded' }]);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   const after = h.ctx.runs.get(run.id);
   assert.equal(after.state, 'needs_you', 'the outcome stands; only the showing failed');
   assert.notEqual(after.gave_up_at, null);
@@ -788,7 +791,7 @@ test('a no_report run whose terminal died after a deferred promotion is degraded
   h.setRun(run.id, { state: 'no_report', ended_at: '2026-11-14T14:31:00Z', promote_deferrals: 3 });
   await tick(h.ctx);
   await tick(h.ctx);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   assert.notEqual(h.ctx.runs.get(run.id).gave_up_at, null);
 });
 
@@ -816,7 +819,7 @@ test('the backstop degrades a dead run once, and the next tick does not degrade 
   h.clock.now = START.plus({ minutes: 31 });
   await tick(h.ctx);
   await tick(h.ctx);
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   assert.notEqual(h.ctx.runs.get(run.id).gave_up_at, null);
 });
 
@@ -1021,7 +1024,7 @@ test('fire_without_consume_whose_promotion_gives_up_leaves_the_one_off_untouched
   assert.equal(res.outcome, 'degraded');
   assert.equal(res.run?.state, 'degraded');
   assert.equal(res.run?.reason, '8 cronbot tabs already open in cronbot');
-  assert.deepEqual(titles(h), ['⏰ job (no tab)']);
+  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   assert.deepEqual(h.job(oneOff.id), oneOff, 'a full space does not finish an unconsumed one-off');
 });
 
@@ -1105,7 +1108,10 @@ test('degrade pipes the job to push_command, notifies, and writes the notes file
     cwd: job.cwd,
     reason: 'first reason',
   });
-  assert.deepEqual(h.notes[0], { title: '⏰ job (no tab)', message: 'Check the mirror' });
+  assert.deepEqual(h.notes[0], {
+    title: "⏰ mirror: couldn't open a tab",
+    message: 'first reason\nCheck the mirror',
+  });
 
   const stamp = (dt: DateTime) => dt.toLocal().toFormat('yyyy-MM-dd HH:mm');
   const entry = (dt: DateTime, reason: string) =>
@@ -1155,7 +1161,7 @@ test('a degrade after the agent started carries its resume command everywhere it
 
   // A run whose agent never started has nothing to resume.
   await degrade(codexJob, null, 'untrusted', h.ctx);
-  assert.equal(h.notes[2]?.message, 'codex');
+  assert.equal(h.notes[2]?.message, 'untrusted\ncodex');
 });
 
 test('a push_command that fails is logged and degrade still notifies', async () => {
@@ -1352,4 +1358,53 @@ test('dispatch: tick drains the inbox before the timeout backstop (a report mail
   assert.equal(after.promoted_at, null);
   assert.deepEqual(inboxFiles(), []);
   assert.deepEqual(titles(h), []);
+});
+
+// --- tab-closed reconciliation ----------------------------------------------------
+
+async function shownRun(h: Harness): Promise<Run> {
+  const run = await hiddenRun(h);
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  assert.equal(await promote(run.id, h.ctx), 'promoted');
+  return h.ctx.runs.get(run.id);
+}
+
+test('a promoted waiting run whose tab is gone gets tab_closed_at', async () => {
+  const h = harness();
+  const run = await shownRun(h);
+  h.stubs.setLive([]);
+  h.clock.now = START.plus({ minutes: 5 });
+  await tick(h.ctx);
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.tab_closed_at, '2026-11-14T14:05:00Z');
+  assert.deepEqual(h.ctx.runs.waiting(), []);
+});
+
+test('a live tab is left alone', async () => {
+  const h = harness();
+  const run = await shownRun(h);
+  h.clock.now = START.plus({ minutes: 5 });
+  await tick(h.ctx);
+  assert.equal(h.ctx.runs.get(run.id).tab_closed_at, null);
+});
+
+test('a herdr failure stamps nothing', async () => {
+  const h = harness();
+  const run = await shownRun(h);
+  const down = join(h.dir, 'hc-down');
+  writeFileSync(down, '#!/bin/sh\necho "hc: cannot reach the core" >&2\nexit 2\n');
+  chmodSync(down, 0o755);
+  process.env['CRONBOT_HC_BIN'] = down;
+  await tick(h.ctx);
+  assert.equal(h.ctx.runs.get(run.id).tab_closed_at, null);
+});
+
+test('a needs_you run with no terminal is never stamped', async () => {
+  const h = harness();
+  const run = await hiddenRun(h);
+  h.setRun(run.id, { state: 'needs_you', terminal: null });
+  h.stubs.setLive([]);
+  await tick(h.ctx);
+  assert.equal(h.ctx.runs.get(run.id).tab_closed_at, null);
+  assert.equal(h.ctx.runs.waiting().length, 1);
 });
