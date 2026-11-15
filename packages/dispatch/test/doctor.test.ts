@@ -1,0 +1,128 @@
+import { testRoot } from '@cronbot/testkit/env';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { DateTime } from 'luxon';
+import { type Config, loadConfig, openDb, setDaemonState } from '@cronbot/core';
+import { getAdapter } from '@cronbot/agents';
+import { herdr } from '@cronbot/herdr';
+import type { Platform } from '@cronbot/platform';
+import {
+  daemonChecks,
+  databaseChecks,
+  type DoctorDeps,
+  runDoctor,
+  serviceChecks,
+} from '../src/doctor.js';
+
+const NOW = DateTime.fromISO('2026-11-14T14:00:00Z', { setZone: true });
+
+function deps(over: Partial<DoctorDeps> & { platform?: Partial<Platform> } = {}): DoctorDeps {
+  const dir = mkdtempSync(join(testRoot, 'doctor-'));
+  const file = join(dir, 'config.toml');
+  writeFileSync(file, '');
+  const config: Config = loadConfig(file);
+  const { platform: p, ...rest } = over;
+  const platform: Platform = {
+    serviceFiles: () => [],
+    installCommands: () => [],
+    uninstallCommands: () => [],
+    restartHint: () => '',
+    legacyServicePaths: () => [],
+    legacyUninstallCommands: () => [],
+    serviceLoaded: async () => true,
+    notify: async () => {},
+    ...p,
+  };
+  return {
+    config,
+    db: openDb(join(dir, 'cronbot.db')),
+    agents: (n) => getAdapter(n, config),
+    herdr,
+    platform,
+    now: NOW,
+    serviceOptions: { nodePath: '', cliPath: '', stateDir: '', env: {} },
+    ...rest,
+  };
+}
+
+const find = (checks: { name: string }[], name: string) => checks.find((c) => c.name === name);
+
+test('null db gives the database warn', () => {
+  const checks = databaseChecks(deps({ db: null }));
+  assert.deepEqual(checks, [
+    { name: 'database', level: 'warn', detail: 'no database yet (created on first use)' },
+  ]);
+});
+
+test('database checks keep the CLI names', () => {
+  const names = databaseChecks(deps()).map((c) => c.name);
+  assert.deepEqual(names, [
+    'database integrity',
+    'jobs',
+    'timezones',
+    'claude trusted cwds',
+    'codex trusted cwds',
+    'stuck runs',
+  ]);
+});
+
+test('heartbeat ok at 60 s, FAIL at 180 s, warn when absent', () => {
+  const d = deps();
+  const db = d.db!;
+  assert.equal(find(daemonChecks(d), 'daemon heartbeat')?.level, 'warn');
+  assert.match(find(daemonChecks(d), 'daemon heartbeat')?.detail ?? '', /no tick recorded yet/);
+  setDaemonState(db, { tick_started_at: NOW.minus({ seconds: 60 }).toUTC().toISO() }, NOW);
+  assert.equal(find(daemonChecks(d), 'daemon heartbeat')?.level, 'ok');
+  setDaemonState(db, { tick_started_at: NOW.minus({ seconds: 180 }).toUTC().toISO() }, NOW);
+  const stale = find(daemonChecks(d), 'daemon heartbeat');
+  assert.equal(stale?.level, 'FAIL');
+  assert.match(stale?.detail ?? '', /last tick started/);
+});
+
+test('watchdog warns within 24 h', () => {
+  const d = deps();
+  const db = d.db!;
+  assert.equal(find(daemonChecks(d), 'watchdog')?.level, 'ok');
+  setDaemonState(
+    db,
+    {
+      watchdog_fired_at: NOW.minus({ hours: 2 }).toUTC().toISO(),
+      watchdog_reason: 'tick stalled',
+    },
+    NOW,
+  );
+  const w = find(daemonChecks(d), 'watchdog');
+  assert.equal(w?.level, 'warn');
+  assert.match(w?.detail ?? '', /^fired .*: tick stalled$/);
+  setDaemonState(db, { watchdog_fired_at: NOW.minus({ hours: 30 }).toUTC().toISO() }, NOW);
+  assert.equal(find(daemonChecks(d), 'watchdog')?.level, 'ok');
+});
+
+test('serviceChecks reports daemon loaded false as FAIL', async () => {
+  const checks = await serviceChecks(deps({ platform: { serviceLoaded: async () => false } }));
+  assert.equal(find(checks, 'daemon loaded')?.level, 'FAIL');
+});
+
+test('serviceChecks reports daemon loaded true as ok', async () => {
+  const checks = await serviceChecks(deps());
+  assert.equal(find(checks, 'daemon loaded')?.level, 'ok');
+});
+
+test('legacy services warn', async () => {
+  const dir = mkdtempSync(join(testRoot, 'legacy-'));
+  const old = join(dir, 'com.cronbot.serve.plist');
+  writeFileSync(old, '');
+  const checks = await serviceChecks(deps({ platform: { legacyServicePaths: () => [old] } }));
+  const c = find(checks, 'old serve/tick services still installed');
+  assert.equal(c?.level, 'warn');
+  const none = await serviceChecks(deps());
+  assert.equal(find(none, 'old serve/tick services still installed'), undefined);
+});
+
+test('runDoctor does not close the db', async () => {
+  const d = deps();
+  await runDoctor(d);
+  assert.equal(d.db?.raw.open, true);
+});

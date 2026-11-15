@@ -104,12 +104,12 @@ function appendNote(job: Job, reason: string, resume: string | null, ctx: Ctx): 
  * state is the caller's to set.
  */
 export async function degrade(job: Job, run: Run | null, reason: string, ctx: Ctx): Promise<void> {
-  const resume = resumeHint(job, run, ctx);
+  const resume = resumeCommand(job, run, ctx);
   ctx.log(`degrade ${job.id}${run ? ` (run ${run.id})` : ''}: ${reason}`);
   await push(job, resume === null ? reason : `${reason}\nresume: ${resume}`, ctx);
   await notify(ctx, {
-    title: `${ctx.config.tab_prefix}job (no tab)`,
-    message: resume === null ? job.text : `${job.text}\nresume: ${resume}`,
+    title: `${ctx.config.tab_prefix}${job.label}: couldn't open a tab`,
+    message: `${reason}\n${job.text}${resume === null ? '' : `\nresume: ${resume}`}`,
   });
   appendNote(job, reason, resume, ctx);
 }
@@ -119,7 +119,7 @@ export async function degrade(job: Job, run: Run | null, reason: string, ctx: Ct
  * this run (a needs-you agent killed by a promotion that gave up is waiting
  * with its questions). Null when no agent ever started.
  */
-function resumeHint(job: Job, run: Run | null, ctx: Ctx): string | null {
+export function resumeCommand(job: Job, run: Run | null, ctx: Ctx): string | null {
   if (run === null || run.terminal === null) return null;
   if (run.session_id === null) {
     // Codex reports its session id only with its first turn's notify.

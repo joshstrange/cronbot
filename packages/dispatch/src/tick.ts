@@ -203,9 +203,10 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
   const cutoff = now.minus({ minutes: RUN_TIMEOUT_MINUTES });
   const overdue = ctx.runs.running().filter((run) => isOlderThan(run, cutoff));
   const waiting = () => ctx.runs.waitingToShow();
+  const withTab = ctx.runs.waitingWithTab();
   // Only ask hc which terminals live when some run needs the answer.
   let live: Set<string> | null = null;
-  if (overdue.length > 0 || waiting().length > 0) {
+  if (overdue.length > 0 || waiting().length > 0 || withTab.length > 0) {
     try {
       live = new Set((await ctx.herdr.terminals({ cronbot: '1' })).map((t) => t.address));
     } catch (e) {
@@ -214,6 +215,11 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
     }
   }
   if (live !== null) {
+    // A shown run whose tab is gone no longer waits on the user. Only a
+    // successful listing proves a tab gone; a hc failure stamps nothing.
+    for (const run of withTab) {
+      if (run.terminal !== null && !live.has(run.terminal)) ctx.runs.markTabClosed(run.id);
+    }
     const handled = new Set<string>();
     for (const run of overdue) {
       const res = await backstop(run, live, ctx, spaces);
