@@ -37,5 +37,18 @@ export const RunSchema = z.object({
   brief_path: z.string().nullable(),
   /** True for a run synthesised from a claude-reminders `fires[]` entry. */
   legacy: z.boolean(),
+  /** When the person dismissed this run from "Waiting on you". */
+  acknowledged_at: z.string().nullable(),
+  /** When the run's Herdr tab was seen closed. */
+  tab_closed_at: z.string().nullable(),
+  /** Server-computed: the run needs the person and nothing has handled it yet. */
+  waiting: z.boolean(),
 });
 export type Run = z.infer<typeof RunSchema>;
+
+/** Run counts by state, and the states of the most recent runs, newest first. */
+export const RunSummarySchema = z.object({
+  counts: z.partialRecord(RunStateSchema, z.number()),
+  last: z.array(RunStateSchema),
+});
+export type RunSummary = z.infer<typeof RunSummarySchema>;

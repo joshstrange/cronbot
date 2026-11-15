@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PermissionModeSchema } from './job.js';
 import { AgentNameSchema } from './run.js';
 
 export const CwdOptionSchema = z.object({
@@ -32,6 +33,15 @@ export const OptionsSchema = z.object({
     agent: AgentNameSchema,
     cwd: z.string().nullable(),
     hour: z.number(),
+  }),
+  /** Allowed modes per agent, strictest first, ending at the configured mode. */
+  permission_modes: z.object({
+    claude: z.array(PermissionModeSchema),
+    codex: z.array(PermissionModeSchema),
+  }),
+  default_permission_mode: z.object({
+    claude: PermissionModeSchema,
+    codex: PermissionModeSchema,
   }),
   host_tz: z.string(),
   now: z.string(),

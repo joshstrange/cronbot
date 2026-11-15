@@ -1,9 +1,9 @@
 import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import type { Hono } from 'hono';
-import { AGENTS, type AgentName, localTzName } from '@cronbot/core';
+import { AGENTS, PERMISSION_ORDER, type AgentName, localTzName } from '@cronbot/core';
 import { type Ctx, errorText } from '@cronbot/dispatch';
-import type { CwdOption, Options, WorkspaceOption } from '@cronbot/protocol';
+import type { CwdOption, Options, PermissionMode, WorkspaceOption } from '@cronbot/protocol';
 import { route } from '../http.js';
 import { nowStamp } from '../serialize.js';
 
@@ -98,6 +98,13 @@ async function workspaces(ctx: Ctx): Promise<{ rows: WorkspaceOption[]; status: 
   return { rows, status: 'ok' };
 }
 
+/** Modes a job may use for `agent`: strictest first, up to and including the configured one. */
+function allowedModes(ctx: Ctx, agent: AgentName): PermissionMode[] {
+  const order: readonly PermissionMode[] = PERMISSION_ORDER[agent];
+  const configured: PermissionMode = ctx.config.agents[agent].permission_mode;
+  return order.slice(0, order.indexOf(configured) + 1);
+}
+
 async function build(ctx: Ctx): Promise<Options> {
   const cwds = Object.fromEntries(AGENTS.map((a) => [a, trustedCwds(ctx, a)])) as Record<
     AgentName,
@@ -113,6 +120,14 @@ async function build(ctx: Ctx): Promise<Options> {
       agent: ctx.config.default_agent,
       cwd: cwds[ctx.config.default_agent][0]?.path ?? null,
       hour: DEFAULT_HOUR,
+    },
+    permission_modes: {
+      claude: allowedModes(ctx, 'claude'),
+      codex: allowedModes(ctx, 'codex'),
+    },
+    default_permission_mode: {
+      claude: ctx.config.agents.claude.permission_mode,
+      codex: ctx.config.agents.codex.permission_mode,
     },
     host_tz: localTzName(),
     now: nowStamp(ctx),
