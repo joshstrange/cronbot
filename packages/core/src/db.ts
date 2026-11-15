@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { type Compilable, Kysely, SqliteDialect } from 'kysely';
 import { paths } from './paths.js';
@@ -61,11 +61,43 @@ export interface RunsTable {
   promoting_at: string | null;
   /** UTC instant cronbot gave up showing this run and degraded it instead. */
   gave_up_at: string | null;
+  /** UTC instant the user dismissed this run from "waiting on you". */
+  acknowledged_at: string | null;
+  /** UTC instant the run's Herdr tab was seen to be closed. */
+  tab_closed_at: string | null;
+}
+
+export interface SessionsTable {
+  /** Public id (16 hex characters); URLs carry this, never the secret. */
+  id: string;
+  /** SHA-256 hex of the cookie secret. */
+  secret_hash: string;
+  label: string;
+  created_at: string;
+  last_seen_at: string;
+  revoked_at: string | null;
+}
+
+export interface LoginLinksTable {
+  /** SHA-256 hex of the one-time code. */
+  code_hash: string;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+}
+
+export interface DaemonStateTable {
+  key: string;
+  value: string;
+  updated_at: string;
 }
 
 export interface DB {
   jobs: JobsTable;
   runs: RunsTable;
+  sessions: SessionsTable;
+  login_links: LoginLinksTable;
+  daemon_state: DaemonStateTable;
 }
 
 /** A Kysely query builder over the store, with the better-sqlite3 handle at `raw`. */
@@ -143,6 +175,17 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE runs ADD COLUMN gave_up_at TEXT;
   `,
+  // 5: web UI sessions and login links, the daemon's heartbeat, and the two
+  // marks that take a run off "waiting on you".
+  `
+  CREATE TABLE sessions (id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
+    created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, revoked_at TEXT) STRICT;
+  CREATE TABLE login_links (code_hash TEXT PRIMARY KEY, created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL, used_at TEXT) STRICT;
+  CREATE TABLE daemon_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT;
+  ALTER TABLE runs ADD COLUMN acknowledged_at TEXT;
+  ALTER TABLE runs ADD COLUMN tab_closed_at TEXT;
+  `,
 ];
 
 function migrate(raw: Database.Database): void {
@@ -170,6 +213,18 @@ export function openDb(file: string = paths().db): Db {
   raw.pragma('journal_mode = WAL');
   raw.pragma('foreign_keys = ON');
   migrate(raw);
+  const db = new Kysely<DB>({ dialect: new SqliteDialect({ database: raw }) });
+  return Object.assign(db, { raw }) as Db;
+}
+
+/**
+ * Open an existing store read-only, for a process that only looks (doctor).
+ * Null when the file is missing; never creates or migrates it.
+ */
+export function openDbReadOnly(file: string = paths().db): Db | null {
+  if (!existsSync(file)) return null;
+  const raw = new Database(file, { readonly: true, fileMustExist: true, timeout: BUSY_TIMEOUT_MS });
+  raw.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
   const db = new Kysely<DB>({ dialect: new SqliteDialect({ database: raw }) });
   return Object.assign(db, { raw }) as Db;
 }

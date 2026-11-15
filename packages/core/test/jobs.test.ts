@@ -102,7 +102,7 @@ test('openDb uses WAL and a 5s busy timeout, and migrating twice is a no-op', ()
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all()
     .map((r) => (r as { name: string }).name);
-  assert.deepEqual(tables, ['jobs', 'runs']);
+  assert.deepEqual(tables, ['daemon_state', 'jobs', 'login_links', 'runs', 'sessions']);
 });
 
 test('the runs table has every spec column plus the dispatcher bookkeeping', () => {
