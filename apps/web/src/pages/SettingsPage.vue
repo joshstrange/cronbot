@@ -31,7 +31,19 @@
     </section>
 
     <section class="q-mt-md">
-      <div class="text-subtitle1">Doctor</div>
+      <div class="row items-center">
+        <div class="text-subtitle1">Doctor</div>
+        <q-space />
+        <q-btn
+          flat
+          dense
+          icon="refresh"
+          label="Refresh"
+          :loading="doctorLoading"
+          data-test="doctor-refresh"
+          @click="loadDoctor"
+        />
+      </div>
       <q-list v-if="doctor" bordered separator>
         <q-item v-for="c in doctor.checks" :key="c.name" data-test="check">
           <q-item-section side>
@@ -56,6 +68,9 @@
               ? formatWhen(doctor.daemon.tick_started_at, nowIso)
               : 'never'
           }}
+        </div>
+        <div v-if="doctor.daemon.http_error" class="text-negative" data-test="http-error">
+          HTTP server: {{ doctor.daemon.http_error }}
         </div>
         <div v-if="doctor.daemon.tick_error" class="text-negative">
           Tick error: {{ doctor.daemon.tick_error }}
@@ -101,7 +116,7 @@
 <script setup lang="ts">
 import type { DoctorResponse, Options, UiSession } from '@cronbot/protocol';
 import { Dialog } from 'quasar';
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../api';
 import { usePolling } from '../composables/usePolling';
@@ -128,14 +143,13 @@ const agents = computed(
 );
 
 // Each section loads on its own: one failing call (a toast) never hides the others.
+// Devices and options poll; doctor runs subprocesses (hc, launchctl, systemctl) on the
+// host, so it loads once on open and again only on Refresh.
 const { refresh } = usePolling(async () => {
   const handleError = (e: unknown) => useSessionStore().handleError(e);
   await Promise.all([
     api.sessions().then((s) => {
       sessions.value = s;
-    }, handleError),
-    api.doctor().then((d) => {
-      doctor.value = d;
     }, handleError),
     api.options().then((o) => {
       options.value = o;
@@ -143,6 +157,21 @@ const { refresh } = usePolling(async () => {
   ]);
   nowIso.value = new Date().toISOString();
 });
+
+const doctorLoading = ref(false);
+async function loadDoctor(): Promise<void> {
+  if (doctorLoading.value) return;
+  doctorLoading.value = true;
+  try {
+    doctor.value = await api.doctor();
+    nowIso.value = new Date().toISOString();
+  } catch (e) {
+    useSessionStore().handleError(e);
+  } finally {
+    doctorLoading.value = false;
+  }
+}
+onMounted(() => void loadDoctor());
 
 function revoke(s: UiSession): void {
   const message = s.current

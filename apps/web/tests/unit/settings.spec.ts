@@ -46,6 +46,7 @@ const doctor: DoctorResponse = {
     tick_error: null,
     watchdog_fired_at: null,
     watchdog_reason: null,
+    http_error: null,
   },
 };
 const options = {
@@ -131,6 +132,43 @@ describe('Settings', () => {
     expect(icons[2]?.classes()).toContain('text-negative');
     expect(icons[2]?.text()).toBe('error');
     expect(w.find('[data-test="daemon"]').text()).toContain('Last tick');
+  });
+
+  it('loads doctor once on open while devices and options keep polling; Refresh reloads it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] });
+    try {
+      const { w } = await mountPage();
+      expect(api.doctor).toHaveBeenCalledTimes(1);
+      expect(api.sessions).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(15_000);
+      await flushPromises();
+      vi.advanceTimersByTime(15_000);
+      await flushPromises();
+      expect(api.sessions).toHaveBeenCalledTimes(3);
+      expect(api.options).toHaveBeenCalledTimes(3);
+      expect(api.doctor).toHaveBeenCalledTimes(1);
+
+      api.doctor.mockResolvedValue({
+        ...doctor,
+        checks: [{ name: 'herdr', level: 'ok', detail: 'reachable again' }],
+      });
+      await w.find('[data-test="doctor-refresh"]').trigger('click');
+      await flushPromises();
+      expect(api.doctor).toHaveBeenCalledTimes(2);
+      expect(w.findAll('[data-test="check"]')).toHaveLength(1);
+      expect(w.find('[data-test="check"]').text()).toContain('reachable again');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows why the HTTP server could not bind', async () => {
+    api.doctor.mockResolvedValue({
+      ...doctor,
+      daemon: { ...doctor.daemon, http_error: 'cannot bind 127.0.0.1:7477 (EADDRINUSE)' },
+    });
+    const { w } = await mountPage();
+    expect(w.find('[data-test="http-error"]').text()).toContain('EADDRINUSE');
   });
 
   it('shows agents, folders and the read-only config', async () => {
