@@ -52,7 +52,7 @@ const DEP_FIELDS = [
   'optionalDependencies',
 ] as const;
 const RUNTIME_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const;
-const SOURCE_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
+const SOURCE_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|vue)$/;
 
 interface PackageJson {
   name?: string;
@@ -267,6 +267,15 @@ test('the checker catches each kind of violation', () => {
       "import '../../core/src/paths.js';\nimport '@cronbot/testkit';\n",
     );
     put('packages/dispatch/test/x.test.ts', "import { paths } from '../../core/src/paths.js';\n");
+    // web imports the server from a single-file component's <script> block.
+    put('apps/web/package.json', {
+      name: '@cronbot/web',
+      dependencies: { '@cronbot/client': '*' },
+    });
+    put(
+      'apps/web/src/Page.vue',
+      "<template><div /></template>\n<script setup lang=\"ts\">\nimport { serve } from '@cronbot/server';\n</script>\n",
+    );
     // a package with no row.
     put('packages/rogue/package.json', { name: '@cronbot/rogue' });
 
@@ -282,6 +291,7 @@ test('the checker catches each kind of violation', () => {
       /dispatch\/src\/index\.ts: relative import "\.\.\/\.\.\/core\/src\/paths\.js" reaches outside/,
       /dispatch\/src\/index\.ts: src may not import @cronbot\/testkit/,
       /dispatch\/test\/x\.test\.ts: relative import .* reaches outside/,
+      /web\/src\/Page\.vue: imports @cronbot\/server, which package\.json does not declare/,
       /packages\/rogue: no row in the boundaries table/,
     ];
     for (const re of expect) assert.match(found, re);
