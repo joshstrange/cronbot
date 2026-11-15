@@ -173,6 +173,8 @@ const doctor = ref<DoctorResponse | null>(null);
 // Settings reads options itself rather than sharing another screen's store.
 const options = ref<Options | null>(null);
 const nowIso = ref(new Date().toISOString());
+// When the doctor response arrived; the daemon's tick age is judged at that moment.
+const doctorAt = ref(Date.now());
 
 /** Whatever agents the server offers modes for. */
 const agents = computed(
@@ -202,7 +204,7 @@ const ticking = computed(() => {
     .filter((t): t is string => !!t)
     .map((t) => Date.parse(t));
   if (!times.length) return false;
-  return Date.parse(nowIso.value) - Math.max(...times) <= STALE_MS;
+  return doctorAt.value - Math.max(...times) <= STALE_MS;
 });
 
 const doctorLoading = ref(false);
@@ -211,6 +213,7 @@ async function loadDoctor(): Promise<void> {
   doctorLoading.value = true;
   try {
     doctor.value = await api.doctor();
+    doctorAt.value = Date.now();
     nowIso.value = new Date().toISOString();
   } catch (e) {
     useSessionStore().handleError(e);

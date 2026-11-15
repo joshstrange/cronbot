@@ -200,6 +200,24 @@ describe('Settings', () => {
     }
   });
 
+  it('keeps saying Ticking while polls advance the clock past 180 s after one doctor load', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'Date'] });
+    vi.setSystemTime(new Date('2026-11-15T12:00:00Z'));
+    try {
+      const { w } = await mountPage();
+      expect(w.get('[data-test="daemon"]').text()).toContain('Ticking');
+      for (let i = 0; i < 14; i++) {
+        vi.advanceTimersByTime(15_000);
+        await flushPromises();
+      }
+      expect(api.doctor).toHaveBeenCalledTimes(1);
+      expect(w.get('[data-test="daemon"]').text()).toContain('Ticking');
+      expect(w.get('[data-test="daemon"]').text()).not.toContain('Not ticking');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows why the HTTP server could not bind', async () => {
     api.doctor.mockResolvedValue({
       ...doctor,
