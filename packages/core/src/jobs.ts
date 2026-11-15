@@ -2,7 +2,7 @@ import { readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { DateTime } from 'luxon';
-import { nextSeriesWall, occurrences, seriesLimit, seriesWall, stepSeries } from './calendar.js';
+import { nextSeriesDue, occurrences, seriesLimit } from './calendar.js';
 import { AGENTS, type AgentName, type Config, isAtLeastAsStrict } from './config.js';
 import { all, type Db, exec, first, transaction } from './db.js';
 import { Claimed, Invalid } from './errors.js';
@@ -29,7 +29,6 @@ export const DONE_RETENTION_DAYS = 90;
 export const BRIEF_RETENTION_DAYS = 30;
 /** Deferred dispatches (Herdr unreachable) before a job is degraded instead. */
 export const MAX_DEFERRALS = 30;
-const MAX_ADVANCE_STEPS = 10_000;
 
 /** What a dispatch did: an agent is running, or it was skipped, degraded or deferred. */
 export type DispatchOutcome = 'running' | 'skipped' | 'degraded' | 'defer';
@@ -347,8 +346,10 @@ export class JobStore {
   /**
    * Move only a pending job's next run to the instant `until`. A one-off's due
    * moves. A series skips its next occurrence and runs once at the new time as
-   * a retry, keeping its time of day; a pending retry that comes first is the
-   * next run, so it is the one replaced. When the skipped occurrence was the
+   * a retry, keeping its time of day; a pending retry that comes before a
+   * not-yet-due series run is the next run, so it is the one replaced. An
+   * overdue series due fires now, so it is the run skipped, and the series
+   * resumes at its first run after now. When the skipped occurrence was the
    * series' last before the job's own `until`, the job instead runs once at
    * the new time and ends. Warns when series runs come before the new time.
    */
@@ -374,13 +375,14 @@ export class JobStore {
         job.retry_due = null;
       } else if (
         job.retry_due !== null &&
-        resolve(job.retry_due, job.tz) < resolve(job.due, job.tz)
+        resolve(job.retry_due, job.tz) < resolve(job.due, job.tz) &&
+        resolve(job.due, job.tz) > now
       ) {
         job.retry_due = wall;
       } else {
-        // The run after the skipped one, as the dispatcher would arm it.
-        const next = nextSeriesWall(job, seriesWall(job.due));
-        const stepped = next === null ? null : naive(next);
+        // The run after the skipped one, as the dispatcher would arm it: after
+        // now when the skipped run is overdue.
+        const stepped = nextSeriesDue(job, job.due, now);
         const end = seriesLimit(job, now);
         if (stepped === null || (end !== null && resolve(stepped, job.tz) > end)) {
           job.due = wall;
@@ -603,24 +605,19 @@ export class JobStore {
 
   /** Move a recurring job's passed series due to its first occurrence after now (in place). */
   private advanceSeries(job: Job, now: DateTime): void {
-    let wall = seriesWall(job.due);
-    let next = resolve(job.due, job.tz);
-    if (next > now) return;
-    for (let i = 0; next <= now; i++) {
-      if (i >= MAX_ADVANCE_STEPS) {
-        job.status = 'failed';
-        log(`${job.id}: could not advance past now, marking failed`);
-        return;
-      }
-      wall = stepSeries(job, wall);
-      next = resolve(naive(wall), job.tz);
+    if (resolve(job.due, job.tz) > now) return;
+    const next = nextSeriesDue(job, job.due, now);
+    if (next === null) {
+      job.status = 'failed';
+      log(`${job.id}: could not advance past now, marking failed`);
+      return;
     }
     const limit = seriesLimit(job, now);
-    if (limit !== null && next > limit) {
+    if (limit !== null && resolve(next, job.tz) > limit) {
       job.status = 'done';
       return;
     }
-    job.due = naive(wall);
+    job.due = next;
     log(`${job.id} re-armed for ${job.due}`);
   }
 

@@ -10,8 +10,10 @@ export interface Occurrence {
   kind: OccurrenceKind;
 }
 
-/** Steps walked before giving up on reaching a range, far beyond any real calendar. */
+/** Series runs walked before giving up on reaching a range, far beyond any real calendar. */
 const MAX_STEPS = 100_000;
+/** `every` steps one `nextSeriesDue` takes before giving up (the dispatcher then fails the job). */
+const MAX_SERIES_STEPS = 10_000;
 
 /** The instant a series stops at (its `until`), or null when unset or unparseable. */
 export function seriesLimit(job: Job, now: DateTime): DateTime | null {
@@ -25,33 +27,30 @@ export function seriesLimit(job: Job, now: DateTime): DateTime | null {
 }
 
 /**
- * A series' wall clock (a naive `due`) as a DateTime in UTC, which has no DST,
- * so stepping it is pure wall-clock arithmetic. Step this, not the resolved
- * instant: 02:30 in a spring-forward gap resolves to 03:30, and stepping that
- * instant would carry 03:30 into every later occurrence.
+ * The series run after `due`, as a naive wall clock in the job's tz (the form
+ * `job.due` is stored in), or null when MAX_SERIES_STEPS steps don't get there.
+ * This is the one place a series steps: the dispatcher, the calendar and
+ * snoozeOccurrence all advance through it, so they can't drift.
+ *
+ * It adds `every` to the wall clock, not to the resolved instant, so a daily
+ * 02:30 job is back at 02:30 after a spring-forward day reads it as 03:30. It
+ * keeps stepping until the step resolves to an instant strictly after both
+ * `due`'s own instant and `after`:
+ * - a step can resolve to an instant already fired (wall 02:30 in the gap reads
+ *   as 03:30, and so does the next hourly step, wall 03:30), and the
+ *   dispatcher fires that instant once;
+ * - an overdue series fires once and then resumes after now, so pass
+ *   `after = now` to skip the runs it missed.
  */
-export function seriesWall(due: string): DateTime {
-  return DateTime.fromISO(due, { zone: 'UTC' });
-}
-
-/** One step of a series: `every` added to a series wall clock (see `seriesWall`). */
-export function stepSeries(job: Job, dt: DateTime): DateTime {
-  return advance(dt, job.every as string);
-}
-
-/**
- * The series' next wall clock after `wall`: `every` steps until it resolves to
- * an instant strictly after `wall`'s. A step can resolve to an instant already
- * fired: wall 02:30 in a spring-forward gap reads as 03:30, and so does the
- * next hourly step, wall 03:30. The dispatcher fires that instant once, so the
- * series skips the repeat. Null when no step gets past it within MAX_STEPS.
- */
-export function nextSeriesWall(job: Job, wall: DateTime): DateTime | null {
-  const prev = resolve(naive(wall), job.tz);
-  let next = wall;
-  for (let i = 0; i < MAX_STEPS; i++) {
-    next = stepSeries(job, next);
-    if (resolve(naive(next), job.tz) > prev) return next;
+export function nextSeriesDue(job: Job, due: string, after?: DateTime): string | null {
+  let floor = resolve(due, job.tz);
+  if (after !== undefined && after > floor) floor = after;
+  // A wall clock in UTC, which has no DST, so `advance` is pure wall-clock arithmetic.
+  let wall: DateTime = DateTime.fromISO(due, { zone: 'UTC' });
+  for (let i = 0; i < MAX_SERIES_STEPS; i++) {
+    wall = advance(wall, job.every as string);
+    const next = naive(wall);
+    if (resolve(next, job.tz) > floor) return next;
   }
   return null;
 }
@@ -60,7 +59,8 @@ export function nextSeriesWall(job: Job, wall: DateTime): DateTime | null {
  * A pending job's fire instants in the half-open range [from, to), soonest
  * first (a retry before a series run at the same instant), at most `limit`.
  * The series walks from its current due exactly as the dispatcher advances it:
- * the due always fires, and each later step fires while it is not past `until`.
+ * the due always fires (once, even when overdue), then the series resumes
+ * after now, and each later run fires while it is not past `until`.
  */
 export function occurrences(
   job: Job,
@@ -81,14 +81,12 @@ export function occurrences(
     add(resolve(job.due, job.tz), 'once');
   } else {
     const end = seriesLimit(job, now);
-    let wall: DateTime | null = seriesWall(job.due);
-    let at = resolve(job.due, job.tz);
-    for (let i = 0; at < to && out.length <= limit && i < MAX_STEPS; i++) {
-      if (i > 0 && end !== null && at > end) break;
+    let due: string | null = job.due;
+    for (let i = 0; due !== null && out.length <= limit && i < MAX_STEPS; i++) {
+      const at = resolve(due, job.tz);
+      if (at >= to || (i > 0 && end !== null && at > end)) break;
       add(at, 'repeat');
-      wall = nextSeriesWall(job, wall);
-      if (wall === null) break;
-      at = resolve(naive(wall), job.tz);
+      due = nextSeriesDue(job, due, now);
     }
   }
 

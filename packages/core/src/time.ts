@@ -3,7 +3,10 @@ import { Invalid } from './errors.js';
 
 export type DurKind = 'm' | 'h' | 'd' | 'w' | 'mo' | 'y';
 
+/** The hour a date-only `--at` (or `until`) means. */
 const DEFAULT_HOUR = 9;
+/** The hour of the 9am presets. */
+const PRESET_HOUR = 9;
 const DUR_RE = /^(\d+)(mo|m|h|d|w|y)$/;
 const MS_PER_MINUTE = 60_000;
 const DAY_MS = 86_400_000;
@@ -136,7 +139,7 @@ function nineAm(date: DateTime, days: number, zone: string): DateTime {
     { zone: 'UTC' },
   ).plus({ days });
   return fromWall(
-    { year: day.year, month: day.month, day: day.day, hour: DEFAULT_HOUR, minute: 0, second: 0 },
+    { year: day.year, month: day.month, day: day.day, hour: PRESET_HOUR, minute: 0, second: 0 },
     zone,
   );
 }

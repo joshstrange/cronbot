@@ -127,6 +127,31 @@ test('the first occurrence equals JobStore.nextFire', () => {
   }
 });
 
+test('an overdue series fires its due once, then runs after now, as the dispatcher does', () => {
+  const h = harness();
+  const job = h.add({ every: '1d' });
+  h.set(job.id, { due: '2026-08-29T19:30:00' });
+  const overdue = h.store.get(job.id);
+  // The 08-30 and 08-31 runs never happen: the dispatcher fires the stale due
+  // once and re-arms for the first run after now (10:00 on 09-01).
+  const from = at('2026-08-28T00:00');
+  const to = at('2026-09-03T00:00');
+  const occ = shape(overdue, from, to, h.clock.now);
+  assert.deepEqual(occ, [
+    ['2026-08-29T19:30:00-04:00', 'repeat'],
+    ['2026-09-01T19:30:00-04:00', 'repeat'],
+    ['2026-09-02T19:30:00-04:00', 'repeat'],
+  ]);
+  assert.equal(occ[0]?.[0], iso(h.store.nextFire(overdue)));
+  const armed = h.store.finalizeDispatch(job.id, 'running', h.clock.now).job as Job;
+  assert.equal(iso(resolve(armed.due, ZONE)), occ[1]?.[0]);
+
+  // From now on, the stale due is out of range and nothing comes before 19:30.
+  assert.deepEqual(shape(overdue, h.clock.now, at('2026-09-02T00:00'), h.clock.now), [
+    ['2026-09-01T19:30:00-04:00', 'repeat'],
+  ]);
+});
+
 test('until stops the series', () => {
   const h = harness();
   // A date-only until is 09:00 in the job's zone, so the 09:00 run on 09-04 is

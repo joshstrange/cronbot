@@ -19,7 +19,7 @@ import { Claimed, Invalid, NotFound } from '../src/errors.js';
 import { type Job, JobStore } from '../src/jobs.js';
 import { log, rotateLog } from '../src/log.js';
 import { paths } from '../src/paths.js';
-import { naive, resolve } from '../src/time.js';
+import { naive, resolve, resolvePreset } from '../src/time.js';
 
 const ZONE = 'America/New_York';
 
@@ -889,7 +889,12 @@ test('a preset with at or in is refused; without one the old messages stand', ()
   assert.deepEqual(create({ preset: 'in-1h', in: '1d' }), { cls: 'Invalid', message: only });
   assert.deepEqual(create({ preset: 'in-1h', at: '09:00' }), { cls: 'Invalid', message: only });
   assert.deepEqual(create({}), { cls: 'Invalid', message: 'pass exactly one of --at or --in' });
-  assert.deepEqual(create({ preset: 'in-2h' }).cls, 'Invalid');
+  assert.deepEqual(create({ preset: 'in-2h' }), {
+    cls: 'Invalid',
+    message:
+      'unknown preset "in-2h". ' +
+      'Use one of: in-1h, in-3h, in-1w, next-9am, tomorrow-9am, next-monday-9am',
+  });
 
   const job = h.add('edited');
   const edit = (patch: Record<string, unknown>) => errorOf(() => h.store.edit(job.id, patch));
@@ -939,6 +944,26 @@ test('snoozeOccurrence on a daily 19:30 job keeps the series time', () => {
   const again = h.store.snoozeOccurrence(job.id, later).job;
   assert.equal(again.due, '2026-09-02T19:30:00');
   assert.equal(again.retry_due, '2026-09-01T23:00:00');
+});
+
+test('snoozeOccurrence on an overdue series skips to the first run after now', () => {
+  const h = harness();
+  const job = h.add('daily', { in: undefined, at: '19:30', every: '1d' });
+  // Two days overdue, e.g. deferring while Herdr is down.
+  h.set(job.id, { due: '2026-08-30T19:30:00' });
+  const until = resolvePreset('in-1h', h.clock.now, ZONE);
+  const { job: snoozed, warnings } = h.store.snoozeOccurrence(job.id, until);
+  assert.equal(snoozed.due, '2026-09-01T19:30:00');
+  assert.equal(snoozed.retry_due, '2026-09-01T11:00:00');
+  assert.deepEqual(warnings, []);
+  assert.equal(h.store.nextFire(snoozed).toISO(), until.toISO());
+
+  // An older pending retry doesn't let the overdue series due survive.
+  const stale = h.add('stale', { in: undefined, at: '19:30', every: '1d' });
+  h.set(stale.id, { due: '2026-08-30T19:30:00', retry_due: '2026-08-30T08:00:00' });
+  const restaled = h.store.snoozeOccurrence(stale.id, until).job;
+  assert.equal(restaled.due, '2026-09-01T19:30:00');
+  assert.equal(restaled.retry_due, '2026-09-01T11:00:00');
 });
 
 test('snoozeOccurrence on a one-off moves due', () => {
