@@ -16,6 +16,12 @@
         { label: 'Agenda', value: 'agenda' },
       ]"
     />
+    <q-linear-progress
+      v-if="store.data === null"
+      indeterminate
+      class="q-mb-sm"
+      data-test="calendar-loading"
+    />
     <MonthGrid
       v-if="view !== 'agenda'"
       :month="month"

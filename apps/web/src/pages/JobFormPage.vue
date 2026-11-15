@@ -539,8 +539,8 @@ function editPatch(): EditJob {
   if (f.agent !== a.agent) p.agent = f.agent;
   if (f.permission_mode !== a.permission_mode) p.permission_mode = f.permission_mode || null;
   if (f.workspace !== a.workspace) p.workspace = f.workspace || null;
-  if (f.label !== a.label) p.label = f.label.trim() || null;
-  if (f.tz !== a.tz) p.tz = f.tz.trim() || null;
+  if (f.label.trim() !== a.label.trim()) p.label = f.label.trim() || null;
+  if (f.tz.trim() !== a.tz.trim()) p.tz = f.tz.trim() || null;
   return p;
 }
 
@@ -584,6 +584,7 @@ async function runPreview(): Promise<void> {
   const request = previewRequest();
   if (!request) {
     preview.value = null;
+    previewLoading.value = false;
     clearErrors();
     return;
   }
@@ -663,6 +664,8 @@ async function save(): Promise<void> {
   if (!canSave.value) return;
   clearTimeout(timer);
   seq += 1;
+  // No preview request is current any more; its `finally` will skip the reset.
+  previewLoading.value = false;
   saving.value = true;
   try {
     const res = editId ? await api.editJob(editId, editPatch()) : await api.createJob(createBody());

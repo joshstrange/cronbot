@@ -2,7 +2,7 @@ import { ApiError } from '@cronbot/client';
 import type { Job, Options } from '@cronbot/protocol';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
-import { Notify, QDate, QLayout, QPageContainer, QSelect, Quasar } from 'quasar';
+import { Notify, QDate, QInput, QLayout, QPageContainer, QSelect, Quasar } from 'quasar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, markRaw } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
@@ -250,5 +250,35 @@ describe('job form', () => {
     mocked.options.mockResolvedValue(options({ host_tz: otherTz }));
     const differs = await mountForm('/jobs/new');
     expect(differs.text()).toContain(`Times are in ${otherTz}`);
+  });
+
+  it('the preview spinner clears after a failed save', async () => {
+    // A preview that never answers, then a save that fails while it is still pending.
+    mocked.previewJob.mockReturnValue(new Promise(() => undefined));
+    mocked.createJob.mockRejectedValue(new ApiError(400, 'bad_request', 'text is too long'));
+    const w = await mountForm('/jobs/new');
+    await typeText(w, 'check the deploy');
+    await chip(w, 'Tomorrow 9am');
+    await vi.waitFor(() => expect(w.find('.q-spinner').exists()).toBe(true));
+    await save(w);
+    expect(mocked.createJob).toHaveBeenCalled();
+    expect(w.find('.q-spinner').exists()).toBe(false);
+  });
+
+  it('a whitespace-only label or tz change neither enables Save nor is sent', async () => {
+    const w = await mountForm('/jobs/abc123/edit');
+    const saveBtn = () => w.findAll('button').find((el) => el.text().includes('Save'))!;
+    expect(saveBtn().classes()).toContain('disabled');
+    const input = (label: string) =>
+      w.findAllComponents(QInput).find((c) => c.props('label') === label)!;
+    input('Label').vm.$emit('update:modelValue', 'deploy  ');
+    input('Time zone').vm.$emit('update:modelValue', ` ${browserTz} `);
+    await flushPromises();
+    expect(saveBtn().classes()).toContain('disabled');
+    // A real change goes out trimmed, and the whitespace-only one stays out.
+    input('Label').vm.$emit('update:modelValue', ' renamed ');
+    await flushPromises();
+    await save(w);
+    expect(mocked.editJob).toHaveBeenCalledWith('abc123', { label: 'renamed' });
   });
 });

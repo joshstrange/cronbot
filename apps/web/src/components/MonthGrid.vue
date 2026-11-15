@@ -23,8 +23,8 @@
 </template>
 
 <script setup lang="ts">
-import type { RunState } from '@cronbot/protocol';
 import { computed } from 'vue';
+import { OUTCOMES } from '../outcomes';
 import { gridRange, localDayKey, type Entry, type VisibleMonth } from '../stores/calendar';
 
 const MAX_PILLS = 3;
@@ -37,19 +37,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [day: string] }>();
 
-const RUN_COLOURS: Partial<Record<RunState, string>> = {
-  nothing: 'green',
-  needs_you: 'orange',
-  running: 'blue',
-  no_report: 'red',
-  degraded: 'red',
-  failed: 'red',
-};
 const KIND_COLOURS = { repeat: 'blue', once: 'purple', retry: 'grey' } as const;
 
 /** Past runs colour by state (quiet green, needed you orange), future occurrences by kind. */
 function pillColor(e: Entry): string {
-  if (e.kind === 'run') return (e.state && RUN_COLOURS[e.state]) || 'grey';
+  if (e.kind === 'run') return (e.state && OUTCOMES[e.state]?.color) || 'grey';
   return KIND_COLOURS[e.kind];
 }
 

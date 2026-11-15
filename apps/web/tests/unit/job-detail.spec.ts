@@ -125,6 +125,22 @@ async function mountJob(): Promise<VueWrapper> {
   return w;
 }
 
+/** Like `mountJob`, for a job whose detail is gone: its list copy is cached but there is no Run now. */
+async function mountJob404(): Promise<VueWrapper> {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  router = createRouter({ history: createMemoryHistory(), routes });
+  const pinia = createPinia();
+  pinia.use(() => ({ router: markRaw(router) }));
+  await router.push('/jobs/j1');
+  const w = mount(App, {
+    global: { plugins: [Quasar, pinia, router] },
+    attachTo: document.body,
+  });
+  await vi.waitFor(() => expect(w.text()).toContain('This job no longer exists.'));
+  await flushPromises();
+  return w;
+}
+
 /** Quasar teleports dialogs and menus to the body. */
 function bodyEl(selector: string): HTMLElement | null {
   return document.body.querySelector<HTMLElement>(selector);
@@ -376,6 +392,37 @@ describe('Job detail', () => {
     expect(detail).toContain('Promoted');
     await w.find('[aria-label="Copy resume command"]').trigger('click');
     expect(writeText).toHaveBeenCalledWith('claude --resume abc123');
+    w.unmount();
+  });
+
+  it('a 404 shows only the gone message', async () => {
+    setup();
+    api.getJob.mockRejectedValue(new ApiError(404, 'not_found', 'no such job'));
+    const w = await mountJob404();
+    expect(w.text()).toContain('This job no longer exists.');
+    // The list's cached copy of the job must not come back.
+    expect(w.find('.run-now').exists()).toBe(false);
+    expect(w.find('.snooze').exists()).toBe(false);
+    expect(w.find('.edit').exists()).toBe(false);
+    expect(w.find('.more').exists()).toBe(false);
+    expect(w.find('.job-page').text()).not.toContain('check the deploy');
+    expect(w.text()).toContain('Back to Upcoming');
+    w.unmount();
+  });
+
+  it('quiet runs counted by the summary show even when none are loaded', async () => {
+    setup({
+      runs: [run('f1', 'failed')],
+      summary: {
+        counts: { nothing: 3, failed: 1 },
+        last: ['failed', 'nothing', 'nothing', 'nothing'],
+      },
+      nextBefore: 'f1',
+    });
+    const w = await mountJob();
+    const quiet = w.find('[data-history="quiet"]');
+    expect(quiet.exists()).toBe(true);
+    expect(quiet.text()).toContain('Show 3 more quiet runs');
     w.unmount();
   });
 });

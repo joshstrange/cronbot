@@ -7,7 +7,17 @@
       <q-btn flat round icon="close" aria-label="Close" :to="{ name: parentRoute }" />
     </div>
 
-    <div v-if="missing" class="text-grey q-mt-md">This job no longer exists.</div>
+    <div v-if="missing" class="q-mt-md" data-test="gone">
+      <div class="text-grey">This job no longer exists.</div>
+      <q-btn
+        flat
+        no-caps
+        color="primary"
+        class="q-mt-sm"
+        label="Back to Upcoming"
+        :to="{ name: 'upcoming' }"
+      />
+    </div>
 
     <template v-if="job">
       <div class="q-mt-xs job-text">{{ job.text }}</div>
@@ -82,7 +92,7 @@
         <RunItem v-for="run in neededYou" :key="run.id" :run="run" />
       </q-list>
 
-      <q-list v-if="quiet.length" class="q-mt-md" data-history="quiet">
+      <q-list v-if="quiet.length || moreQuietCount > 0" class="q-mt-md" data-history="quiet">
         <q-item-label header>Quiet</q-item-label>
         <RunItem v-if="latestQuiet" :run="latestQuiet" />
         <template v-if="showAllQuiet">
@@ -171,8 +181,11 @@ const parentRoute = computed(() => (route.name === 'activity-job' ? 'activity' :
 
 const loaded = ref<Job | null>(null);
 // Upcoming's list already has the job: show it at once while the detail loads.
-const job = computed(() => loaded.value ?? jobsStore.byId(id.value) ?? null);
 const missing = ref(false);
+// After a 404 the store's cached copy is stale: show only the gone message.
+const job = computed(() =>
+  missing.value ? null : (loaded.value ?? jobsStore.byId(id.value) ?? null),
+);
 const summary = ref<RunSummary | null>(null);
 const recent = ref<Run[]>([]);
 /** Pages loaded with "Load older runs", kept across polls. */
@@ -243,10 +256,10 @@ const latestQuiet = computed(() => quiet.value[0] ?? null);
 const otherRuns = computed(() =>
   runs.value.filter((r) => r.state !== 'nothing' && !NEEDED_YOU.includes(r.state)),
 );
-/** Quiet runs after the latest one, counting those not loaded yet. */
-const moreQuietCount = computed(() =>
-  Math.max((summary.value?.counts.nothing ?? 0) - 1, quiet.value.length - 1, 0),
-);
+/** All quiet runs, counting those not loaded yet. */
+const quietTotal = computed(() => Math.max(summary.value?.counts.nothing ?? 0, quiet.value.length));
+/** Quiet runs beyond the one shown (the latest, when it is loaded). */
+const moreQuietCount = computed(() => quietTotal.value - Math.min(1, quiet.value.length));
 
 async function loadOlder(): Promise<void> {
   if (!nextBefore.value) return;
@@ -264,7 +277,7 @@ async function loadOlder(): Promise<void> {
 
 // Expanding the quiet runs pulls the next page when the loaded ones are not all of them.
 watch(showAllQuiet, (all) => {
-  if (all && quiet.value.length - 1 < moreQuietCount.value && nextBefore.value) void loadOlder();
+  if (all && quiet.value.length < quietTotal.value && nextBefore.value) void loadOlder();
 });
 
 const meta = computed(() => {

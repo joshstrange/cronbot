@@ -51,26 +51,45 @@ async function mountPage() {
   setActivePinia(pinia);
   await router.push('/activity');
   const w = mount(ActivityPage, {
-    global: { plugins: [[Quasar, { plugins: { Notify } }], pinia, router], stubs: { QPage: { template: '<div><slot /></div>' } } },
+    global: {
+      plugins: [[Quasar, { plugins: { Notify } }], pinia, router],
+      stubs: { QPage: { template: '<div><slot /></div>' } },
+    },
   });
   await flushPromises();
   return w;
 }
 
 let waitingRuns: Run[];
-let feedPages: Record<string, { runs: Run[]; next_before: string | null }>;
+/** The feed, newest first, as the server holds it. */
+let feedAll: Run[];
+/** The most runs the fake server returns in one page, whatever `limit` asks. */
+let pageCap: number;
 
 beforeEach(() => {
   vi.clearAllMocks();
   waitingRuns = [run('w1'), run('w2')];
-  feedPages = {
-    first: { runs: [run('f1', { waiting: false, state: 'nothing' })], next_before: 'cur1' },
-    cur1: { runs: [run('f2', { waiting: false, state: 'failed' })], next_before: null },
-  };
-  runsPage.mockImplementation(async (q: { waiting?: boolean; before?: string }) => {
-    if (q.waiting) return { runs: waitingRuns, next_before: null };
-    return feedPages[q.before ?? 'first'];
-  });
+  feedAll = [
+    run('f1', { waiting: false, state: 'nothing' }),
+    run('f2', { waiting: false, state: 'failed' }),
+  ];
+  pageCap = 1;
+  // A cursor is `cur<N>`: N runs are already behind it.
+  runsPage.mockImplementation(
+    async (q: { waiting?: boolean; state?: string; before?: string; limit?: number }) => {
+      if (q.waiting) return { runs: waitingRuns, next_before: null };
+      const offset = q.before ? Number(q.before.slice(3)) : 0;
+      const matching = q.state
+        ? feedAll.filter((r) => q.state?.split(',').includes(r.state))
+        : feedAll;
+      const take = Math.min(q.limit ?? pageCap, pageCap);
+      const runs = matching.slice(offset, offset + take);
+      return {
+        runs,
+        next_before: offset + take < matching.length ? `cur${offset + take}` : null,
+      };
+    },
+  );
   dismissRun.mockImplementation(async (id: string) => {
     waitingRuns = waitingRuns.filter((r) => r.id !== id);
     return run(id);
@@ -130,16 +149,103 @@ describe('Activity', () => {
     expect(w.find('[data-test="load-more"]').exists()).toBe(false);
   });
 
-  it('a poll keeps the older pages loaded by Load more', async () => {
+  it('poll after load more keeps every loaded run once, newest first', async () => {
+    feedAll = Array.from({ length: 5 }, (_, i) =>
+      run(`f${i + 1}`, { waiting: false, state: 'nothing' }),
+    );
+    pageCap = 2;
     const w = await mountPage();
     await w.find('[data-test="load-more"]').trigger('click');
     await flushPromises();
-    expect(w.findAll('[data-test="feed-row"]')).toHaveLength(2);
     const { useActivityStore } = await import('../../src/stores/activity');
     const store = useActivityStore();
+    expect(store.feed.map((r) => r.id)).toEqual(['f1', 'f2', 'f3', 'f4']);
+    // A new run arrives, then a poll: no gap, no duplicate, no stale tail.
+    feedAll = [run('f0', { waiting: false, state: 'nothing' }), ...feedAll];
+    pageCap = 50;
     await store.load();
-    expect(store.feed.map((r) => r.id)).toEqual(['f1', 'f2']);
+    expect(store.feed.map((r) => r.id)).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5']);
     expect(store.nextBefore).toBeNull();
+    w.unmount();
+  });
+
+  it('a poll refetches everything loaded so far as one page', async () => {
+    const w = await mountPage();
+    const { useActivityStore } = await import('../../src/stores/activity');
+    const store = useActivityStore();
+    store.feed = Array.from({ length: 120 }, (_, i) => run(`x${i}`, { waiting: false }));
+    runsPage.mockClear();
+    await store.loadFeed(store.filterQuery());
+    expect(runsPage).toHaveBeenCalledWith({ limit: 120 });
+    store.feed = Array.from({ length: 500 }, (_, i) => run(`y${i}`, { waiting: false }));
+    runsPage.mockClear();
+    await store.loadFeed(store.filterQuery());
+    expect(runsPage).toHaveBeenCalledWith({ limit: 200 });
+    w.unmount();
+  });
+
+  it('load more waits for a poll in flight', async () => {
+    const w = await mountPage();
+    const { useActivityStore } = await import('../../src/stores/activity');
+    const store = useActivityStore();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const inner = runsPage.getMockImplementation()!;
+    runsPage.mockImplementationOnce(async (q: never) => {
+      await gate;
+      return inner(q);
+    });
+    const poll = store.loadFeed(store.filterQuery());
+    const more = store.loadMore();
+    await flushPromises();
+    // Only the poll's request has gone out so far: no older page is asked for yet.
+    expect(runsPage.mock.calls.some(([q]) => (q as { before?: string }).before)).toBe(false);
+    release();
+    await Promise.all([poll, more]);
+    expect(store.feed.map((r) => r.id)).toEqual(['f1', 'f2']);
+    w.unmount();
+  });
+
+  it('running ignores the outcome filter', async () => {
+    feedAll = [
+      run('f1', { waiting: false, state: 'failed' }),
+      run('r1', { waiting: false, state: 'running' }),
+    ];
+    const w = await mountPage();
+    const { useActivityStore } = await import('../../src/stores/activity');
+    const store = useActivityStore();
+    store.states = ['failed'];
+    await store.load();
+    expect(runsPage).toHaveBeenCalledWith({ state: 'running' });
+    expect(store.running.map((r) => r.id)).toEqual(['r1']);
+    expect(store.feed.map((r) => r.id)).toEqual(['f1']);
+    w.unmount();
+  });
+
+  it('a failed dismiss restores only that run', async () => {
+    const w = await mountPage();
+    const { useActivityStore } = await import('../../src/stores/activity');
+    const store = useActivityStore();
+    dismissRun.mockRejectedValueOnce(new Error('nope'));
+    const failing = store.dismiss('w1').catch(() => undefined);
+    // Meanwhile another run is dismissed for good.
+    await store.dismiss('w2');
+    await failing;
+    expect(store.waiting.map((r) => r.id)).toEqual(['w1']);
+    w.unmount();
+  });
+
+  it('a poll that was in flight cannot bring a dismissed run back', async () => {
+    const w = await mountPage();
+    const { useActivityStore } = await import('../../src/stores/activity');
+    const store = useActivityStore();
+    let answer: (r: unknown) => void = () => undefined;
+    runsPage.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const poll = store.loadWaiting();
+    await store.dismiss('w1');
+    answer({ runs: [run('w1'), run('w2')], next_before: null });
+    await poll;
+    expect(store.waiting.map((r) => r.id)).toEqual(['w2']);
     w.unmount();
   });
 
