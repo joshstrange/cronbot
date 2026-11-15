@@ -22,67 +22,65 @@ export function linuxPlatform(deps: PlatformDeps): Platform {
 
   return {
     serviceFiles(o: ServiceOptions): ServiceFile[] {
-      const exec = (verb: string): string =>
-        `ExecStart=${[o.nodePath, o.cliPath, verb].map(word).join(' ')}`;
-      const unit = (name: string, lines: string[]): ServiceFile => ({
-        path: join(unitDir(), name),
-        contents: lines.join('\n') + '\n',
-      });
       return [
-        unit('cronbot-serve.service', [
-          '[Unit]',
-          'Description=cronbot server',
-          '',
-          '[Service]',
-          exec('serve'),
-          ...envLines(o.env),
-          'Restart=always',
-          'RestartSec=10',
-          '',
-          '[Install]',
-          'WantedBy=default.target',
-        ]),
-        unit('cronbot-tick.service', [
-          '[Unit]',
-          'Description=cronbot tick',
-          '',
-          '[Service]',
-          'Type=oneshot',
-          exec('tick'),
-          ...envLines(o.env),
-        ]),
-        unit('cronbot-tick.timer', [
-          '[Unit]',
-          'Description=cronbot tick every minute',
-          '',
-          '[Timer]',
-          'OnBootSec=60',
-          'OnUnitActiveSec=60',
-          'Persistent=true',
-          'Unit=cronbot-tick.service',
-          '',
-          '[Install]',
-          'WantedBy=timers.target',
-        ]),
+        {
+          path: join(unitDir(), 'cronbot.service'),
+          contents:
+            [
+              '[Unit]',
+              'Description=cronbot daemon',
+              '',
+              '[Service]',
+              `ExecStart=${[o.nodePath, o.cliPath, 'daemon'].map(word).join(' ')}`,
+              ...envLines(o.env),
+              'Restart=always',
+              'RestartSec=10',
+              '',
+              '[Install]',
+              'WantedBy=default.target',
+            ].join('\n') + '\n',
+        },
       ];
     },
 
     installCommands(): string[][] {
       return [
         ['systemctl', '--user', 'daemon-reload'],
-        ['systemctl', '--user', 'enable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
+        ['systemctl', '--user', 'enable', '--now', 'cronbot.service'],
       ];
     },
 
     uninstallCommands(): string[][] {
+      return [
+        ['systemctl', '--user', 'disable', '--now', 'cronbot.service'],
+        ['systemctl', '--user', 'daemon-reload'],
+      ];
+    },
+
+    legacyServicePaths(): string[] {
+      return ['cronbot-serve.service', 'cronbot-tick.service', 'cronbot-tick.timer'].map((n) =>
+        join(unitDir(), n),
+      );
+    },
+
+    legacyUninstallCommands(): string[][] {
       return [
         ['systemctl', '--user', 'disable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
         ['systemctl', '--user', 'daemon-reload'],
       ];
     },
 
+    async serviceLoaded(): Promise<boolean> {
+      try {
+        await deps.execFile('systemctl', ['--user', 'is-active', '--quiet', 'cronbot.service']);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     restartHint(): string {
-      return 'systemctl --user restart cronbot-serve.service';
+      return 'systemctl --user restart cronbot.service';
     },
 
     async notify(o: NotifyOptions): Promise<void> {

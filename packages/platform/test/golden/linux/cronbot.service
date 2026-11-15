@@ -1,8 +1,8 @@
 [Unit]
-Description=cronbot server
+Description=cronbot daemon
 
 [Service]
-ExecStart=/opt/test/node /opt/test/cronbot/cli.js serve
+ExecStart=/opt/test/node /opt/test/cronbot/cli.js daemon
 Environment=PATH=/usr/bin:/bin
 Environment=HOME=/home/test
 Restart=always

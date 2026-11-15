@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.cronbot.serve</string>
+    <string>com.cronbot.daemon</string>
     <key>ProgramArguments</key>
     <array>
         <string>/opt/test/node</string>
         <string>/opt/test/cronbot/cli.js</string>
-        <string>serve</string>
+        <string>daemon</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -17,9 +17,9 @@
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <key>StandardOutPath</key>
-    <string>/home/test/.local/state/cronbot/launchd-serve.log</string>
+    <string>/home/test/.local/state/cronbot/launchd-daemon.log</string>
     <key>StandardErrorPath</key>
-    <string>/home/test/.local/state/cronbot/launchd-serve.log</string>
+    <string>/home/test/.local/state/cronbot/launchd-daemon.log</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
