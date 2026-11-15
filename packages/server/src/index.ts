@@ -13,11 +13,14 @@ export {
 export {
   BIND_RETRY_MS,
   bindLater,
+  drainInboxEvery,
+  INBOX_DRAIN_MS,
   type Listening,
   type ListenOptions,
   listenAll,
   parseHosts,
   serve,
+  type ServeOptions,
 } from './listen.js';
 export {
   decorateJob,

@@ -3,12 +3,14 @@ import { statSync } from 'node:fs';
 import { getRequestListener } from '@hono/node-server';
 import type { Hono } from 'hono';
 import { log as coreLog, paths } from '@cronbot/core';
-import type { Ctx } from '@cronbot/dispatch';
+import { type Ctx, drainInbox, errorText } from '@cronbot/dispatch';
 import { createApp } from './app.js';
 import { ensureToken } from './auth.js';
 
 /** How often an address that does not exist yet is tried again. */
 export const BIND_RETRY_MS = 10_000;
+/** How often `serve` drains the report mailbox. */
+export const INBOX_DRAIN_MS = 2_000;
 const LOOPBACK = '127.0.0.1';
 
 export interface ListenOptions {
@@ -142,12 +144,47 @@ export async function listenAll(
 }
 
 /**
- * `cronbot serve`: make sure a token exists, then listen on
- * `config.serve.hosts` : `config.serve.port`. Resolves once listening; the
- * servers keep the process alive. A fatal bind error exits 1, so a service
- * manager and `cronbot doctor` see it.
+ * Drain the report mailbox now, then every `intervalMs`, one drain at a time.
+ * The timer is unref'd: it never keeps a process alive by itself.
  */
-export async function serve(ctx: Ctx): Promise<void> {
+export function drainInboxEvery(
+  ctx: Ctx,
+  intervalMs: number,
+  log: (message: string) => void,
+): { stop(): void } {
+  let busy = false;
+  const drain = async (): Promise<void> => {
+    if (busy) return;
+    busy = true;
+    try {
+      await drainInbox(ctx);
+    } catch (e) {
+      log(`draining the report mailbox failed: ${errorText(e)}`);
+    } finally {
+      busy = false;
+    }
+  };
+  void drain();
+  const timer = setInterval(() => void drain(), intervalMs);
+  timer.unref();
+  return { stop: () => clearInterval(timer) };
+}
+
+export interface ServeOptions {
+  /** How often to drain the report mailbox. Default INBOX_DRAIN_MS. */
+  drainMs?: number;
+  /** Where serve's own messages go. Default: the log file and stderr. */
+  log?: (message: string) => void;
+}
+
+/**
+ * `cronbot serve`: make sure a token exists, then listen on
+ * `config.serve.hosts` : `config.serve.port`, and drain the report mailbox
+ * at start and every `drainMs`. Resolves once listening; the servers keep
+ * the process alive, and closing them stops the drain too. A fatal bind
+ * error exits 1, so a service manager and `cronbot doctor` see it.
+ */
+export async function serve(ctx: Ctx, opts: ServeOptions = {}): Promise<Listening> {
   const token = ensureToken();
   // As claude-reminders' server did: a hand-edited short token is refused
   // rather than served. ensureToken writes 64 hex chars.
@@ -166,14 +203,27 @@ export async function serve(ctx: Ctx): Promise<void> {
     // Read a moment ago; a race here is not worth failing over.
   }
   const app = createApp(ctx, token);
-  const log = (message: string): void => {
-    ctx.log(message);
-    process.stderr.write(`cronbot serve: ${message}\n`);
-  };
+  const log =
+    opts.log ??
+    ((message: string): void => {
+      ctx.log(message);
+      process.stderr.write(`cronbot serve: ${message}\n`);
+    });
+  let listening: Listening;
   try {
-    await listenAll(app, parseHosts(ctx.config.serve.hosts), ctx.config.serve.port, { log });
+    listening = await listenAll(app, parseHosts(ctx.config.serve.hosts), ctx.config.serve.port, {
+      log,
+    });
   } catch (e) {
     process.stderr.write(`cronbot serve: ${(e as Error).message}\n`);
     process.exit(1);
   }
+  const drain = drainInboxEvery(ctx, opts.drainMs ?? INBOX_DRAIN_MS, log);
+  return {
+    servers: listening.servers,
+    close: async () => {
+      drain.stop();
+      await listening.close();
+    },
+  };
 }
