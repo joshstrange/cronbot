@@ -39,6 +39,9 @@ step, not the first.
       `--alias` refuses to replace a link that points at another tool.
    4. Check: `cronbot list`, then `cronbot doctor`.
 
+4. From now on, change jobs in cronbot only. Do not re-import: the old JSON
+   no longer matches what cronbot has run.
+
 cronbot runs as **one** background service, `com.cronbot.daemon` on macOS or
 `cronbot.service` on Linux: the API, the web UI and the scheduler in one process.
 If you ran an earlier cronbot that installed separate serve and tick services
@@ -47,8 +50,6 @@ If you ran an earlier cronbot that installed separate serve and tick services
 automatically: it stops and removes the old ones, then installs the daemon.
 Anything of yours that checks for the old labels to tell whether cronbot is live
 should check for `com.cronbot.daemon` too.
-4. From now on, change jobs in cronbot only. Do not re-import: the old JSON
-   no longer matches what cronbot has run.
 
 ## `cronbot import`
 
