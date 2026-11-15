@@ -118,9 +118,9 @@ this to Thursdays".
 
 ## Per-agent signals, and what cannot be caught
 
-| Signal | Claude Code | Codex |
-|---|---|---|
-| Stopped without reporting | `Stop` hook | `notify` |
+| Signal                        | Claude Code         | Codex    |
+| ----------------------------- | ------------------- | -------- |
+| Stopped without reporting     | `Stop` hook         | `notify` |
 | Waiting for input or approval | `Notification` hook | **none** |
 
 Three limits worth knowing, all specific to Codex:
@@ -176,4 +176,21 @@ been confirmed. Treat Linux dispatch as experimental.
 
 ## Verified on
 
-Pending: manual end-to-end (see release checklist).
+Manual end-to-end run on 2026-11-14 on macOS with herdr-core 0.1.21, Claude Code 2.1.325 and
+Codex 0.167.0. It used a scratch state dir and server and its own Herdr space; agents were started by
+real `cronbot tick` and `cronbot fire` calls.
+
+| Case                                  | Claude                                                    | Codex                                                                                                                      |
+| ------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Report `nothing`                      | stays hidden, reason recorded, terminal closed            | same, through the mailbox                                                                                                  |
+| Report `snooze 1h` on a recurring job | hidden; `retry_due` = now + 1h, series due unchanged      | same, through the mailbox                                                                                                  |
+| Report `needs-you`                    | tab appears in the space, notification sent               | same                                                                                                                       |
+| Agent ends its turn without reporting | promoted within seconds (Stop hook)                       | promoted through `notify`                                                                                                  |
+| Permission prompt in `manual` mode    | promoted through the Notification hook                    | —                                                                                                                          |
+| `report` in `manual` mode             | runs without a prompt (the per-run allow rule)            | —                                                                                                                          |
+| `fire` (not `--quiet`)                | tab appears at once; the job is left alone                | same                                                                                                                       |
+| Space already holds 8 tabs            | falls back to a notification; the hidden agent is stopped | same                                                                                                                       |
+| `read-only` mode                      | —                                                         | the sandbox blocks the mailbox, so the agent asks for approval and stays hidden until the 30-minute backstop (known limit) |
+
+Not verified: Linux, since herdr-core on Linux is still unconfirmed. Not verified: Codex `ask` mode
+without the mailbox.
