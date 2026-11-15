@@ -396,6 +396,10 @@ describe('Job detail', () => {
     const w = await mountJob();
     await menuItem(w, '.delete');
     await vi.waitFor(() => expect(bodyEl('.confirm-dialog')?.textContent).toContain('Delete'));
+    // The shared dialog style, and a destructive action marked as danger.
+    expect(bodyEl('.confirm-dialog')?.classList.contains('cb-dialog')).toBe(true);
+    expect(bodyEl('.confirm-ok')?.textContent?.trim()).toBe('Delete');
+    expect(bodyEl('.confirm-ok')?.classList.contains('cb-btn-danger')).toBe(true);
     expect(api.removeJob).not.toHaveBeenCalled();
     await clickBody('.confirm-ok');
     await vi.waitFor(() => expect(api.removeJob).toHaveBeenCalledWith('j1'));
@@ -472,6 +476,71 @@ describe('Job detail', () => {
     expect(detail).toContain('Promoted');
     await w.find('[aria-label="Copy resume command"]').trigger('click');
     expect(writeText).toHaveBeenCalledWith('claude --resume abc123');
+    w.unmount();
+  });
+
+  it('a non-destructive confirm uses the accent, not danger', async () => {
+    setup();
+    const w = await mountJob();
+    await menuItem(w, '.mark-done');
+    await vi.waitFor(() => expect(bodyEl('.confirm-ok')).not.toBeNull());
+    expect(bodyEl('.confirm-ok')?.textContent?.trim()).toBe('Mark done');
+    expect(bodyEl('.confirm-ok')?.classList.contains('cb-btn-danger')).toBe(false);
+    await clickBody('.confirm-cancel');
+    expect(api.done).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it('imported runs have their own group after the others', async () => {
+    setup({
+      runs: [
+        run('l2', 'needs_you', { legacy: true, reason: null }),
+        run('f1', 'failed'),
+        run('l1', 'nothing', { legacy: true, reason: null }),
+      ],
+    });
+    const w = await mountJob();
+    const imported = w.find('[data-history="imported"]');
+    expect(imported.find('h3').text()).toBe('Imported from claude-reminders');
+    expect(imported.findAll('[data-run]').map((r) => r.attributes('data-run'))).toEqual([
+      'l2',
+      'l1',
+    ]);
+    const other = w.find('[data-history="other"]');
+    expect(other.findAll('[data-run]').map((r) => r.attributes('data-run'))).toEqual(['f1']);
+    // After the other runs.
+    const groups = w.findAll('[data-history]').map((g) => g.attributes('data-history'));
+    expect(groups.indexOf('imported')).toBeGreaterThan(groups.indexOf('other'));
+    expect(w.find('[data-history="quiet"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('a first load that fails shows the banner with Retry, not a skeleton under it', async () => {
+    setup();
+    // Nothing cached either: the list fails too.
+    api.listJobs.mockRejectedValue(new Error('daemon unreachable'));
+    api.getJob.mockRejectedValue(new Error('daemon unreachable'));
+    setScreen(false);
+    router = createRouter({ history: createMemoryHistory(), routes });
+    const pinia = createPinia();
+    pinia.use(() => ({ router: markRaw(router) }));
+    await router.push('/jobs/j1');
+    const w = mount(App, { global: { plugins: [Quasar, pinia, router] }, attachTo: document.body });
+    await vi.waitFor(() =>
+      expect(w.find('.job-page [data-test="load-error"]').exists()).toBe(true),
+    );
+    await flushPromises();
+    const banner = w.find('.job-page [data-test="load-error"]');
+    expect(banner.text()).toContain("Couldn't load this job.");
+    expect(banner.text()).toContain('daemon unreachable');
+    expect(w.find('[aria-label="Loading the job"]').exists()).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+
+    api.getJob.mockResolvedValue({ job: job(), warnings: [] });
+    await banner.find('[data-test="retry"]').trigger('click');
+    await vi.waitFor(() => expect(w.find('.run-now').exists()).toBe(true));
+    await flushPromises();
+    expect(w.find('.job-page [data-test="load-error"]').exists()).toBe(false);
     w.unmount();
   });
 

@@ -10,18 +10,13 @@
     <div ref="topArea" class="calendar__top">
       <PageHeader title="Calendar">
         <template #actions>
-          <div class="segmented" role="group" aria-label="View" data-test="view-toggle">
-            <button
-              v-for="o in VIEWS"
-              :key="o.value"
-              type="button"
-              class="segmented__option"
-              :aria-pressed="view === o.value ? 'true' : 'false'"
-              @click="choose(o.value)"
-            >
-              {{ o.label }}
-            </button>
-          </div>
+          <SegmentedControl
+            :model-value="view"
+            :options="VIEWS"
+            label="View"
+            data-test="view-toggle"
+            @update:model-value="choose"
+          />
         </template>
       </PageHeader>
       <div class="calendar__bar">
@@ -55,13 +50,14 @@
       </div>
     </div>
 
-    <div v-if="loadError" class="calendar__error" role="alert" data-test="calendar-error">
-      <q-icon name="error_outline" size="20px" class="calendar__error-icon" />
-      <span class="calendar__error-text">
-        <strong>Couldn't load the calendar.</strong> {{ loadError }}
-      </span>
-      <q-btn flat no-caps label="Retry" class="calendar__retry" @click="retry" />
-    </div>
+    <ErrorBanner
+      v-if="loadError"
+      message="Couldn't load the calendar."
+      :detail="loadError"
+      class="calendar__error"
+      data-test="calendar-error"
+      @retry="retry"
+    />
 
     <!-- Month: the grid, and the chosen day's entries beside it (wide) or below it (phone). -->
     <div v-if="view === 'month'" class="calendar__body calendar__body--month">
@@ -130,7 +126,9 @@ import { monthTitle } from '../calendarView';
 import AgendaList from '../components/AgendaList.vue';
 import MonthGrid from '../components/MonthGrid.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
+import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
+import SegmentedControl from '../components/ui/SegmentedControl.vue';
 import { usePolling } from '../composables/usePolling';
 import { useSessionStore } from '../stores/session';
 import { localDayKey, useCalendarStore, type Entry, type VisibleMonth } from '../stores/calendar';
@@ -335,7 +333,7 @@ onUnmounted(() => topObserver?.disconnect());
   align-items: center;
   gap: 4px;
   height: var(--cal-bar-h);
-  padding: 0 16px;
+  padding: 0 var(--cb-gutter);
   background: var(--cb-surface);
   box-shadow: 0 1px 0 var(--cb-line);
 }
@@ -359,62 +357,8 @@ onUnmounted(() => topObserver?.disconnect());
   white-space: nowrap;
 }
 
-/* Segmented control: the chosen option sits raised on a recessed track. Each option is a full
-   44 px target; the track's inset is drawn as a ring in the track colour. */
-.segmented {
-  display: inline-flex;
-  border-radius: var(--cb-radius-control);
-  background: var(--cb-raised);
-}
-.segmented__option {
-  min-width: 68px;
-  min-height: 44px;
-  margin: 0;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--cb-radius-control);
-  background: transparent;
-  color: var(--cb-muted);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 560;
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
-}
-.segmented__option:hover {
-  color: var(--cb-text);
-}
-.segmented__option[aria-pressed='true'] {
-  background: var(--cb-surface);
-  color: var(--cb-text);
-  box-shadow:
-    inset 0 0 0 3px var(--cb-raised),
-    inset 0 0 0 4px var(--cb-line);
-}
-
 .calendar__error {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 8px 8px 16px;
-  border-bottom: 1px solid var(--cb-line);
-  background: var(--cb-danger-tint);
-  color: var(--cb-text);
-}
-.calendar__error-icon {
-  flex: none;
-  color: var(--cb-danger);
-}
-.calendar__error-text {
-  flex: 1;
-  min-width: 0;
-}
-.calendar__retry {
-  flex: none;
-  min-height: 44px;
-  color: var(--cb-accent);
+  margin: 12px var(--cb-gutter);
 }
 
 .calendar__grid-pane {
@@ -444,17 +388,13 @@ onUnmounted(() => topObserver?.disconnect());
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* Narrow, so the grid's cells keep room for their labels. */
 .calendar--wide .calendar__day-pane {
   flex: none;
-  width: 320px;
+  width: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
   border-left: 1px solid var(--cb-line);
-}
-@media (min-width: 1280px) {
-  .calendar--wide .calendar__day-pane {
-    width: 360px;
-  }
 }
 
 /* Agenda, wide: one column of readable width in its own scroll. */
@@ -469,7 +409,7 @@ onUnmounted(() => topObserver?.disconnect());
 }
 
 .calendar__skeleton {
-  padding: 14px 16px;
+  padding: 14px var(--cb-gutter);
 }
 .calendar__skeleton-heading {
   margin-bottom: 8px;

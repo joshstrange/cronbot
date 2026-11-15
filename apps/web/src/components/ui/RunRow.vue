@@ -11,7 +11,7 @@
           type="button"
           class="run-row__toggle cb-row-title"
           :aria-expanded="open"
-          :aria-controls="bodyId"
+          :aria-controls="open ? bodyId : undefined"
         >
           {{ described.title }}
         </button>
@@ -281,9 +281,12 @@ a.run-row__job:hover {
   min-width: 0;
   word-break: break-all;
 }
+/* A small icon, a full 44 px target. */
 .run-row__copy {
   flex: none;
-  margin-top: -6px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-top: -12px;
   color: var(--cb-muted);
 }
 code {
@@ -293,6 +296,7 @@ code {
 .run-row__technical {
   margin-top: 12px;
 }
+/* A flex summary loses the native marker: the chevron says it opens. */
 .run-row__technical summary {
   display: inline-flex;
   align-items: center;
@@ -300,6 +304,25 @@ code {
   color: var(--cb-muted);
   font-size: 13px;
   cursor: pointer;
+  list-style: none;
+}
+.run-row__technical summary::-webkit-details-marker {
+  display: none;
+}
+/* A small chevron drawn in CSS, so the summary's text stays just its words. */
+.run-row__technical summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 8px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 160ms ease;
+}
+.run-row__technical[open] summary::after {
+  margin-top: 3px;
+  transform: rotate(-135deg);
 }
 .run-row__technical summary:hover {
   color: var(--cb-text);

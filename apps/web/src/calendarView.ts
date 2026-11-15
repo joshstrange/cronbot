@@ -1,4 +1,5 @@
 // How the calendar names its days and colours its entries. Pure, so the grid and the agenda agree.
+import { formatTime } from './format';
 import { STATUS, type StatusToken } from './outcomes';
 import { runStatus } from './runs';
 import type { Entry } from './stores/calendar';
@@ -75,4 +76,9 @@ export function entryLook(
 /** "November 2026". `month` is 1 to 12. */
 export function monthTitle(year: number, month: number): string {
   return `${MONTHS[month - 1]} ${year}`;
+}
+
+/** "7:30p", "1:30a": the time in a month cell, short so the label keeps the room. */
+export function cellTime(iso: string): string {
+  return formatTime(iso).replace(/m$/, '');
 }

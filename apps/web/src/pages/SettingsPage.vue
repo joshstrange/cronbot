@@ -18,6 +18,15 @@
           />
         </div>
 
+        <ErrorBanner
+          v-if="doctorError"
+          message="Couldn't check the daemon."
+          :detail="doctorError"
+          class="settings__banner"
+          data-test="doctor-error"
+          @retry="loadDoctor"
+        />
+
         <div v-if="doctor" class="settings__card">
           <div class="settings__status" data-test="daemon">
             <span
@@ -60,13 +69,13 @@
                 data-test="check-icon"
               />
               <div class="settings__grow">
-                <div class="cb-row-title">{{ c.name }}</div>
+                <div class="cb-row-title" data-test="check-title">{{ checkTitle(c.name) }}</div>
                 <div class="cb-caption settings__wrap">{{ c.detail }}</div>
               </div>
             </li>
           </ul>
         </div>
-        <div v-else-if="doctorLoading" class="settings__card" aria-busy="true">
+        <div v-else-if="doctorLoading && !doctorError" class="settings__card" aria-busy="true">
           <q-skeleton type="text" width="40%" />
           <q-skeleton type="text" />
           <q-skeleton type="text" width="70%" />
@@ -75,7 +84,24 @@
 
       <section class="settings__section">
         <h2 class="cb-section" data-test="section-title">Devices</h2>
-        <ul class="settings__card settings__rows">
+        <ErrorBanner
+          v-if="sessionsError"
+          message="Couldn't load your devices."
+          :detail="sessionsError"
+          class="settings__banner"
+          data-test="devices-error"
+          @retry="retry"
+        />
+        <div
+          v-if="sessions === null && !sessionsError"
+          class="settings__card"
+          aria-busy="true"
+          aria-label="Loading devices"
+        >
+          <q-skeleton type="text" width="40%" />
+          <q-skeleton type="text" width="60%" />
+        </div>
+        <ul v-else-if="sessions" class="settings__card settings__rows">
           <li v-for="s in sessions" :key="s.id" class="settings__row" data-test="device">
             <div class="settings__grow">
               <div class="cb-row-title">
@@ -89,6 +115,7 @@
               flat
               no-caps
               label="Revoke"
+              :aria-label="`Revoke ${s.label}`"
               class="settings__btn settings__revoke"
               data-test="revoke"
               @click="revoke(s)"
@@ -97,9 +124,17 @@
         </ul>
       </section>
 
-      <section v-if="options" class="settings__section">
+      <section v-if="options || optionsError" class="settings__section">
         <h2 class="cb-section" data-test="section-title">Agents and folders</h2>
-        <div class="settings__card">
+        <ErrorBanner
+          v-if="optionsError"
+          message="Couldn't load agents and folders."
+          :detail="optionsError"
+          class="settings__banner"
+          data-test="options-error"
+          @retry="retry"
+        />
+        <div v-if="options" class="settings__card">
           <div
             v-for="agent in agents"
             :key="agent"
@@ -126,6 +161,7 @@
         <details class="settings__card settings__config" data-test="config">
           <summary class="settings__summary">
             <h2 class="cb-section" data-test="section-title">Config</h2>
+            <q-icon name="expand_more" size="22px" class="settings__chevron" aria-hidden="true" />
           </summary>
           <dl class="settings__dl">
             <dt>Default workspace</dt>
@@ -143,17 +179,23 @@
         </details>
       </section>
     </div>
+
+    <ConfirmDialog :state="confirming" @answer="answer" />
   </q-page>
 </template>
 
 <script setup lang="ts">
+import { ApiError } from '@cronbot/client';
 import type { DoctorResponse, Options, UiSession } from '@cronbot/protocol';
-import { Dialog } from 'quasar';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../api';
-import { usePolling } from '../composables/usePolling';
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue';
+import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
+import { useConfirm } from '../composables/useConfirm';
+import { usePolling } from '../composables/usePolling';
+import { checkTitle } from '../doctor';
 import { formatWhen } from '../format';
 import { useSessionStore } from '../stores/session';
 
@@ -168,7 +210,8 @@ const ICONS = {
 const STALE_MS = 180_000;
 
 const router = useRouter();
-const sessions = ref<UiSession[]>([]);
+/** Null until the first load. */
+const sessions = ref<UiSession[] | null>(null);
 const doctor = ref<DoctorResponse | null>(null);
 // Settings reads options itself rather than sharing another screen's store.
 const options = ref<Options | null>(null);
@@ -182,21 +225,51 @@ const agents = computed(
     Object.keys(options.value?.permission_modes ?? {}) as Array<keyof Options['permission_modes']>,
 );
 
-// Each section loads on its own: one failing call (a toast) never hides the others.
+/** Each section's last failed load, shown as a banner in that section until a load succeeds. */
+const sessionsError = ref<string | null>(null);
+const optionsError = ref<string | null>(null);
+const doctorError = ref<string | null>(null);
+
+/**
+ * A lapsed session goes to sign-in; any other failure is the section's banner with Retry, not a
+ * toast a poll would repeat every few seconds.
+ */
+function sectionError(set: (message: string) => void): (e: unknown) => void {
+  return (e) => {
+    if (e instanceof ApiError && e.status === 401) {
+      useSessionStore().handleError(e);
+      return;
+    }
+    set(e instanceof Error ? e.message : String(e));
+  };
+}
+
+// Each section loads on its own: one failing call never hides the others.
 // Devices and options poll; doctor runs subprocesses (hc, launchctl, systemctl) on the
 // host, so it loads once on open and again only on Refresh.
 const { refresh } = usePolling(async () => {
-  const handleError = (e: unknown) => useSessionStore().handleError(e);
   await Promise.all([
-    api.sessions().then((s) => {
-      sessions.value = s;
-    }, handleError),
-    api.options().then((o) => {
-      options.value = o;
-    }, handleError),
+    api.sessions().then(
+      (s) => {
+        sessions.value = s;
+        sessionsError.value = null;
+      },
+      sectionError((m) => (sessionsError.value = m)),
+    ),
+    api.options().then(
+      (o) => {
+        options.value = o;
+        optionsError.value = null;
+      },
+      sectionError((m) => (optionsError.value = m)),
+    ),
   ]);
   nowIso.value = new Date().toISOString();
 });
+
+function retry(): void {
+  refresh().catch((e: unknown) => useSessionStore().handleError(e));
+}
 
 const ticking = computed(() => {
   const d = doctor.value?.daemon;
@@ -213,26 +286,42 @@ async function loadDoctor(): Promise<void> {
   doctorLoading.value = true;
   try {
     doctor.value = await api.doctor();
+    doctorError.value = null;
     doctorAt.value = Date.now();
     nowIso.value = new Date().toISOString();
   } catch (e) {
-    useSessionStore().handleError(e);
+    sectionError((m) => (doctorError.value = m))(e);
   } finally {
     doctorLoading.value = false;
   }
 }
 onMounted(() => void loadDoctor());
 
-function revoke(s: UiSession): void {
-  const message = s.current
-    ? 'Revoke this device? You will be signed out.'
-    : `Revoke "${s.label}"?`;
-  Dialog.create({ title: 'Revoke device', message, cancel: true }).onOk(() => {
-    api
-      .revokeSession(s.id)
-      .then(() => (s.current ? router.push({ name: 'signed-out' }) : refresh()))
-      .catch((e: unknown) => useSessionStore().handleError(e));
-  });
+const { state: confirming, confirm, answer } = useConfirm();
+
+async function revoke(s: UiSession): Promise<void> {
+  const yes = await confirm(
+    s.current
+      ? {
+          title: 'Revoke this device?',
+          message: 'You will be signed out here.',
+          ok: 'Revoke',
+          danger: true,
+        }
+      : {
+          title: `Revoke “${s.label}”?`,
+          message: 'That browser will be signed out.',
+          ok: 'Revoke',
+          danger: true,
+        },
+  );
+  if (!yes) return;
+  try {
+    await api.revokeSession(s.id);
+    await (s.current ? router.push({ name: 'signed-out' }) : refresh());
+  } catch (e) {
+    useSessionStore().handleError(e);
+  }
 }
 </script>
 
@@ -282,8 +371,12 @@ function revoke(s: UiSession): void {
   flex: 1;
   min-width: 0;
 }
+/* Check messages hold long paths: they break anywhere rather than run off the card. */
 .settings__wrap {
   overflow-wrap: anywhere;
+}
+.settings__banner {
+  margin-bottom: 8px;
 }
 .settings__status {
   display: flex;
@@ -305,6 +398,7 @@ function revoke(s: UiSession): void {
 .settings__error {
   padding: 4px 0;
   color: var(--cb-danger);
+  overflow-wrap: anywhere;
 }
 .settings__btn {
   min-height: 44px;
@@ -334,14 +428,27 @@ function revoke(s: UiSession): void {
   margin: 4px 0 0;
   padding-left: 18px;
 }
+/* A flex summary loses the native marker: the chevron says it opens. */
 .settings__summary {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   min-height: 44px;
   cursor: pointer;
+  list-style: none;
+}
+.settings__summary::-webkit-details-marker {
+  display: none;
 }
 .settings__summary h2 {
   margin: 0;
+}
+.settings__chevron {
+  color: var(--cb-muted);
+  transition: transform 160ms ease;
+}
+.settings__config[open] .settings__chevron {
+  transform: rotate(180deg);
 }
 /* Config is the one place monospace is allowed: it is config text. */
 .settings__dl {

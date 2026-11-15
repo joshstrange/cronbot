@@ -17,7 +17,7 @@
             data-test="agenda-row"
           >
             <!-- The day is the section's heading, so the time column never repeats it. -->
-            <TimeCell :at="e.at" :now="e.at" />
+            <TimeCell :at="e.at" :show-day="false" />
             <span class="agenda-row__main">
               <span class="agenda-row__label cb-row-title">{{ label(e.job_id) }}</span>
               <span v-if="e.look.planned" class="cb-caption">{{ sentence(e.look.word) }}</span>
@@ -75,7 +75,7 @@ const days = computed(() => {
   top: var(--cal-sticky-top, 0px);
   z-index: 1;
   margin: 0;
-  padding: 14px 16px 6px;
+  padding: 14px var(--cb-gutter) 6px;
   background: var(--cb-surface);
   scroll-margin-top: var(--cal-sticky-top, 0px);
 }
@@ -89,7 +89,7 @@ const days = computed(() => {
   align-items: center;
   gap: 12px;
   min-height: 56px;
-  padding: 8px 16px;
+  padding: 8px var(--cb-gutter);
   border-bottom: 1px solid var(--cb-line);
   color: var(--cb-text);
   text-decoration: none;
@@ -114,6 +114,6 @@ const days = computed(() => {
 }
 .agenda-day__none {
   margin: 0;
-  padding: 4px 16px 16px;
+  padding: 4px var(--cb-gutter) 16px;
 }
 </style>

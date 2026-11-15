@@ -1,8 +1,9 @@
 import type { DoctorResponse, Options, UiSession } from '@cronbot/protocol';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { Dialog, Notify, Quasar } from 'quasar';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@cronbot/client';
+import { Notify, Quasar } from 'quasar';
+import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import routes from '../../src/router/routes';
@@ -64,15 +65,22 @@ const options = {
   host_tz: 'America/New_York',
 } as unknown as Options;
 
+/** Every error the page sent to the session store: a toast, unless it is a 401. */
+let handled: MockInstance | undefined;
+
 async function mountPage() {
   const router = createRouter({ history: createMemoryHistory(), routes });
   const pinia = createPinia();
   pinia.use(() => ({ router: markRaw(router) }));
   setActivePinia(pinia);
+  handled = undefined;
+  pinia.use(({ store }) => {
+    if (store.$id === 'session') handled = vi.spyOn(store, 'handleError' as never);
+  });
   await router.push('/settings');
   const w = mount(SettingsPage, {
     global: {
-      plugins: [[Quasar, { plugins: { Notify, Dialog } }], pinia, router],
+      plugins: [[Quasar, { plugins: { Notify } }], pinia, router],
       stubs: { QPage: { template: '<div><slot /></div>' } },
     },
   });
@@ -80,13 +88,17 @@ async function mountPage() {
   return { w, router };
 }
 
-/** Presses OK in the confirm dialog Quasar renders into the document body. */
+/** The confirming button in the dialog Quasar renders into the document body. */
+async function confirmButton(): Promise<HTMLButtonElement> {
+  await vi.waitFor(() => expect(document.querySelector('.q-dialog .confirm-ok')).not.toBeNull());
+  return document.querySelector<HTMLButtonElement>('.q-dialog .confirm-ok')!;
+}
+
+/** Presses Revoke in the confirm dialog. */
 async function confirmDialog() {
-  await vi.waitFor(() => expect(document.querySelector('.q-dialog')).not.toBeNull());
-  const ok = [...document.querySelectorAll<HTMLButtonElement>('.q-dialog button')].find(
-    (b) => b.textContent?.trim() === 'OK',
-  );
-  ok?.click();
+  const ok = await confirmButton();
+  expect(ok.textContent?.trim()).toBe('Revoke');
+  ok.click();
   await flushPromises();
 }
 
@@ -161,6 +173,100 @@ describe('Settings', () => {
     await confirmDialog();
     expect(api.revokeSession).toHaveBeenCalledWith('aaaa');
     expect(router.currentRoute.value.path).toBe('/settings');
+  });
+
+  it('confirms Revoke in the shared dialog, the button marked as danger', async () => {
+    const { w } = await mountPage();
+    await w.findAll('[data-test="revoke"]')[0]?.trigger('click');
+    const ok = await confirmButton();
+    const dialog = document.querySelector('.q-dialog .cb-dialog')!;
+    expect(dialog.querySelector('.cb-dialog__title')?.textContent).toContain('Phone');
+    // Not Quasar's stock plugin dialog with its text-h6 title and an accent OK.
+    expect(document.querySelector('.q-dialog__title')).toBeNull();
+    expect(ok.textContent?.trim()).toBe('Revoke');
+    expect(ok.classList.contains('cb-btn-danger')).toBe(true);
+    // Cancel revokes nothing.
+    document.querySelector<HTMLButtonElement>('.q-dialog .confirm-cancel')!.click();
+    await flushPromises();
+    expect(api.revokeSession).not.toHaveBeenCalled();
+  });
+
+  it('names the device in each Revoke button for screen readers', async () => {
+    const { w } = await mountPage();
+    expect(w.findAll('[data-test="revoke"]').map((b) => b.attributes('aria-label'))).toEqual([
+      'Revoke Phone',
+      'Revoke Laptop',
+    ]);
+  });
+
+  it('titles doctor checks in sentence case words, not raw names', async () => {
+    api.doctor.mockResolvedValue({
+      ...doctor,
+      checks: [
+        { name: 'claude trusted cwds', level: 'ok', detail: '3 folders' },
+        { name: 'database integrity', level: 'ok', detail: 'ok' },
+        { name: 'services installed', level: 'warn', detail: '/a/very/long/path/to/a/plist' },
+        { name: 'hc server status', level: 'ok', detail: 'up' },
+      ],
+    });
+    const { w } = await mountPage();
+    expect(w.findAll('[data-test="check-title"]').map((t) => t.text())).toEqual([
+      'Claude trusted folders',
+      'Database',
+      'Services installed',
+      'Hc server status',
+    ]);
+  });
+
+  it('a failed daemon check shows the banner with Retry in its section, not a toast', async () => {
+    api.doctor.mockRejectedValue(new Error('doctor is down'));
+    const { w } = await mountPage();
+    const section = w.find('[data-test="daemon-section"]');
+    const banner = section.find('[data-test="doctor-error"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain("Couldn't check the daemon.");
+    expect(banner.text()).toContain('doctor is down');
+    expect(handled?.mock.calls ?? []).toEqual([]);
+
+    api.doctor.mockResolvedValue(doctor);
+    await banner.find('[data-test="retry"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test="doctor-error"]').exists()).toBe(false);
+    expect(w.findAll('[data-test="check"]')).toHaveLength(3);
+  });
+
+  it('failed device and option polls show banners with Retry, not a toast each poll', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] });
+    try {
+      api.sessions.mockRejectedValue(new Error('sessions down'));
+      api.options.mockRejectedValue(new Error('options down'));
+      const { w } = await mountPage();
+      vi.advanceTimersByTime(15_000);
+      await flushPromises();
+      expect(handled?.mock.calls ?? []).toEqual([]);
+      expect(w.find('[data-test="devices-error"]').text()).toContain('sessions down');
+      expect(w.find('[data-test="options-error"]').text()).toContain('options down');
+      // No device skeleton or empty card under the banner.
+      expect(w.find('[aria-label="Loading devices"]').exists()).toBe(false);
+
+      api.sessions.mockResolvedValue(sessions);
+      api.options.mockResolvedValue(options);
+      await w.find('[data-test="devices-error"] [data-test="retry"]').trigger('click');
+      await flushPromises();
+      expect(w.find('[data-test="devices-error"]').exists()).toBe(false);
+      expect(w.find('[data-test="options-error"]').exists()).toBe(false);
+      expect(w.findAll('[data-test="device"]')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a lapsed session still goes to sign-in', async () => {
+    api.sessions.mockRejectedValue(new ApiError(401, 'unauthorized', 'signed out'));
+    const { w, router } = await mountPage();
+    expect(handled?.mock.calls).toHaveLength(1);
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/signed-out'));
+    expect(w.find('[data-test="devices-error"]').exists()).toBe(false);
   });
 
   it('doctor FAIL rows show the FAIL icon', async () => {

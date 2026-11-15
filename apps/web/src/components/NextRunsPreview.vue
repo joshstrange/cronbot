@@ -14,11 +14,11 @@
     <div
       v-for="w in warnings"
       :key="w.code + w.message"
-      class="callout status-attention"
+      class="cb-callout status-attention"
       role="status"
       data-test="preview-warning"
     >
-      <q-icon name="warning_amber" size="18px" class="callout__icon" aria-hidden="true" />
+      <q-icon name="warning_amber" size="18px" class="cb-callout__icon" aria-hidden="true" />
       <span>{{ w.message }}</span>
     </div>
   </div>
@@ -85,21 +85,5 @@ const now = computed(() => {
 }
 .next-runs__row + .next-runs__row {
   border-top: 1px solid var(--cb-line);
-}
-.callout {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--cb-radius-control);
-  background: var(--cb-status-tint);
-  color: var(--cb-text);
-  font-size: 14px;
-  line-height: 20px;
-}
-.callout__icon {
-  flex: none;
-  margin-top: 1px;
-  color: var(--cb-status);
 }
 </style>

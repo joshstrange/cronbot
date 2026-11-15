@@ -27,6 +27,18 @@
   --cb-rail-w: 232px;
   --cb-bottom-bar-h: 60px;
   --cb-page-header-h: 60px;
+
+  /* The page's side gutter: list rows, section headings and banners all start on it. */
+  --cb-gutter: 16px;
+
+  /* Native controls (date and time pickers, scrollbars) follow the theme. */
+  color-scheme: light;
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --cb-gutter: 24px;
+  }
 }
 
 body.body--dark {
@@ -44,6 +56,8 @@ body.body--dark {
 
   --cb-on-accent: var(--cb-bg);
   --cb-shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+
+  color-scheme: dark;
 }
 
 // Derived values resolve where they are declared, so they are declared again on body, where the
@@ -245,6 +259,148 @@ kbd {
 // Skeletons on the raised colour, not a grey of their own.
 .q-skeleton {
   background: var(--cb-raised);
+}
+
+// ── Shared pieces ────────────────────────────────────────────────────────────────────────────
+
+// A button that is a full 44 px tap target (Retry, Load more, dialog actions, text buttons).
+.cb-btn.q-btn {
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+// A filled button for a destructive action (Delete, Revoke): danger, never accent.
+.cb-btn-danger.q-btn {
+  background: var(--cb-danger);
+  color: var(--cb-on-accent);
+}
+.cb-btn-danger.q-btn:hover {
+  background: color-mix(in srgb, var(--cb-danger) 86%, var(--cb-text));
+}
+.cb-btn-danger.q-btn:focus-visible {
+  outline: 2px solid var(--cb-danger);
+  outline-offset: 2px;
+}
+
+// A dense field lifted to a 44 px target (filters, the snooze date and time).
+.cb-field-44 .q-field__control,
+.cb-field-44 .q-field__marginal {
+  height: 44px;
+  min-height: 44px;
+}
+
+// Dialogs: surface, 10 px corners (from .q-dialog .q-card), a title, a muted body and
+// right-aligned 44 px actions.
+.cb-dialog {
+  width: 360px;
+  max-width: calc(100vw - 32px);
+}
+.cb-dialog__head {
+  padding: 20px 20px 8px;
+}
+.cb-dialog__title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 650;
+}
+.cb-dialog__body {
+  margin: 6px 0 0;
+  color: var(--cb-muted);
+}
+.cb-dialog__actions {
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+.cb-dialog__actions .q-btn {
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+// A note in a status colour: an icon and a sentence on the status tint. Pair with .status-*.
+.cb-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--cb-radius-control);
+  background: var(--cb-status-tint);
+  color: var(--cb-text);
+  font-size: 14px;
+  line-height: 20px;
+}
+.cb-callout__icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--cb-status);
+}
+
+// A toggle chip (aria-pressed): a 36 px pill with a 44 px tap area. On: accent outline and text.
+.cb-toggle-chip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  margin: 4px 0;
+  padding: 0 14px;
+  border: 1px solid var(--cb-line);
+  border-radius: 999px;
+  background: var(--cb-surface);
+  color: var(--cb-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+.cb-toggle-chip::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.cb-toggle-chip .q-icon {
+  color: var(--cb-muted);
+}
+.cb-toggle-chip:hover {
+  background: var(--cb-raised);
+}
+.cb-toggle-chip[aria-pressed='true'] {
+  border-color: var(--cb-accent);
+  background: var(--cb-accent-tint);
+  color: var(--cb-accent);
+  font-weight: 600;
+}
+.cb-toggle-chip[aria-pressed='true'] .q-icon {
+  color: var(--cb-accent);
+}
+
+// A row of chips that scrolls sideways instead of wrapping, with no scrollbar and faded edges.
+.cb-chip-scroller {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 0 var(--cb-gutter);
+  margin: 0 calc(-1 * var(--cb-gutter));
+  scroll-padding: 0 var(--cb-gutter);
+  /* A mask, not a colour on screen: only its alpha counts. */
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--cb-gutter),
+    black calc(100% - var(--cb-gutter)),
+    transparent
+  );
+}
+.cb-chip-scroller::-webkit-scrollbar {
+  display: none;
 }
 
 // ── Motion ───────────────────────────────────────────────────────────────────────────────────

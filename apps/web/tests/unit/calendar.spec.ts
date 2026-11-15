@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { defineComponent, h, markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { api } from '../../src/api';
-import { dayHeading, entryLook } from '../../src/calendarView';
+import { cellTime, dayHeading, entryLook } from '../../src/calendarView';
 import MonthGrid from '../../src/components/MonthGrid.vue';
 import CalendarPage from '../../src/pages/CalendarPage.vue';
 import routes from '../../src/router/routes';
@@ -247,6 +247,8 @@ describe('CalendarPage', () => {
   it('offers exactly Month and Agenda', async () => {
     stubApi(response());
     const { w } = await mountPage(true);
+    // The shared segmented control, which the form's Once/Repeats also uses.
+    expect(w.find('[data-test="view-toggle"]').classes()).toContain('segmented');
     expect(w.findAll('[data-test="view-toggle"] button').map((b) => b.text())).toEqual([
       'Month',
       'Agenda',
@@ -358,7 +360,9 @@ describe('CalendarPage', () => {
     const cell = w.find('[data-day="2026-11-12"]');
     const entries = cell.findAll('[data-test="day-entry"]');
     expect(entries).toHaveLength(3);
-    expect(entries[0]!.text()).toContain('8:00am');
+    // Inside a cell the time is short ("8:00a"), so the label keeps the room.
+    expect(entries[0]!.text()).toContain('8:00a Water plants');
+    expect(entries[0]!.attributes('title')).toContain('8:00am');
     for (const e of entries) expect(e.text()).toContain('Water plants');
     expect(cell.find('[data-test="day-more"]').text()).toBe('+2 more');
     expect(cell.find('[data-test="day-dot"]').exists()).toBe(false);
@@ -518,6 +522,30 @@ describe('MonthGrid', () => {
     job_id: 'j1',
     kind,
     state,
+  });
+
+  it('a cell shows the short time form, so its label keeps the room', () => {
+    const local = (h: number, m: number) => new Date(2026, 10, 12, h, m).toISOString();
+    expect(cellTime(local(1, 30))).toBe('1:30a');
+    expect(cellTime(local(19, 30))).toBe('7:30p');
+    expect(cellTime(local(12, 0))).toBe('12:00p');
+    const w = mountGrid(new Map([['2026-11-12', [e('repeat', undefined, 19)]]]));
+    const entry = w.find('[data-day="2026-11-12"] [data-test="day-entry"]');
+    expect(entry.find('time').text()).toBe('7:00p');
+    // The full time stays in the hover title.
+    expect(entry.attributes('title')).toBe('7:00pm Water plants, repeats');
+  });
+
+  it('a wide cell is labelled with its day and what it holds, in words', () => {
+    const w = mountGrid(
+      new Map([['2026-11-12', [e('run', 'failed', 8), e('repeat', undefined, 19)]]]),
+    );
+    expect(w.find('[data-day="2026-11-12"]').attributes('aria-label')).toBe(
+      'Thursday 12 November, 2 entries: 8:00am Water plants, failed; 7:00pm Water plants, repeats',
+    );
+    expect(w.find('[data-day="2026-11-14"]').attributes('aria-label')).toBe(
+      'Saturday 14 November, nothing scheduled',
+    );
   });
 
   it('a cell with 5 entries shows 3 and +2 more', () => {

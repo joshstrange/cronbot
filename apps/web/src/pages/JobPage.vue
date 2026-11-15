@@ -3,12 +3,16 @@
   <div ref="root" class="job-page">
     <PageHeader :title="job ? job.label : `Job ${id}`" :back="{ name: parent.route }" in-pane />
 
-    <div class="job-page__body">
-      <div v-if="loadError" class="job-page__error" role="alert" data-test="load-error">
-        <span>Couldn't load this job. {{ loadError }}</span>
-        <q-btn flat no-caps color="primary" label="Retry" @click="retry" />
-      </div>
+    <ErrorBanner
+      v-if="loadError"
+      message="Couldn't load this job."
+      :detail="loadError"
+      class="job-page__error"
+      data-test="load-error"
+      @retry="retry"
+    />
 
+    <div class="job-page__body">
       <EmptyState
         v-if="missing"
         icon="search_off"
@@ -19,13 +23,15 @@
           flat
           no-caps
           color="primary"
+          class="cb-btn"
           :label="`Back to ${parent.label}`"
           :to="{ name: parent.route }"
         />
       </EmptyState>
 
-      <!-- First load with nothing cached: the shape of the page, never a blank pane. -->
-      <div v-else-if="!job" class="job-page__skeleton" aria-label="Loading the job">
+      <!-- First load with nothing cached: the shape of the page, never a blank pane. A failed load
+           shows its banner instead: a skeleton under it would never resolve. -->
+      <div v-else-if="!job && !loadError" class="job-page__skeleton" aria-label="Loading the job">
         <q-skeleton type="text" width="70%" />
         <q-skeleton type="text" width="45%" />
         <q-skeleton type="rect" height="40px" class="q-mt-md" />
@@ -129,10 +135,16 @@
             />
           </div>
 
-          <!-- Snoozed, failed, degraded, skipped, running and imported runs: a failure is never hidden. -->
+          <!-- Snoozed, failed, degraded, skipped and running runs: a failure is never hidden. -->
           <div v-if="otherRuns.length" class="run-group" data-history="other">
             <h3 class="run-group__title cb-caption">Other runs</h3>
             <RunRow v-for="run in otherRuns" :key="run.id" :run="run" />
+          </div>
+
+          <!-- Runs carried over from claude-reminders, which opened a tab for every run. -->
+          <div v-if="importedRuns.length" class="run-group" data-history="imported">
+            <h3 class="run-group__title cb-caption">Imported from claude-reminders</h3>
+            <RunRow v-for="run in importedRuns" :key="run.id" :run="run" />
           </div>
 
           <q-btn
@@ -152,39 +164,24 @@
     <SnoozeDialog v-if="job" v-model="snoozing" :tz="job.tz" @snooze="snooze" />
 
     <!-- One confirm for Run now, Mark done and Delete. -->
-    <q-dialog v-model="confirming.open" @hide="answer(false)">
-      <q-card class="confirm-dialog">
-        <q-card-section class="confirm-dialog__head">
-          <h2 class="confirm-dialog__title">{{ confirming.title }}</h2>
-          <p class="confirm-dialog__body">{{ confirming.message }}</p>
-        </q-card-section>
-        <q-card-actions align="right" class="confirm-dialog__actions">
-          <q-btn flat label="Cancel" class="confirm-cancel" @click="answer(false)" />
-          <q-btn
-            unelevated
-            :color="confirming.danger ? undefined : 'primary'"
-            :label="confirming.ok"
-            class="confirm-ok"
-            :class="{ 'is-danger-fill': confirming.danger }"
-            @click="answer(true)"
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <ConfirmDialog :state="confirming" @answer="answer" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ApiError } from '@cronbot/client';
 import type { Job, Options, Run, RunState, RunSummary, SnoozeNext } from '@cronbot/protocol';
-import { computed, inject, onMounted, reactive, ref, watch } from 'vue';
+import { computed, inject, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
 import HistoryStrip from '../components/HistoryStrip.vue';
 import SnoozeDialog from '../components/SnoozeDialog.vue';
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
+import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import RunRow from '../components/ui/RunRow.vue';
+import { useConfirm } from '../composables/useConfirm';
 import { usePolling } from '../composables/usePolling';
 import { formatWhen } from '../format';
 import { notify, notifyWarnings } from '../notify';
@@ -310,16 +307,17 @@ const runs = computed(() => {
   const seen = new Set(recent.value.map((r) => r.id));
   return [...recent.value, ...older.value.filter((r) => !seen.has(r.id))];
 });
-// An imported run says nothing about whether the job needed you or was quiet: it goes with the
-// other runs, never under Needed you.
+// An imported run says nothing about whether the job needed you or was quiet: it has its own
+// group after the others, never under Needed you.
 const neededYou = computed(() =>
   runs.value.filter((r) => !r.legacy && NEEDED_YOU.includes(r.state)),
 );
 const quiet = computed(() => runs.value.filter((r) => !r.legacy && r.state === 'nothing'));
 const latestQuiet = computed(() => quiet.value[0] ?? null);
 const otherRuns = computed(() =>
-  runs.value.filter((r) => r.legacy || (r.state !== 'nothing' && !NEEDED_YOU.includes(r.state))),
+  runs.value.filter((r) => !r.legacy && r.state !== 'nothing' && !NEEDED_YOU.includes(r.state)),
 );
+const importedRuns = computed(() => runs.value.filter((r) => r.legacy));
 /** All quiet runs, counting those not loaded yet. */
 const quietTotal = computed(() => Math.max(summary.value?.counts.nothing ?? 0, quiet.value.length));
 /** Quiet runs beyond the one shown (the latest, when it is loaded). */
@@ -393,27 +391,7 @@ const details = computed(() => {
 
 // ── Actions ────────────────────────────────────────────────────────────────
 
-const confirming = reactive({
-  open: false,
-  title: '',
-  message: '',
-  ok: 'OK',
-  danger: false,
-  resolve: null as ((yes: boolean) => void) | null,
-});
-
-function confirm(c: { title: string; message: string; ok: string; danger?: boolean }) {
-  return new Promise<boolean>((resolve) => {
-    Object.assign(confirming, { open: true, danger: false, ...c, resolve });
-  });
-}
-
-function answer(yes: boolean): void {
-  const resolve = confirming.resolve;
-  confirming.resolve = null;
-  confirming.open = false;
-  resolve?.(yes);
-}
+const { state: confirming, confirm, answer } = useConfirm();
 
 /** Runs one action, then reloads this job and Upcoming's list. */
 async function act(action: () => Promise<void>): Promise<void> {
@@ -512,14 +490,7 @@ async function remove(): Promise<void> {
 }
 
 .job-page__error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 6px 6px 6px 14px;
-  border-radius: var(--cb-radius-control);
-  background: var(--cb-danger-tint);
+  margin: 12px var(--cb-gutter) 0;
 }
 
 .job-page__skeleton {
@@ -644,33 +615,6 @@ async function remove(): Promise<void> {
 .run-group__more {
   min-height: 44px;
   margin: 4px 0 0 4px;
-}
-
-/* ── Confirm ─────────────────────────────────────────────────────────── */
-
-.confirm-dialog {
-  width: 360px;
-  max-width: calc(100vw - 32px);
-}
-.confirm-dialog__head {
-  padding: 20px 20px 8px;
-}
-.confirm-dialog__title {
-  margin: 0;
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 650;
-}
-.confirm-dialog__body {
-  margin: 6px 0 0;
-  color: var(--cb-muted);
-}
-.confirm-dialog__actions {
-  padding: 8px 12px 12px;
-}
-.is-danger-fill {
-  background: var(--cb-danger);
-  color: var(--cb-on-accent);
 }
 
 @media (min-width: 1024px) {

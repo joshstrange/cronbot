@@ -1,6 +1,5 @@
 // Display formatting for instants the server sent, in the browser's zone. Nothing here parses a
 // naive due or a timezone: due times, recurrence and presets are the server's job.
-import type { Job } from '@cronbot/protocol';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTHS = [
@@ -72,9 +71,4 @@ export function everyText(every: string): string {
   if (!m || !unit) return `every ${every}`;
   const n = Number(m[1]);
   return n === 1 ? `every ${unit[0]}` : `every ${n} ${unit[1]}`;
-}
-
-/** ↻ for a repeating job, 1 for a one-off. */
-export function kindIcon(job: Pick<Job, 'every'>): '↻' | '1' {
-  return job.every ? '↻' : '1';
 }

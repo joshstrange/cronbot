@@ -4,9 +4,8 @@
       v-for="c in CHIPS"
       :key="c.label"
       type="button"
-      class="preset-chip"
-      :class="{ 'is-selected': isSelected(c) }"
-      :aria-pressed="isSelected(c)"
+      class="cb-toggle-chip preset-chip"
+      :aria-pressed="isSelected(c) ? 'true' : 'false'"
       data-test="preset-chip"
       @click="emit('pick', { preset: c.preset, every: c.every ?? null })"
     >
@@ -53,46 +52,7 @@ function isSelected(c: Chip): boolean {
 .preset-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  column-gap: 8px;
 }
-.preset-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px 0 12px;
-  border: 1px solid var(--cb-line);
-  border-radius: 999px;
-  background: var(--cb-surface);
-  color: var(--cb-text);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease;
-}
-/* The pill looks 36 px tall; its tap target is 44 px. */
-.preset-chip::after {
-  content: '';
-  position: absolute;
-  inset: -4px 0;
-}
-.preset-chip .q-icon {
-  color: var(--cb-muted);
-}
-.preset-chip:hover {
-  background: var(--cb-raised);
-}
-.preset-chip.is-selected {
-  border-color: var(--cb-accent);
-  background: var(--cb-accent-tint);
-  color: var(--cb-accent);
-  font-weight: 600;
-}
-.preset-chip.is-selected .q-icon {
-  color: var(--cb-accent);
-}
+/* The chip itself is the shared .cb-toggle-chip (app.scss). */
 </style>

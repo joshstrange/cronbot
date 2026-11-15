@@ -351,6 +351,48 @@ describe('job form', () => {
     );
   });
 
+  it('Once and Repeats is the shared segmented control, and Repeats shows Every', async () => {
+    const w = await mountForm('/jobs/new');
+    const toggle = w.find('[data-test="repeat-toggle"]');
+    expect(toggle.classes()).toContain('segmented');
+    expect(toggle.attributes('role')).toBe('group');
+    const option = (label: string) => toggle.findAll('button').find((b) => b.text() === label)!;
+    expect(toggle.findAll('button').map((b) => b.text())).toEqual(['Once', 'Repeats']);
+    expect(option('Once').attributes('aria-pressed')).toBe('true');
+    expect(w.find('[data-field="every"]').exists()).toBe(false);
+
+    await option('Repeats').trigger('click');
+    expect(option('Repeats').attributes('aria-pressed')).toBe('true');
+    expect(option('Once').attributes('aria-pressed')).toBe('false');
+    expect(w.find('[data-field="every"]').exists()).toBe(true);
+
+    await option('Once').trigger('click');
+    expect(w.find('[data-field="every"]').exists()).toBe(false);
+  });
+
+  it('the preset chips are the shared toggle chip', async () => {
+    const w = await mountForm('/jobs/new');
+    const chips = w.findAll('[data-test="preset-chip"]');
+    for (const c of chips) expect(c.classes()).toContain('cb-toggle-chip');
+    await chip(w, 'In 1 week');
+    const picked = chips.find((c) => c.text().includes('In 1 week'))!;
+    expect(picked.attributes('aria-pressed')).toBe('true');
+  });
+
+  it('a failed options load shows a banner with Retry, not a skeleton forever', async () => {
+    mocked.options.mockRejectedValueOnce(new Error('daemon unreachable'));
+    const w = await mountForm('/jobs/new');
+    const banner = w.find('[data-test="load-error"]');
+    expect(banner.text()).toContain("Couldn't load the form.");
+    expect(banner.text()).toContain('daemon unreachable');
+    expect(w.find('[aria-label="Loading the form"]').exists()).toBe(false);
+
+    await banner.find('[data-test="retry"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test="load-error"]').exists()).toBe(false);
+    expect(w.find('[data-section="what"]').exists()).toBe(true);
+  });
+
   it('titles the edit form Edit job', async () => {
     const w = await mountForm('/jobs/abc123/edit');
     expect(w.find('h1').text()).toBe('Edit job');

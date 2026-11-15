@@ -6,7 +6,7 @@
     :data-job="job.id"
     :aria-current="active ? 'true' : undefined"
   >
-    <TimeCell v-if="next" :at="next" :now="now" />
+    <TimeCell v-if="next" :at="next" :now="now" :show-day="showDay" />
     <div v-else class="job-row__state cb-caption">{{ STATE[job.status] }}</div>
 
     <div class="job-row__main">
@@ -27,7 +27,7 @@
     </div>
 
     <!-- The last outcome: a dot carrying its word as its label. The column stays when there is none. -->
-    <span class="job-row__outcome"><StatusDot :state="lastOutcome" /></span>
+    <span class="job-row__outcome"><StatusDot :state="lastOutcome" :legacy="lastLegacy" /></span>
   </router-link>
 </template>
 
@@ -39,17 +39,24 @@ import { everyText } from '../format';
 import StatusDot from './ui/StatusDot.vue';
 import TimeCell from './ui/TimeCell.vue';
 
-const props = defineProps<{
-  job: Job;
-  /** The server's clock, for "today". */
-  now: string;
-  lastOutcome: RunState | null;
-  /** The configured default agent; null until known. */
-  defaultAgent: AgentName | null;
-  to: RouteLocationRaw;
-  /** The job open beside the list. */
-  active?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    job: Job;
+    /** The server's clock, for "today". */
+    now: string;
+    lastOutcome: RunState | null;
+    /** The last run was imported from claude-reminders: it reads as imported, never as needing you. */
+    lastLegacy?: boolean;
+    /** Whether the time column names the day; unset, only when it is not today. */
+    showDay?: boolean;
+    /** The configured default agent; null until known. */
+    defaultAgent: AgentName | null;
+    to: RouteLocationRaw;
+    /** The job open beside the list. */
+    active?: boolean;
+  }>(),
+  { lastLegacy: false, showDay: undefined, active: false },
+);
 
 /** What sits in the time column of a job that will not run on its own. */
 const STATE: Record<Job['status'], string> = {

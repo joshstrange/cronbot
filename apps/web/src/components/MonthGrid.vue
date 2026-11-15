@@ -13,7 +13,7 @@
         :data-day="cell.key"
         :aria-pressed="cell.key === selected ? 'true' : 'false'"
         :aria-current="cell.isToday ? 'date' : undefined"
-        :aria-label="compact ? cell.summary : undefined"
+        :aria-label="compact ? cell.summary : cell.fullSummary"
         @click="emit('select', cell.key)"
       >
         <span class="cell__num">{{ cell.num }}</span>
@@ -36,7 +36,7 @@
             :key="i"
             class="cell__entry"
             :class="[`status-${e.look.token}`, { 'is-planned': e.look.planned }]"
-            :title="`${e.time} ${e.label}, ${e.look.word}`"
+            :title="`${e.fullTime} ${e.label}, ${e.look.word}`"
             data-test="day-entry"
           >
             <time class="cell__time" :datetime="e.at">{{ e.time }}</time> {{ e.label }}
@@ -52,7 +52,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { entryLook, longDay } from '../calendarView';
+import { cellTime, entryLook, longDay } from '../calendarView';
 import { formatTime } from '../format';
 import { gridRange, localDayKey, type Entry, type VisibleMonth } from '../stores/calendar';
 
@@ -86,7 +86,8 @@ const cells = computed(() => {
     const key = localDayKey(d);
     const entries = (props.byDay.get(key) ?? []).map((e) => ({
       at: e.at,
-      time: formatTime(e.at),
+      time: cellTime(e.at),
+      fullTime: formatTime(e.at),
       label: props.label(e.job_id),
       look: entryLook(e, props.isLegacy?.(e) ?? false),
     }));
@@ -97,6 +98,12 @@ const cells = computed(() => {
       isToday: key === today,
       entries,
       summary: summary(key, entries.length),
+      // Wide cells show their entries as text, which the button's label would hide: say them too.
+      fullSummary: entries.length
+        ? `${summary(key, entries.length)}: ${entries
+            .map((e) => `${e.fullTime} ${e.label}, ${e.look.word}`)
+            .join('; ')}`
+        : summary(key, 0),
     });
   }
   return out;

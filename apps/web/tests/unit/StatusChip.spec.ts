@@ -52,6 +52,15 @@ describe('TimeCell', () => {
     expect(w.text()).toBe('7:30pm');
   });
 
+  it('showDay overrides the comparison either way', () => {
+    // A list whose heading names the day: never under the time.
+    const hidden = mount(TimeCell, { props: { at: at(16, 9), now: at(15, 9), showDay: false } });
+    expect(hidden.text()).toBe('9:00am');
+    // A list of mixed days: always.
+    const shown = mount(TimeCell, { props: { at: at(15, 19), now: at(15, 9), showDay: true } });
+    expect(shown.find('.cb-caption').text()).toBe('Sun Nov 15');
+  });
+
   it('adds the day under the time on another day', () => {
     const w = mount(TimeCell, { props: { at: at(16, 9), now: at(15, 23, 59) } });
     expect(w.find('.cb-time').text()).toBe('9:00am');

@@ -2,11 +2,12 @@ import type { Job, Run } from '@cronbot/protocol';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { Notify, Quasar } from 'quasar';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import routes from '../../src/router/routes';
 import { describeRun } from '../../src/runs';
+import { useSessionStore } from '../../src/stores/session';
 
 const runsPage = vi.fn();
 const dismissRun = vi.fn();
@@ -45,11 +46,19 @@ const run = (id: string, over: Partial<Run> = {}): Run => ({
   ...over,
 });
 
+/** Every error the page sent to the session store: a toast, unless it is a 401. */
+let handled: MockInstance | undefined;
+
 async function mountPage() {
   const router = createRouter({ history: createMemoryHistory(), routes });
   const pinia = createPinia();
   pinia.use(() => ({ router: markRaw(router) }));
   setActivePinia(pinia);
+  // Watch the session store's error handler from the moment the store exists.
+  handled = undefined;
+  pinia.use(({ store }) => {
+    if (store.$id === 'session') handled = vi.spyOn(store, 'handleError' as never);
+  });
   await router.push('/activity');
   const w = mount(ActivityPage, {
     global: {
@@ -272,6 +281,54 @@ describe('Activity', () => {
     const w = await mountPage();
     expect(w.text()).toContain('Nothing is waiting on you.');
     expect(w.find('[data-test="waiting-row"]').exists()).toBe(false);
+  });
+
+  it('a failed load shows a banner with Retry, no toast, and never says nothing is waiting', async () => {
+    listJobs.mockRejectedValue(new Error('daemon unreachable'));
+    const w = await mountPage();
+    const banner = w.find('[data-test="load-error"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.attributes('role')).toBe('alert');
+    expect(banner.text()).toContain("Couldn't load activity.");
+    expect(banner.text()).toContain('daemon unreachable');
+    // A failed load cannot say the lists are empty.
+    expect(w.text()).not.toContain('Nothing is waiting on you.');
+    expect(w.text()).not.toContain('No runs.');
+    expect(w.find('[aria-label="Loading"]').exists()).toBe(false);
+    // No toast: the banner is the one message.
+    expect(handled?.mock.calls ?? []).toEqual([]);
+
+    waitingRuns = [];
+    feedAll = [];
+    listJobs.mockResolvedValue({ jobs: [], now: '2026-11-15T15:00:00.000Z', warnings: [] });
+    await banner.find('[data-test="retry"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test="load-error"]').exists()).toBe(false);
+    expect(w.text()).toContain('Nothing is waiting on you.');
+    expect(w.text()).toContain('No runs.');
+    w.unmount();
+  });
+
+  it('a 401 still goes to sign-in rather than the banner', async () => {
+    const { ApiError } = await import('@cronbot/client');
+    listJobs.mockRejectedValue(new ApiError(401, 'unauthorized', 'signed out'));
+    const w = await mountPage();
+    expect(handled?.mock.calls).toHaveLength(1);
+    expect(useSessionStore().signedOut).toBe(true);
+    expect(w.find('[data-test="load-error"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('the outcome chips sit in one scrolling row; Load more and the job select are 44 px', async () => {
+    const w = await mountPage();
+    const row = w.find('[data-test="state-filter"]');
+    expect(row.classes()).toContain('cb-chip-scroller');
+    const chips = row.findAll('button');
+    expect(chips).toHaveLength(8);
+    for (const c of chips) expect(c.classes()).toContain('cb-toggle-chip');
+    expect(w.find('[data-test="load-more"]').classes()).toContain('cb-btn');
+    expect(w.find('.activity__job-filter').classes()).toContain('cb-field-44');
+    w.unmount();
   });
 
   it('the outcome filter is a set of toggle chips that reload the feed', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayGroup, everyText, formatDay, formatTime, formatWhen, kindIcon } from '../../src/format';
+import { dayGroup, everyText, formatDay, formatTime, formatWhen } from '../../src/format';
 
 /** An instant built from browser-local wall-clock parts, so the tests hold in any zone. */
 const local = (y: number, mo: number, d: number, h: number, mi = 0) =>
@@ -47,10 +47,5 @@ describe('format', () => {
     expect(formatWhen(local(2026, 11, 15, 19, 30), NOW)).toBe('today 7:30pm');
     expect(formatWhen(local(2026, 11, 16, 9, 0), NOW)).toBe('tomorrow 9:00am');
     expect(formatWhen(local(2026, 11, 23, 8, 0), NOW)).toBe('Mon Nov 23 8:00am');
-  });
-
-  it('kindIcon tells repeating from one-off jobs', () => {
-    expect(kindIcon({ every: '1d' })).toBe('↻');
-    expect(kindIcon({ every: null })).toBe('1');
   });
 });

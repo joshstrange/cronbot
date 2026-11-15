@@ -2,7 +2,7 @@ import type { Job, Run } from '@cronbot/protocol';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { Notify, Quasar, Screen } from 'quasar';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import App from '../../src/App.vue';
@@ -130,6 +130,23 @@ describe('jobs store', () => {
     expect(store.lastOutcome).toEqual({ a: 'needs_you', b: 'nothing' });
     expect(store.byId('b')?.label).toBe('label b');
   });
+
+  it('load records whether each job’s newest run was imported', async () => {
+    api.listJobs.mockResolvedValue({ jobs: [job('a'), job('b')], now: NOW, warnings: [] });
+    api.runsPage.mockResolvedValue({
+      runs: [
+        { ...run('r3', 'a', 'needs_you'), legacy: true },
+        run('r2', 'b', 'nothing'),
+        // An older run of a: it must not change a's newest.
+        run('r1', 'a', 'nothing'),
+      ],
+      next_before: null,
+    });
+    const store = useJobsStore();
+    await store.load();
+    expect(store.lastOutcome).toEqual({ a: 'needs_you', b: 'nothing' });
+    expect(store.lastLegacy).toEqual({ a: true, b: false });
+  });
 });
 
 describe('Upcoming page', () => {
@@ -172,12 +189,17 @@ describe('Upcoming page', () => {
   }
 
   // Width comes from Quasar's Screen, set explicitly: jsdom's default width is neither.
-  async function mountUpcoming(opts: { wide?: boolean } = {}) {
+  async function mountUpcoming(opts: { wide?: boolean; until?: string } = {}) {
     const wide = opts.wide ?? false;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: wide ? 1280 : 390 });
     const router = createRouter({ history: createMemoryHistory(), routes });
     const pinia = createPinia();
     pinia.use(() => ({ router: markRaw(router) }));
+    // Watch the session store's error handler from the moment the store exists.
+    handled = undefined;
+    pinia.use(({ store }) => {
+      if (store.$id === 'session') handled = vi.spyOn(store, 'handleError' as never);
+    });
     await router.push('/');
     const w = mount(App, {
       global: { plugins: [[Quasar, { plugins: { Notify } }], pinia, router] },
@@ -185,12 +207,14 @@ describe('Upcoming page', () => {
     });
     Screen.gt.sm = wide;
     Screen.lt.md = !wide;
-    await vi.waitFor(() => expect(w.find('[data-group]').exists()).toBe(true));
+    await vi.waitFor(() => expect(w.find(opts.until ?? '[data-group]').exists()).toBe(true));
     await flushPromises();
     return { w, router };
   }
 
   const row = (w: VueWrapper, id: string) => w.find(`[data-job="${id}"]`);
+  /** Every error a page sent to the session store: a toast, unless it is a 401. */
+  let handled: MockInstance | undefined;
 
   it('a repeating job shows its time, the repeat icon and its last outcome', async () => {
     serve(
@@ -219,8 +243,8 @@ describe('Upcoming page', () => {
     const tomorrow = w.find('[data-group="Tomorrow"]');
     const one = row(w, 'one');
     expect(tomorrow.find('[data-job="one"]').exists()).toBe(true);
-    expect(one.find('.time-cell').text()).toContain('9:00am');
-    expect(one.find('.time-cell').text()).toContain('Mon Nov 16');
+    // The Tomorrow heading names the day: the row does not repeat it.
+    expect(one.find('.time-cell').text()).toBe('9:00am');
     expect(one.find('[data-test="repeats"]').exists()).toBe(false);
     expect(one.find('.status-dot').exists()).toBe(false); // no run yet
     expect(one.text()).not.toContain('claude'); // the default agent is not shown
@@ -236,6 +260,66 @@ describe('Upcoming page', () => {
 
     // No middle-dot joins anywhere in the list.
     expect(w.find('[data-pane="list"]').text()).not.toContain('·');
+    w.unmount();
+  });
+
+  it('names the day in the time column only under This week and Later', async () => {
+    serve([
+      job('today', {}, at(0, 19)),
+      job('tomorrow', {}, at(1, 9)),
+      job('week', {}, at(3, 8)),
+      job('later', {}, at(10, 8)),
+    ]);
+    const { w } = await mountUpcoming();
+    const time = (id: string) => row(w, id).find('.time-cell');
+    expect(time('today').text()).toBe('7:00pm');
+    expect(time('tomorrow').text()).toBe('9:00am');
+    expect(time('week').find('.cb-caption').text()).toBe('Wed Nov 18');
+    expect(time('later').find('.cb-caption').text()).toBe('Wed Nov 25');
+    w.unmount();
+  });
+
+  it('an overdue job under Today still names its day', async () => {
+    serve([job('overdue', {}, at(-2, 9))]);
+    const { w } = await mountUpcoming();
+    expect(row(w, 'overdue').find('.time-cell .cb-caption').text()).toBe('Fri Nov 13');
+    w.unmount();
+  });
+
+  it('a job whose newest run was imported shows a neutral imported dot, not needs you', async () => {
+    serve(
+      [job('a'), job('b', {}, at(1))],
+      [{ ...run('r1', 'a', 'needs_you'), legacy: true }, run('r2', 'b', 'needs_you')],
+    );
+    const { w } = await mountUpcoming();
+    const dot = row(w, 'a').find('.status-dot');
+    expect(dot.attributes('aria-label')).toBe('imported');
+    expect(dot.classes()).toContain('status-neutral');
+    expect(dot.classes()).not.toContain('status-attention');
+    // A run of cronbot's own still reads as itself.
+    expect(row(w, 'b').find('.status-dot').attributes('aria-label')).toBe('needed you');
+    w.unmount();
+  });
+
+  it('a failed load shows one banner with Retry, no toast and no empty list under it', async () => {
+    api.listJobs.mockRejectedValue(new Error('daemon unreachable'));
+    api.runsPage.mockResolvedValue({ runs: [], next_before: null });
+    const { w } = await mountUpcoming({ until: '[data-test="load-error"]' });
+    const banner = w.find('[data-test="load-error"]');
+    expect(banner.attributes('role')).toBe('alert');
+    expect(banner.text()).toContain("Couldn't load your jobs.");
+    expect(banner.text()).toContain('daemon unreachable');
+    // Neither the skeleton nor "Nothing scheduled yet." sits under the error.
+    expect(w.find('[aria-label="Loading jobs"]').exists()).toBe(false);
+    expect(w.find('[data-pane="list"]').text()).not.toContain('Nothing scheduled yet.');
+    // No toast: the banner is the one message.
+    expect(handled?.mock.calls ?? []).toEqual([]);
+
+    serve([job('a')]);
+    await banner.find('[data-test="retry"]').trigger('click');
+    await vi.waitFor(() => expect(row(w, 'a').exists()).toBe(true));
+    await flushPromises();
+    expect(w.find('[data-test="load-error"]').exists()).toBe(false);
     w.unmount();
   });
 
@@ -282,6 +366,34 @@ describe('Upcoming page', () => {
     await w.find('input[data-test="job-filter"]').setValue('');
     await flushPromises();
     expect(w.findAll('[data-job]')).toHaveLength(4);
+    w.unmount();
+  });
+
+  it('the filter also searches the collapsed Not scheduled group', async () => {
+    serve([
+      job('a', { label: 'deploy', text: 'check the deploy' }),
+      job('d', { label: 'pizza night', status: 'done' }, null),
+    ]);
+    const { w } = await mountUpcoming();
+    // Collapsed with no filter.
+    expect(row(w, 'd').isVisible()).toBe(false);
+
+    await w.find('input[data-test="job-filter"]').setValue('pizza');
+    await flushPromises();
+    // The match shows without opening the group, and "No jobs match" does not.
+    await vi.waitFor(() => expect(row(w, 'd').isVisible()).toBe(true));
+    expect(w.find('[data-test="not-scheduled-toggle"]').attributes('aria-expanded')).toBe('true');
+    expect(w.find('[data-test="no-match"]').exists()).toBe(false);
+
+    // A query with no match anywhere says so.
+    await w.find('input[data-test="job-filter"]').setValue('nowhere');
+    await flushPromises();
+    expect(w.find('[data-test="no-match"]').text()).toContain('No jobs match');
+
+    // Clearing the filter collapses the group again.
+    await w.find('input[data-test="job-filter"]').setValue('');
+    await flushPromises();
+    await vi.waitFor(() => expect(row(w, 'd').isVisible()).toBe(false));
     w.unmount();
   });
 

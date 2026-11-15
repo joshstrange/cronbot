@@ -37,15 +37,32 @@
       </div>
 
       <q-card-section v-if="custom" class="snooze-dialog__custom">
-        <q-input v-model="date" type="date" label="Date" dense outlined stack-label />
-        <q-input v-model="time" type="time" label="Time" dense outlined stack-label />
+        <q-input
+          v-model="date"
+          type="date"
+          label="Date"
+          dense
+          outlined
+          stack-label
+          class="cb-field-44"
+        />
+        <q-input
+          v-model="time"
+          type="time"
+          label="Time"
+          dense
+          outlined
+          stack-label
+          class="cb-field-44"
+        />
       </q-card-section>
 
       <q-card-actions align="right" class="cb-dialog__actions">
-        <q-btn flat label="Cancel" v-close-popup />
+        <q-btn flat no-caps label="Cancel" class="snooze-cancel" v-close-popup />
         <q-btn
           v-if="custom"
           unelevated
+          no-caps
           color="primary"
           label="Snooze"
           class="custom-snooze"
@@ -99,23 +116,7 @@ function snoozeCustom(): void {
 </script>
 
 <style scoped>
-.snooze-dialog {
-  width: 360px;
-  max-width: calc(100vw - 32px);
-}
-.cb-dialog__head {
-  padding: 20px 20px 8px;
-}
-.cb-dialog__title {
-  margin: 0;
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 650;
-}
-.cb-dialog__body {
-  margin: 6px 0 0;
-  color: var(--cb-muted);
-}
+/* The dialog's frame, head and actions are the shared .cb-dialog style (app.scss). */
 .zone-note {
   margin: 6px 0 0;
 }
@@ -153,8 +154,5 @@ function snoozeCustom(): void {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   padding: 8px 20px 4px;
-}
-.cb-dialog__actions {
-  padding: 8px 12px 12px;
 }
 </style>

@@ -3,16 +3,24 @@
     <PageHeader :title="editId ? 'Edit job' : 'New job'" :back="backTo" />
 
     <div class="form-page__body">
-      <div v-if="formError" class="callout status-danger" role="alert" data-test="form-error">
-        <q-icon name="error_outline" size="18px" class="callout__icon" aria-hidden="true" />
+      <div v-if="formError" class="cb-callout status-danger" role="alert" data-test="form-error">
+        <q-icon name="error_outline" size="18px" class="cb-callout__icon" aria-hidden="true" />
         <span>{{ formError }}</span>
       </div>
 
-      <div v-if="!opts" class="form-skeleton" aria-busy="true" aria-label="Loading the form">
+      <ErrorBanner
+        v-if="loadError"
+        message="Couldn't load the form."
+        :detail="loadError"
+        data-test="load-error"
+        @retry="loadForm"
+      />
+
+      <div v-else-if="!opts" class="form-skeleton" aria-busy="true" aria-label="Loading the form">
         <q-skeleton v-for="n in 5" :key="n" type="rect" height="56px" />
       </div>
 
-      <template v-else>
+      <template v-if="opts">
         <section class="form-section" data-section="what" aria-labelledby="form-what">
           <h2 id="form-what" class="cb-section form-section__title" data-test="section-title">
             What
@@ -96,17 +104,12 @@
             />
           </div>
 
-          <q-btn-toggle
+          <SegmentedControl
             v-model="form.repeats"
-            class="repeat-toggle"
+            :options="REPEAT_OPTIONS"
+            label="Repeat"
             spread
-            no-caps
-            unelevated
-            toggle-color="primary"
-            :options="[
-              { label: 'Once', value: false },
-              { label: 'Repeats', value: true },
-            ]"
+            data-test="repeat-toggle"
           />
 
           <div v-if="form.repeats" data-field="every" class="form-row form-row--every">
@@ -191,11 +194,16 @@
             <div
               v-for="w in cwdWarnings"
               :key="w.message"
-              class="callout status-attention"
+              class="cb-callout status-attention form-callout"
               role="status"
               data-test="cwd-warning"
             >
-              <q-icon name="warning_amber" size="18px" class="callout__icon" aria-hidden="true" />
+              <q-icon
+                name="warning_amber"
+                size="18px"
+                class="cb-callout__icon"
+                aria-hidden="true"
+              />
               <span>{{ w.message }}</span>
             </div>
           </div>
@@ -294,7 +302,9 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import NextRunsPreview from '../components/NextRunsPreview.vue';
 import PresetChips from '../components/PresetChips.vue';
+import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
+import SegmentedControl from '../components/ui/SegmentedControl.vue';
 import { api } from '../api';
 import { useOptionsStore } from '../stores/options';
 import { useSessionStore } from '../stores/session';
@@ -433,7 +443,16 @@ function fromJob(job: Job, o: Options): FormState {
 let timer: ReturnType<typeof setTimeout> | undefined;
 let seq = 0;
 
-onMounted(async () => {
+/** A failed load of the form's options or the job, shown with Retry instead of the form. */
+const loadError = ref<string | null>(null);
+
+const REPEAT_OPTIONS = [
+  { label: 'Once', value: false },
+  { label: 'Repeats', value: true },
+] as const;
+
+async function loadForm(): Promise<void> {
+  loadError.value = null;
   try {
     const o = await optionsStore.load();
     if (editId) {
@@ -447,9 +466,14 @@ onMounted(async () => {
     opts.value = o;
     schedulePreview();
   } catch (e) {
-    session.handleError(e);
+    // A lapsed session goes to sign-in; anything else is a banner with Retry, never a skeleton
+    // that waits forever.
+    if (e instanceof ApiError && e.status === 401) session.handleError(e);
+    else loadError.value = e instanceof Error ? e.message : String(e);
   }
-});
+}
+
+onMounted(loadForm);
 
 onUnmounted(() => {
   clearTimeout(timer);
@@ -796,34 +820,9 @@ function leave(): void {
   line-height: 18px;
 }
 
-.repeat-toggle {
-  border: 1px solid var(--cb-line);
-  border-radius: var(--cb-radius-control);
-  overflow: hidden;
-}
-.repeat-toggle :deep(.q-btn) {
-  min-height: 44px;
-}
-
-.callout {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+/* A folder warning sits just under its field. */
+.form-callout {
   margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: var(--cb-radius-control);
-  background: var(--cb-status-tint);
-  color: var(--cb-text);
-  font-size: 14px;
-  line-height: 20px;
-}
-.callout:first-child {
-  margin-top: 0;
-}
-.callout__icon {
-  flex: none;
-  margin-top: 1px;
-  color: var(--cb-status);
 }
 
 .disclosure {

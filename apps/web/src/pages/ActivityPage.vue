@@ -1,27 +1,28 @@
 <template>
-  <MasterDetail :detail-open="jobOpen" empty-text="Choose a job to see its schedule and runs">
+  <MasterDetail :detail-open="jobOpen" empty-text="Choose a job to see its schedule and runs.">
     <template #list>
       <PageHeader title="Activity" />
 
-      <div v-if="loadFailed" class="activity__banner" role="alert" data-test="load-error">
-        <span>Couldn't load activity.</span>
-        <q-btn flat no-caps label="Retry" data-test="retry" @click="retry" />
-      </div>
+      <ErrorBanner
+        v-if="loadError"
+        message="Couldn't load activity."
+        :detail="loadError"
+        class="activity__error"
+        data-test="load-error"
+        @retry="retry"
+      />
 
       <section class="activity__section" aria-labelledby="activity-waiting">
         <h2 id="activity-waiting" class="cb-section activity__heading">Waiting on you</h2>
-        <template v-if="!loaded">
+        <template v-if="!loaded && !loadError">
           <div class="activity__skeleton" aria-label="Loading">
             <q-skeleton type="text" width="50%" />
             <q-skeleton type="text" width="70%" />
           </div>
         </template>
-        <p v-else-if="!store.waiting.length" class="cb-caption activity__empty">
-          Nothing is waiting on you.
-        </p>
-        <ul v-else class="activity__rows">
+        <ul v-if="waitingRows.length" class="activity__rows">
           <li
-            v-for="run in store.waiting"
+            v-for="{ run, described } in waitingRows"
             :key="run.id"
             class="waiting-row"
             data-test="waiting-row"
@@ -30,9 +31,9 @@
               <span class="cb-row-title waiting-row__job" data-test="waiting-job">{{
                 store.jobLabel(run.job_id)
               }}</span>
-              <span class="waiting-row__title">{{ describeRun(run).title }}</span>
-              <span v-if="describeRun(run).detail" class="cb-caption waiting-row__detail">{{
-                describeRun(run).detail
+              <span class="waiting-row__title">{{ described.title }}</span>
+              <span v-if="described.detail" class="cb-caption waiting-row__detail">{{
+                described.detail
               }}</span>
               <time class="cb-caption" :datetime="run.started_at">{{
                 formatWhen(run.started_at, store.now)
@@ -48,6 +49,10 @@
             />
           </li>
         </ul>
+        <!-- Only a load that worked can say nothing is waiting: after a failure it may not be true. -->
+        <p v-else-if="loaded && !loadError" class="cb-caption activity__empty">
+          Nothing is waiting on you.
+        </p>
       </section>
 
       <section
@@ -71,14 +76,19 @@
       <section class="activity__section" aria-labelledby="activity-history">
         <h2 id="activity-history" class="cb-section activity__heading">History</h2>
         <div class="activity__filters">
-          <div class="activity__chips" role="group" aria-label="Outcome" data-test="state-filter">
+          <!-- One row that scrolls sideways on a phone, rather than two rows of chips. -->
+          <div
+            class="activity__chips cb-chip-scroller"
+            role="group"
+            aria-label="Outcome"
+            data-test="state-filter"
+          >
             <button
               v-for="s in STATES"
               :key="s"
               type="button"
-              class="filter-chip"
-              :class="{ 'is-on': store.states.includes(s) }"
-              :aria-pressed="store.states.includes(s)"
+              class="cb-toggle-chip"
+              :aria-pressed="store.states.includes(s) ? 'true' : 'false'"
               :data-state="s"
               @click="toggleState(s)"
             >
@@ -94,18 +104,17 @@
             dense
             outlined
             label="Job"
-            class="activity__job-filter"
+            class="activity__job-filter cb-field-44"
             data-test="job-filter"
-            @update:model-value="refresh().catch(handleError)"
+            @update:model-value="refresh().catch(onLoadError)"
           />
         </div>
-        <template v-if="!loaded">
+        <template v-if="!loaded && !loadError">
           <div class="activity__skeleton" aria-label="Loading">
             <q-skeleton v-for="n in 3" :key="n" type="text" />
           </div>
         </template>
-        <EmptyState v-else-if="!store.feed.length" icon="history" text="No runs." />
-        <div v-else>
+        <div v-if="store.feed.length">
           <RunRow
             v-for="run in store.feed"
             :key="run.id"
@@ -115,11 +124,14 @@
             data-test="feed-row"
           />
         </div>
+        <EmptyState v-else-if="loaded && !loadError" icon="history" text="No runs." />
         <div v-if="store.nextBefore" class="activity__more">
           <q-btn
             flat
             no-caps
+            color="primary"
             label="Load more"
+            class="cb-btn"
             data-test="load-more"
             @click="store.loadMore().catch(handleError)"
           />
@@ -134,10 +146,12 @@
 </template>
 
 <script setup lang="ts">
+import { ApiError } from '@cronbot/client';
 import { RunStateSchema } from '@cronbot/protocol';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import EmptyState from '../components/ui/EmptyState.vue';
+import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import MasterDetail from '../components/ui/MasterDetail.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import RunRow from '../components/ui/RunRow.vue';
@@ -155,19 +169,35 @@ const router = useRouter();
 const store = useActivityStore();
 const handleError = (e: unknown) => useSessionStore().handleError(e);
 
+/** A load has succeeded: only then may the page say nothing is waiting, or that there are no runs. */
 const loaded = ref(false);
-const loadFailed = ref(false);
-const { refresh } = usePolling(async () => {
-  try {
-    await store.load();
-    loadFailed.value = false;
-  } catch (e) {
-    loadFailed.value = true;
-    throw e;
-  } finally {
-    loaded.value = true;
+/** The last failed load, shown above the page until a load succeeds. */
+const loadError = ref<string | null>(null);
+
+// A lapsed session goes to sign-in; any other failure is a banner with Retry, not a toast a poll
+// would repeat every few seconds.
+function onLoadError(e: unknown): void {
+  if (e instanceof ApiError && e.status === 401) {
+    handleError(e);
+    return;
   }
-});
+  loadError.value = e instanceof Error ? e.message : String(e);
+}
+
+const { refresh } = usePolling(
+  async () => {
+    await store.load();
+    loaded.value = true;
+    loadError.value = null;
+  },
+  undefined,
+  { onError: onLoadError },
+);
+
+/** Each waiting run with its description, worked out once per row. */
+const waitingRows = computed(() =>
+  store.waiting.map((run) => ({ run, described: describeRun(run) })),
+);
 const jobOpen = computed(() => route.name === 'activity-job');
 const jobOptions = computed(() => store.jobs.map((j) => ({ label: j.label, value: j.id })));
 
@@ -177,14 +207,14 @@ function openJob(id: string): void {
 }
 
 function retry(): void {
-  refresh().catch(handleError);
+  refresh().catch(onLoadError);
 }
 
 function toggleState(s: string): void {
   store.states = store.states.includes(s)
     ? store.states.filter((x) => x !== s)
     : [...store.states, s];
-  refresh().catch(handleError);
+  refresh().catch(onLoadError);
 }
 
 function dismiss(id: string): void {
@@ -197,7 +227,10 @@ function dismiss(id: string): void {
 
 <style scoped>
 .activity__section {
-  padding: 12px 16px 8px;
+  padding: 12px var(--cb-gutter) 8px;
+}
+.activity__error {
+  margin: 12px var(--cb-gutter) 0;
 }
 .activity__heading {
   margin: 0 0 8px;
@@ -211,17 +244,8 @@ function dismiss(id: string): void {
   gap: 10px;
   padding: 4px 0 8px;
 }
-.activity__banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 16px;
-  background: var(--cb-danger-tint);
-  color: var(--cb-text);
-}
 .activity__rows {
-  margin: 0 -16px;
+  margin: 0 calc(-1 * var(--cb-gutter));
   padding: 0;
   list-style: none;
 }
@@ -239,7 +263,7 @@ function dismiss(id: string): void {
   flex: 1;
   min-width: 0;
   min-height: 56px;
-  padding: 10px 0 10px 16px;
+  padding: 10px 0 10px var(--cb-gutter);
   border: 0;
   background: none;
   font-family: inherit;
@@ -253,7 +277,13 @@ function dismiss(id: string): void {
 .waiting-row__job {
   color: var(--cb-text);
 }
+/* A long summary is clamped to two lines, as RunRow clamps it. */
 .waiting-row__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .waiting-row__detail {
@@ -269,26 +299,6 @@ function dismiss(id: string): void {
   gap: 10px;
   margin-bottom: 8px;
 }
-.activity__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.filter-chip {
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--cb-line);
-  border-radius: 999px;
-  background: var(--cb-surface);
-  color: var(--cb-text);
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-.filter-chip.is-on {
-  background: var(--cb-accent-tint);
-  border-color: var(--cb-accent);
-}
 .activity__job-filter {
   max-width: 20rem;
 }
@@ -298,6 +308,6 @@ function dismiss(id: string): void {
   padding: 12px 0;
 }
 .activity__section > div > :deep(.run-row) {
-  margin: 0 -16px;
+  margin: 0 calc(-1 * var(--cb-gutter));
 }
 </style>

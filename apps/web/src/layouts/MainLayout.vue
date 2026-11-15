@@ -369,7 +369,9 @@ watch(
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--cb-attention);
+  /* The attention colour darkened toward the text, so white 12 px text clears 4.5:1 in light mode
+     (about 5.5:1); in dark mode it lightens, under dark text. */
+  background: color-mix(in srgb, var(--cb-attention) 82%, var(--cb-text));
   color: var(--cb-on-accent);
   font-size: 12px;
   line-height: 1;

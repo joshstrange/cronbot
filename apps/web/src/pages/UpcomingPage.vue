@@ -10,6 +10,7 @@
             color="primary"
             icon="add"
             label="Add job"
+            class="cb-btn"
             :to="{ name: 'job-new' }"
             data-test="add-job"
           />
@@ -26,10 +27,14 @@
         </template>
       </PageHeader>
 
-      <div v-if="loadError" class="upcoming__error" role="alert" data-test="load-error">
-        <span>Couldn't load your jobs. {{ loadError }}</span>
-        <q-btn flat no-caps color="primary" label="Retry" @click="retry" />
-      </div>
+      <ErrorBanner
+        v-if="loadError"
+        message="Couldn't load your jobs."
+        :detail="loadError"
+        class="upcoming__error"
+        data-test="load-error"
+        @retry="retry"
+      />
 
       <div class="upcoming__filter">
         <q-input
@@ -39,6 +44,7 @@
           clearable
           placeholder="Filter jobs"
           aria-label="Filter jobs"
+          class="cb-field-44"
           data-test="job-filter"
         >
           <template #prepend><q-icon name="search" size="20px" /></template>
@@ -56,8 +62,8 @@
         <q-icon name="chevron_right" size="20px" class="waiting-banner__chevron" />
       </router-link>
 
-      <!-- First load: the shape of the list, never a blank pane. -->
-      <div v-if="!loaded" class="upcoming__skeleton" aria-label="Loading jobs">
+      <!-- First load: the shape of the list, never a blank pane (and never under an error). -->
+      <div v-if="!loaded && !loadError" class="upcoming__skeleton" aria-label="Loading jobs">
         <div v-for="i in 4" :key="i" class="upcoming__skeleton-row">
           <q-skeleton type="text" width="4rem" />
           <div class="upcoming__skeleton-main">
@@ -67,20 +73,34 @@
         </div>
       </div>
 
-      <EmptyState
-        v-else-if="jobs.jobs.length === 0"
-        icon="event_available"
-        text="Nothing scheduled yet."
-      >
-        <q-btn flat no-caps color="primary" label="Add a job" :to="{ name: 'job-new' }" />
-      </EmptyState>
-
-      <EmptyState v-else-if="!anyShown" icon="search_off" :text="`No jobs match “${query}”.`" />
+      <!-- An empty list only says so when the load worked: under an error it would mislead. -->
+      <template v-else-if="loaded && !loadError">
+        <EmptyState
+          v-if="jobs.jobs.length === 0"
+          icon="event_available"
+          text="Nothing scheduled yet."
+        >
+          <q-btn
+            flat
+            no-caps
+            color="primary"
+            label="Add a job"
+            class="cb-btn"
+            :to="{ name: 'job-new' }"
+          />
+        </EmptyState>
+        <EmptyState
+          v-else-if="!anyShown"
+          icon="search_off"
+          :text="`No jobs match “${query}”.`"
+          data-test="no-match"
+        />
+      </template>
 
       <template v-for="name in DAY_GROUPS" :key="name">
         <section v-if="groups[name].length" class="day-group" :data-group="name">
           <h2 class="day-group__header cb-section">{{ name }}</h2>
-          <JobRow v-for="job in groups[name]" :key="job.id" v-bind="rowProps(job)" />
+          <JobRow v-for="job in groups[name]" :key="job.id" v-bind="rowProps(job, name)" />
         </section>
       </template>
 
@@ -94,7 +114,7 @@
           <button
             type="button"
             class="day-group__toggle"
-            :aria-expanded="showUnscheduled"
+            :aria-expanded="unscheduledOpen"
             aria-controls="upcoming-unscheduled"
             data-test="not-scheduled-toggle"
             @click="showUnscheduled = !showUnscheduled"
@@ -104,12 +124,17 @@
               name="expand_more"
               size="20px"
               class="day-group__chevron"
-              :class="{ 'is-open': showUnscheduled }"
+              :class="{ 'is-open': unscheduledOpen }"
             />
           </button>
         </h2>
-        <div v-show="showUnscheduled" id="upcoming-unscheduled">
-          <JobRow v-for="job in groups['Not scheduled']" :key="job.id" v-bind="rowProps(job)" />
+        <!-- A filter searches here too: its matches show without opening the group. -->
+        <div v-show="unscheduledOpen" id="upcoming-unscheduled">
+          <JobRow
+            v-for="job in groups['Not scheduled']"
+            :key="job.id"
+            v-bind="rowProps(job, 'Not scheduled')"
+          />
         </div>
       </section>
     </template>
@@ -129,6 +154,7 @@ import { useRoute } from 'vue-router';
 import { api } from '../api';
 import JobRow from '../components/JobRow.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
+import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import MasterDetail from '../components/ui/MasterDetail.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import { usePolling } from '../composables/usePolling';
@@ -200,6 +226,8 @@ const groups = computed((): Record<JobGroup, Job[]> => {
 const anyShown = computed(() => Object.values(groups.value).some((g) => g.length > 0));
 
 const showUnscheduled = ref(false);
+/** Open when chosen, and while a filter is active so its matches there are not hidden. */
+const unscheduledOpen = computed(() => showUnscheduled.value || query.value !== '');
 
 // ── Waiting ────────────────────────────────────────────────────────────────
 
@@ -224,11 +252,25 @@ onMounted(() => {
   );
 });
 
-function rowProps(job: Job) {
+/**
+ * Under Today and Tomorrow the group heading names the day, so the time column does not repeat it
+ * (Today still names an overdue job's day). This week and Later name each row's day.
+ */
+const SHOW_DAY: Record<JobGroup, boolean | undefined> = {
+  Today: undefined,
+  Tomorrow: false,
+  'This week': true,
+  Later: true,
+  'Not scheduled': undefined,
+};
+
+function rowProps(job: Job, group: JobGroup) {
   return {
     job,
     now: now.value,
+    showDay: SHOW_DAY[group],
     lastOutcome: jobs.lastOutcome[job.id] ?? null,
+    lastLegacy: jobs.lastLegacy[job.id] ?? false,
     defaultAgent: defaultAgent.value,
     to: { name: 'job', params: { id: job.id } },
     active: wide.value && jobOpen.value && route.params.id === job.id,
@@ -245,25 +287,11 @@ function rowProps(job: Job) {
 }
 
 .upcoming__error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 12px 16px 0;
-  padding: 6px 6px 6px 14px;
-  border-radius: var(--cb-radius-control);
-  background: var(--cb-danger-tint);
-  color: var(--cb-text);
+  margin: 12px var(--cb-gutter) 0;
 }
 
 .upcoming__filter {
   padding: 12px 16px 4px;
-}
-/* A dense field is 40 px: one notch taller keeps it a 44 px target. */
-.upcoming__filter :deep(.q-field__control),
-.upcoming__filter :deep(.q-field__marginal) {
-  height: 44px;
-  min-height: 44px;
 }
 
 .waiting-banner {
@@ -360,8 +388,7 @@ function rowProps(job: Job) {
     padding-left: 24px;
     padding-right: 24px;
   }
-  .waiting-banner,
-  .upcoming__error {
+  .waiting-banner {
     margin-left: 24px;
     margin-right: 24px;
   }
