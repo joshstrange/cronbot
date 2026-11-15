@@ -228,6 +228,22 @@ describe('job form', () => {
     expect(shown).toEqual(NEXT.map((iso) => formatWhen(iso, now)));
   });
 
+  it("the preview shows the server's warning that a past first run runs at once", async () => {
+    const message = 'The first run is in the past, so it runs as soon as this is saved.';
+    mocked.previewJob.mockResolvedValue({
+      next: [NEXT[0] as string],
+      rephased: null,
+      warnings: [{ code: 'warning', message }],
+    });
+    const w = await mountForm('/jobs/new');
+    await typeText(w, 'check the deploy');
+    await chip(w, 'In 1 hour');
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="preview-warning"]').text()).toContain(message),
+    );
+    expect(w.findAll('[data-test="next-run"]')).toHaveLength(1);
+  });
+
   it('edit sends only changed fields', async () => {
     const w = await mountForm('/jobs/abc123/edit');
     expect(mocked.getJob).toHaveBeenCalledWith('abc123');

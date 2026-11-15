@@ -87,12 +87,27 @@ async function readEdit(c: Context): Promise<{ patch: EditJob; force: boolean }>
   return { patch, force: force === true };
 }
 
-/** A job's next few fire instants from now, as the calendar would list them. */
-function nextFires(job: Job, ctx: Ctx): string[] {
+/** Said when the dispatcher would fire a job at once because its first run has passed. */
+const PAST_FIRST_RUN: Warning = {
+  code: 'warning',
+  message: 'The first run is in the past, so it runs as soon as this is saved.',
+};
+
+/**
+ * What a preview shows: the job's next few fire instants, as the dispatcher
+ * will fire them. A first run at or before now (a past `at`) fires on the next
+ * tick, so it leads the list, with a warning; the runs after it are listed
+ * from now, as the calendar would list them.
+ */
+function preview(job: Job, ctx: Ctx, warnings: Warning[]): { next: string[]; warnings: Warning[] } {
   const now = ctx.clock();
-  return occurrences(job, now, now.plus({ years: 1000 }), now, PREVIEW_RUNS).map((o) =>
-    isoSeconds(o.at),
-  );
+  const first = job.status === 'pending' && job.deleted_at === null ? ctx.jobs.nextFire(job) : null;
+  const overdue = first !== null && first <= now;
+  const later = occurrences(job, now, now.plus({ years: 1000 }), now, PREVIEW_RUNS)
+    .map((o) => o.at)
+    .filter((at) => !overdue || at > first);
+  const next = (overdue ? [first, ...later] : later).slice(0, PREVIEW_RUNS).map(isoSeconds);
+  return { next, warnings: overdue ? [...warnings, PAST_FIRST_RUN] : warnings };
 }
 
 /** An ISO instant that states its offset, to the second; anything else is 400. */
@@ -166,7 +181,7 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
   // and GET, PATCH and DELETE of that path still reach it.
   app.post('/v1/jobs/preview', async (c) => {
     const { job, warnings } = ctx.jobs.previewCreate(await readCreate(c));
-    const body: PreviewResponse = { next: nextFires(job, ctx), rephased: null, warnings };
+    const body: PreviewResponse = { ...preview(job, ctx, warnings), rephased: null };
     return c.json(body);
   });
 
@@ -198,9 +213,8 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
       const { patch } = await readEdit(c);
       const res = ctx.jobs.previewEdit(ctx.jobs.get(param(c, 'ref')).id, patch);
       const body: PreviewResponse = {
-        next: nextFires(res.job, ctx),
+        ...preview(res.job, ctx, res.warnings),
         rephased: res.rephased,
-        warnings: res.warnings,
       };
       return c.json(body);
     },

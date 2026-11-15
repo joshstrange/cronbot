@@ -226,6 +226,100 @@ test('edit preview reports rephased and saves nothing', async () => {
   fails(await call(h, 'POST', '/v1/jobs/nope/preview', { text: 'x' }), 404);
 });
 
+const PAST_FIRST = {
+  code: 'warning',
+  message: 'The first run is in the past, so it runs as soon as this is saved.',
+};
+const pastFirst = (warnings: { code: string; message: string }[]) =>
+  warnings.filter((w) => w.message === PAST_FIRST.message);
+
+test('preview lists a first run in the past first, and warns that it runs at once', async () => {
+  const h = harness();
+  // START is 09:00 New York; 07:00 today has passed.
+  const once = ok(
+    await call(h, 'POST', '/v1/jobs/preview', {
+      text: 'once',
+      at: '2026-11-14 07:00',
+      tz: ZONE,
+      cwd: h.cwd,
+    }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(once.next, ['2026-11-14T07:00:00-05:00']);
+  assert.deepEqual(pastFirst(once.warnings), [PAST_FIRST]);
+
+  const series = ok(
+    await call(h, 'POST', '/v1/jobs/preview', {
+      text: 'daily',
+      at: '2026-11-14 07:00',
+      tz: ZONE,
+      every: '1d',
+      cwd: h.cwd,
+    }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(series.next, [
+    '2026-11-14T07:00:00-05:00',
+    '2026-11-15T07:00:00-05:00',
+    '2026-11-16T07:00:00-05:00',
+  ]);
+  assert.deepEqual(pastFirst(series.warnings), [PAST_FIRST]);
+
+  // Exactly now counts as past, and is listed once.
+  const atNow = ok(
+    await call(h, 'POST', '/v1/jobs/preview', {
+      text: 'now',
+      at: '2026-11-14 09:00',
+      tz: ZONE,
+      every: '1d',
+      cwd: h.cwd,
+    }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(atNow.next, [
+    '2026-11-14T09:00:00-05:00',
+    '2026-11-15T09:00:00-05:00',
+    '2026-11-16T09:00:00-05:00',
+  ]);
+  assert.deepEqual(pastFirst(atNow.warnings), [PAST_FIRST]);
+
+  // A future first run has no such warning.
+  const later = ok(
+    await call(h, 'POST', '/v1/jobs/preview', { text: 'later', in: '2h', cwd: h.cwd, tz: ZONE }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(pastFirst(later.warnings), []);
+});
+
+test('edit preview lists a first run moved into the past, and warns', async () => {
+  const h = harness();
+  const job = await daily(h);
+  const preview = ok(
+    await call(h, 'POST', `/v1/jobs/${job.id}/preview`, { at: '2026-11-14 08:00' }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(preview.next, [
+    '2026-11-14T08:00:00-05:00',
+    '2026-11-15T08:00:00-05:00',
+    '2026-11-16T08:00:00-05:00',
+  ]);
+  assert.deepEqual(pastFirst(preview.warnings), [PAST_FIRST]);
+
+  const oneOff = await make(h);
+  const moved = ok(
+    await call(h, 'POST', `/v1/jobs/${oneOff.id}/preview`, { at: '2026-11-13 18:00' }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(moved.next, ['2026-11-13T18:00:00-05:00']);
+  assert.deepEqual(pastFirst(moved.warnings), [PAST_FIRST]);
+
+  const text = ok(
+    await call(h, 'POST', `/v1/jobs/${oneOff.id}/preview`, { text: 'new words' }),
+    PreviewResponseSchema,
+  );
+  assert.deepEqual(pastFirst(text.warnings), []);
+});
+
 test('a job labelled preview is still shown by GET /v1/jobs/preview', async () => {
   const h = harness();
   const job = await make(h, { label: 'preview' });
