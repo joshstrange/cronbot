@@ -18,7 +18,9 @@ import {
 
 const NOW = DateTime.fromISO('2026-11-14T14:00:00Z', { setZone: true });
 
-function deps(over: Partial<DoctorDeps> & { platform?: Partial<Platform> } = {}): DoctorDeps {
+function deps(
+  over: Omit<Partial<DoctorDeps>, 'platform'> & { platform?: Partial<Platform> } = {},
+): DoctorDeps {
   const dir = mkdtempSync(join(testRoot, 'doctor-'));
   const file = join(dir, 'config.toml');
   writeFileSync(file, '');
@@ -47,7 +49,8 @@ function deps(over: Partial<DoctorDeps> & { platform?: Partial<Platform> } = {})
   };
 }
 
-const find = (checks: { name: string }[], name: string) => checks.find((c) => c.name === name);
+const find = <C extends { name: string }>(checks: C[], name: string): C | undefined =>
+  checks.find((c) => c.name === name);
 
 test('null db gives the database warn', () => {
   const checks = databaseChecks(deps({ db: null }));
