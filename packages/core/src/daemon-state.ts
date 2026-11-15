@@ -1,4 +1,5 @@
 import type { DateTime } from 'luxon';
+import { instant } from './time.js';
 import { all, type Db, exec, transaction } from './db.js';
 
 /** What the daemon records about itself, for doctor and the watchdog. */
@@ -16,7 +17,7 @@ export function setDaemonState(
   patch: Partial<Record<DaemonKey, string | null>>,
   now: DateTime,
 ): void {
-  const at = now.toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
+  const at = instant(now);
   transaction(db, () => {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;

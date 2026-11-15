@@ -7,7 +7,7 @@ import { matchRef, newRunId } from './ids.js';
 import { jobFromRow } from './job-rows.js';
 import type { Job } from './jobs.js';
 import { log } from './log.js';
-import { advance, naive, parseDuration, resolve } from './time.js';
+import { advance, instant, naive, parseDuration, resolve } from './time.js';
 
 /** `running` ends in one of the rest. `skipped`, `degraded` and `failed` are dispatch-level ends. */
 export type RunState =
@@ -124,10 +124,6 @@ export function isWaiting(run: Run): boolean {
     run.tab_closed_at === null &&
     (run.promoted_at !== null || run.state === 'needs_you')
   );
-}
-
-function instant(dt: DateTime): string {
-  return dt.toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
 }
 
 function instantOf(name: string, iso: string): string {

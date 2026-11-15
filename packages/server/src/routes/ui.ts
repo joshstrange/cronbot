@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono';
 import { SESSION_MAX_AGE_DAYS, type SessionStore } from '@cronbot/core';
 import type { LoginLinkResponse, RevokedResponse, UiSessionsResponse } from '@cronbot/protocol';
 import { LOGIN_PATH, SESSION_COOKIE } from '../auth.js';
-import { HttpError, MAX_BODY, param, route } from '../http.js';
+import { HttpError, param, route } from '../http.js';
 
 /** 400 days (34 560 000 s), the longest a browser keeps a cookie. */
 const SESSION_MAX_AGE_SECONDS = SESSION_MAX_AGE_DAYS * 24 * 60 * 60;
@@ -82,12 +82,43 @@ function sessionCookie(secret: string): string {
   return `${SESSION_COOKIE}=${secret}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
 }
 
-/** One field of an `application/x-www-form-urlencoded` body (any other body has none). */
-async function formField(c: Context, name: string): Promise<string | null> {
-  if (Number(c.req.header('Content-Length') ?? 0) > MAX_BODY) return null;
-  const text = await c.req.text();
-  if (Buffer.byteLength(text) > MAX_BODY) return null;
-  return new URLSearchParams(text).get(name);
+/** The most a login form body may be: it carries one code. */
+const LOGIN_BODY_MAX = 4096;
+
+/**
+ * The `code` of an `application/x-www-form-urlencoded` body. Any other
+ * Content-Type is 400. The stream is read with a cap of LOGIN_BODY_MAX bytes,
+ * whatever Content-Length says (or omits, as a chunked body does), and a
+ * longer body is 413 `too_large`.
+ */
+async function loginCode(c: Context): Promise<string | null> {
+  const type = (c.req.header('Content-Type') ?? '').split(';')[0]?.trim().toLowerCase();
+  if (type !== 'application/x-www-form-urlencoded') {
+    throw new HttpError(
+      400,
+      'bad_request',
+      'login takes an application/x-www-form-urlencoded body',
+    );
+  }
+  const tooLarge = new HttpError(413, 'too_large', `body exceeds ${LOGIN_BODY_MAX} bytes`);
+  if (Number(c.req.header('Content-Length') ?? 0) > LOGIN_BODY_MAX) throw tooLarge;
+  const stream = c.req.raw.body;
+  if (stream === null) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > LOGIN_BODY_MAX) throw tooLarge;
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString('utf8')).get('code');
 }
 
 function currentSessionId(c: Context): string | null {
@@ -128,7 +159,7 @@ export function uiRoutes(app: Hono, sessions: SessionStore): void {
   app.post(LOGIN_PATH, async (c) => {
     c.header('Cache-Control', 'no-store');
     c.header('Referrer-Policy', 'no-referrer');
-    const code = await formField(c, 'code');
+    const code = await loginCode(c);
     const redeemed = code ? sessions.redeem(code, sessionLabel(c.req.header('User-Agent'))) : null;
     if (redeemed === null) return c.html(BAD_LINK_PAGE, 400);
     c.header('Set-Cookie', sessionCookie(redeemed.secret));

@@ -1,6 +1,11 @@
 import { DateTime, IANAZone } from 'luxon';
 import { Invalid } from './errors.js';
 
+/** A UTC instant as `YYYY-MM-DDTHH:MM:SSZ`, so stored instants sort as text. */
+export function instant(dt: DateTime): string {
+  return dt.toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
+}
+
 export type DurKind = 'm' | 'h' | 'd' | 'w' | 'mo' | 'y';
 
 /** The hour a date-only `--at` (or `until`) means. */

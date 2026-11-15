@@ -22,7 +22,8 @@ import {
 import { herdr } from '@cronbot/herdr';
 import { getPlatform, setupPath } from '@cronbot/platform';
 import type { Env } from '../env.js';
-import { cliEntry, serviceOptions, shimPath } from './service.js';
+import { cliEntry, serviceOptions } from '../service-paths.js';
+import { shimPath } from './service.js';
 import type { Register } from './types.js';
 
 type Level = 'ok' | 'warn' | 'FAIL';
@@ -72,10 +73,12 @@ export const doctor: Register = (program, env) => {
 
       // Read-only: doctor looks at the store and never creates or migrates it.
       let db: Db | null = null;
+      let dbFailed = false;
       try {
         db = openDbReadOnly();
       } catch (e) {
         line('FAIL', 'database', message(e));
+        dbFailed = true;
       }
       try {
         const deps: DoctorDeps = {
@@ -87,7 +90,8 @@ export const doctor: Register = (program, env) => {
           now: DateTime.now(),
           serviceOptions: serviceOptions(),
         };
-        await group('database', line, () => databaseChecks(deps));
+        // An unopenable database is already one FAIL line; "no database yet" would contradict it.
+        if (!dbFailed) await group('database', line, () => databaseChecks(deps));
         await checkServer(env, cfg, line);
         await group('services installed', line, () => serviceChecks(deps));
         await group('daemon heartbeat', line, () => daemonChecks(deps));

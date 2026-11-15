@@ -259,6 +259,43 @@ test('POST /ui/login without Origin is 403', async () => {
   assert.equal((await submitLogin(h, code)).status, 302);
 });
 
+test("an oversized chunked login body is 413 and doesn't consume the code", async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  const enc = new TextEncoder();
+  const chunks = [`code=${code}&pad=`, 'x'.repeat(3000), 'y'.repeat(3000)];
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(enc.encode(chunk));
+      controller.close();
+    },
+  });
+  const res = await h.app.request(`${LOOPBACK}/ui/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: LOOPBACK },
+    body,
+    duplex: 'half',
+    redirect: 'manual',
+  } as RequestInit);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  await fails(res, 413, 'too_large');
+  assert.equal((await submitLogin(h, code)).status, 302);
+});
+
+test('a JSON login body is 400', async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  const res = await h.app.request(`${LOOPBACK}/ui/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: LOOPBACK },
+    body: JSON.stringify({ code }),
+    redirect: 'manual',
+  });
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  await fails(res, 400, 'bad_request');
+  assert.equal((await submitLogin(h, code)).status, 302);
+});
+
 test('POST /ui/login twice: second is 400', async () => {
   const h = harness();
   const code = await loginCode(h);

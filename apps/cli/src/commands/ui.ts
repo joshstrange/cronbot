@@ -50,7 +50,9 @@ export const ui: Register = (program, env) => {
         env.out(`\n${await QRCode.toString(url(qrHost), { type: 'terminal', small: true })}`);
       }
       if (opts.open) {
-        const loopback = hosts.find(isLoopback);
+        // A wildcard listener also answers on loopback.
+        const loopback =
+          hosts.find(isLoopback) ?? (hosts.some((h) => WILDCARDS.has(h)) ? '127.0.0.1' : undefined);
         if (loopback === undefined) env.err('cronbot: no loopback host in serve.hosts to open\n');
         else openInBrowser(url(loopback));
       }

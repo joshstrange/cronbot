@@ -1,4 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,4 +53,18 @@ export function useStubs(): Stubs {
         : [],
     setLive: (list) => writeFileSync(live, JSON.stringify(list)),
   };
+}
+
+/**
+ * Stand in for the service manager. Doctor asks `launchctl`/`systemctl`
+ * whether the daemon is loaded; these exit 0 from `<home>/bin`, which every
+ * CLI puts on its PATH, so no test asks the real one.
+ */
+export function useServiceStubs(home: string): void {
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const name of ['launchctl', 'systemctl']) {
+    writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(bin, name), 0o755);
+  }
 }

@@ -7,12 +7,11 @@ import {
   aliasPath,
   doubleQuote,
   linkState,
-  pinnedDirs,
   removeLegacyServices,
   runCommands,
-  serviceOptions,
   shimPath,
 } from './service.js';
+import { pinnedDirs, serviceOptions } from '../service-paths.js';
 import type { Register } from './types.js';
 
 function writeFile(path: string, contents: string, mode?: number): void {

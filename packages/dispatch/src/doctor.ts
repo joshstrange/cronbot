@@ -153,19 +153,22 @@ export function daemonChecks(d: DoctorDeps): Check[] {
     out.push(check('daemon heartbeat', 'warn', 'no tick recorded yet'));
   } else {
     const age = d.now.diff(startedAt, 'seconds').seconds;
+    // A tick stamped slightly ahead of this clock is "just now", never a negative age.
+    const when = age <= 0 ? 'just now' : relative(started, d.now);
     out.push(
       age <= HEARTBEAT_STALE_SECONDS
-        ? check('daemon heartbeat', 'ok', `last tick started ${relative(started, d.now)}`)
-        : check('daemon heartbeat', 'FAIL', `last tick started ${relative(started, d.now)}`),
+        ? check('daemon heartbeat', 'ok', `last tick started ${when}`)
+        : check('daemon heartbeat', 'FAIL', `last tick started ${when}`),
     );
   }
 
   const fired = state.watchdog_fired_at;
   const firedAt = fired === undefined ? null : DateTime.fromISO(fired, { setZone: true });
-  if (
+  if (fired !== undefined && firedAt !== null && !firedAt.isValid) {
+    out.push(check('watchdog', 'warn', `watchdog fired at an unreadable time: ${fired}`));
+  } else if (
     fired !== undefined &&
     firedAt !== null &&
-    firedAt.isValid &&
     d.now.diff(firedAt, 'hours').hours < WATCHDOG_RECENT_HOURS
   ) {
     out.push(

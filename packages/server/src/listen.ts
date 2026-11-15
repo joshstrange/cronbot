@@ -1,11 +1,10 @@
 import { createServer, type Server } from 'node:http';
-import { statSync } from 'node:fs';
 import { getRequestListener } from '@hono/node-server';
 import type { Hono } from 'hono';
-import { log as coreLog, paths } from '@cronbot/core';
+import { log as coreLog } from '@cronbot/core';
 import { type Ctx, drainInbox, errorText } from '@cronbot/dispatch';
 import { createApp } from './app.js';
-import { ensureToken } from './auth.js';
+import { checkedToken } from './auth.js';
 
 /** How often an address that does not exist yet is tried again. */
 export const BIND_RETRY_MS = 10_000;
@@ -185,23 +184,7 @@ export interface ServeOptions {
  * error exits 1, so a service manager and `cronbot doctor` see it.
  */
 export async function serve(ctx: Ctx, opts: ServeOptions = {}): Promise<Listening> {
-  const token = ensureToken();
-  // As claude-reminders' server did: a hand-edited short token is refused
-  // rather than served. ensureToken writes 64 hex chars.
-  if (token.length < 32) {
-    process.stderr.write(
-      `cronbot serve: the token in ${paths().token} is too short; ` +
-        'delete the file to have a new one made. Refusing to serve.\n',
-    );
-    process.exit(1);
-  }
-  try {
-    if (statSync(paths().token).mode & 0o077) {
-      process.stderr.write(`cronbot serve: warning: ${paths().token} should be mode 0600\n`);
-    }
-  } catch {
-    // Read a moment ago; a race here is not worth failing over.
-  }
+  const token = checkedToken('cronbot serve');
   const app = createApp(ctx, token);
   const log =
     opts.log ??

@@ -259,7 +259,7 @@ export class CronbotClient {
   ): Promise<z.output<S>> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const init: RequestInit = { method, headers };
-    if (this.#token === undefined) {
+    if (!this.#token) {
       // Cookie mode: the browser attaches the session cookie; the header is the CSRF guard.
       init.credentials = 'same-origin';
       headers[UI_HEADER] = '1';

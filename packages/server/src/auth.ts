@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -24,6 +24,34 @@ export function ensureToken(): string {
   const token = randomBytes(32).toString('hex');
   writeFileSync(file, `${token}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
+  return token;
+}
+
+/**
+ * `ensureToken()` for a process about to serve with it: a hand-edited token
+ * under 32 characters is refused (exit 1) rather than served, and a token
+ * file readable by others is warned about. Both messages go to stderr,
+ * starting with `prefix` (`cronbot serve`, `cronbot daemon`). `exit` is for tests.
+ */
+export function checkedToken(
+  prefix: string,
+  exit: (code: number) => never = (code) => process.exit(code),
+): string {
+  const token = ensureToken();
+  if (token.length < 32) {
+    process.stderr.write(
+      `${prefix}: the token in ${paths().token} is too short; ` +
+        'delete the file to have a new one made. Refusing to serve.\n',
+    );
+    exit(1);
+  }
+  try {
+    if (statSync(paths().token).mode & 0o077) {
+      process.stderr.write(`${prefix}: warning: ${paths().token} should be mode 0600\n`);
+    }
+  } catch {
+    // Read a moment ago; a race here is not worth failing over.
+  }
   return token;
 }
 

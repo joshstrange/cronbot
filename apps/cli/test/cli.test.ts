@@ -412,6 +412,18 @@ test('ui prints one link per host and a QR for the first non-loopback host', asy
   assert.match(r.stdout, /[█▀▄]/);
 });
 
+test('ui --open with no loopback host says so and launches nothing', async () => {
+  const r = await cli(['ui', '--open'], { env: uiEnv(['192.0.2.10']) });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /no loopback host in serve\.hosts to open/);
+});
+
+test('ui with only a loopback host prints no QR', async () => {
+  const r = await cli(['ui'], { env: uiEnv(['127.0.0.1']) });
+  assert.equal(r.code, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /[█▀▄]/);
+});
+
 test('ui skips 0.0.0.0 with a note and brackets IPv6', async () => {
   const r = await cli(['ui'], { env: uiEnv(['0.0.0.0', '::1', '2001:db8::1']) });
   assert.equal(r.code, 0, r.stderr);

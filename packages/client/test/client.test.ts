@@ -146,6 +146,14 @@ test('cookie mode sends credentials same-origin, X-Cronbot-UI and no Authorizati
   assert.equal(hdrs(seen[0])['Authorization'], undefined);
 });
 
+test('an empty-string token means cookie mode, not "Bearer "', async () => {
+  const { fetch, seen } = fake(() => json(200, { runs: [] }));
+  await new CronbotClient({ baseUrl: '', token: '', fetch }).listRuns();
+  assert.equal(hdrs(seen[0])['Authorization'], undefined);
+  assert.equal(hdrs(seen[0])['X-Cronbot-UI'], '1');
+  assert.equal(seen[0]?.init.credentials, 'same-origin');
+});
+
 test('bearer mode is unchanged', async () => {
   const { fetch, seen } = fake(() => json(200, { runs: [] }));
   await new CronbotClient({ baseUrl, token: 'tok', fetch }).listRuns();

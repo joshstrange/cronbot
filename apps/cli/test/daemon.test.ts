@@ -2,7 +2,7 @@ import { testConfigDir, testHome, testRoot } from '@cronbot/testkit/env';
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
 import { getDaemonState, loadConfig, openDb, openDbReadOnly, paths } from '@cronbot/core';
 import { type Ctx, makeCtx, tryLock } from '@cronbot/dispatch';
-import { type Stubs, useStubs } from '@cronbot/testkit';
+import { type Stubs, useServiceStubs, useStubs } from '@cronbot/testkit';
 import { runDaemon, type WorkerLike } from '../src/daemon/daemon.js';
 import { webDir } from '../src/daemon/web-dir.js';
 import {
@@ -58,14 +58,7 @@ before(async () => {
     join(testConfigDir, 'config.toml'),
     `[serve]\nport = ${port}\n[agents.claude]\ncommand = "${AGENT_STUB}"\n[agents.codex]\ncommand = "${AGENT_STUB}"\n`,
   );
-  // Doctor asks the service manager whether the daemon is loaded. These stand
-  // in for it on the PATH every CLI widens (`~/bin`), so no test asks the real one.
-  const bin = join(testHome, 'bin');
-  mkdirSync(bin, { recursive: true });
-  for (const name of ['launchctl', 'systemctl']) {
-    writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n');
-    chmodSync(join(bin, name), 0o755);
-  }
+  useServiceStubs(testHome);
   ctx = makeCtx({ config: loadConfig(), db: openDb() });
 });
 
