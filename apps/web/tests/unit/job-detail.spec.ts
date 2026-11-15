@@ -1,0 +1,381 @@
+import { ApiError } from '@cronbot/client';
+import type { Job, Run, RunSummary } from '@cronbot/protocol';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia } from 'pinia';
+import { Notify, Quasar } from 'quasar';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { createApp, markRaw } from 'vue';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
+import App from '../../src/App.vue';
+import routes from '../../src/router/routes';
+
+const api = vi.hoisted(() => ({
+  listJobs: vi.fn(),
+  runsPage: vi.fn(),
+  options: vi.fn(),
+  getJob: vi.fn(),
+  jobRunsSummary: vi.fn(),
+  getRunDetail: vi.fn(),
+  fire: vi.fn(),
+  snoozeNext: vi.fn(),
+  done: vi.fn(),
+  removeJob: vi.fn(),
+}));
+vi.mock('../../src/api', () => ({ api }));
+
+const NEXT = '2026-11-16T14:00:00.000Z';
+/** A zone that is not the browser's, whatever zone the tests run in. */
+const OTHER_TZ =
+  Intl.DateTimeFormat().resolvedOptions().timeZone === 'Pacific/Chatham'
+    ? 'Asia/Kathmandu'
+    : 'Pacific/Chatham';
+
+function job(over: Partial<Job> = {}): Job {
+  return {
+    id: 'j1',
+    text: 'check the deploy',
+    context: null,
+    label: 'deploy check',
+    due: '2026-11-16T09:00:00',
+    tz: OTHER_TZ,
+    every: null,
+    until: null,
+    cwd: '/tmp/project',
+    workspace: 'Cronbot',
+    status: 'pending',
+    origin: { tool: 'cli' },
+    created_at: '2026-11-01T00:00:00.000Z',
+    claim: null,
+    deferrals: 0,
+    agent: null,
+    permission_mode: null,
+    retry_due: null,
+    deleted_at: null,
+    derived: {
+      next_fire_instant: NEXT,
+      next_fire_epoch_ms: Date.parse(NEXT),
+      cwd_exists: true,
+      cwd_trusted: true,
+    },
+    ...over,
+  };
+}
+
+function run(id: string, state: Run['state'], over: Partial<Run> = {}): Run {
+  return {
+    id,
+    job_id: 'j1',
+    agent: 'claude',
+    occurrence: '2026-11-14T09:00:00',
+    started_at: '2026-11-14T14:00:00.000Z',
+    ended_at: '2026-11-14T14:05:00.000Z',
+    state,
+    promoted_at: null,
+    reason: `reason ${id}`,
+    summary: null,
+    snooze_until: null,
+    session_id: null,
+    terminal: null,
+    agent_name: null,
+    tab_label: null,
+    brief_path: null,
+    legacy: false,
+    acknowledged_at: null,
+    tab_closed_at: null,
+    waiting: false,
+    ...over,
+  };
+}
+
+let notify: MockInstance<(typeof Notify)['create']>;
+let router: Router;
+const realWidth = window.innerWidth;
+
+function setup(opts: { job?: Job; runs?: Run[]; summary?: RunSummary; nextBefore?: string } = {}) {
+  const j = opts.job ?? job();
+  api.getJob.mockResolvedValue({ job: j, warnings: [] });
+  api.listJobs.mockResolvedValue({ jobs: [j], now: new Date().toISOString(), warnings: [] });
+  api.runsPage.mockImplementation((q: { job?: string; before?: string }) =>
+    Promise.resolve(
+      q.job && !q.before
+        ? { runs: opts.runs ?? [], next_before: opts.nextBefore ?? null }
+        : { runs: [], next_before: null },
+    ),
+  );
+  api.jobRunsSummary.mockResolvedValue(opts.summary ?? { counts: {}, last: [] });
+  api.options.mockResolvedValue({
+    defaults: { agent: 'claude' },
+    default_permission_mode: { claude: 'auto', codex: 'read-only' },
+  });
+}
+
+async function mountJob(): Promise<VueWrapper> {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  router = createRouter({ history: createMemoryHistory(), routes });
+  const pinia = createPinia();
+  pinia.use(() => ({ router: markRaw(router) }));
+  await router.push('/jobs/j1');
+  const w = mount(App, {
+    // Notify was installed in beforeEach; installing it again would replace the spy.
+    global: { plugins: [Quasar, pinia, router] },
+    attachTo: document.body,
+  });
+  await vi.waitFor(() => expect(w.find('.run-now').exists()).toBe(true));
+  await flushPromises();
+  return w;
+}
+
+/** Quasar teleports dialogs and menus to the body. */
+function bodyEl(selector: string): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>(selector);
+}
+
+async function clickBody(selector: string): Promise<void> {
+  await vi.waitFor(() => expect(bodyEl(selector)).not.toBeNull());
+  bodyEl(selector)!.click();
+  await flushPromises();
+}
+
+async function menuItem(w: VueWrapper, selector: string): Promise<void> {
+  await w.find('.more').trigger('click');
+  await clickBody(selector);
+}
+
+const messages = () => notify.mock.calls.map((c) => (c[0] as { message?: string }).message);
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  // Notify.create exists once the plugin is installed, as in the app.
+  createApp({}).use(Quasar, { plugins: { Notify } });
+  notify = vi.spyOn(Notify, 'create').mockImplementation(() => () => undefined);
+  api.fire.mockResolvedValue({ accepted: true, id: 'j1', warnings: [] });
+  api.snoozeNext.mockResolvedValue({ job: job(), warnings: [] });
+  api.done.mockResolvedValue({ job: job({ status: 'done' }), warnings: [] });
+  api.removeJob.mockResolvedValue({ removed: 'j1', label: 'deploy check', warnings: [] });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
+  document.body.innerHTML = '';
+});
+
+describe('Job detail', () => {
+  it('shows the meta', async () => {
+    setup({ job: job({ every: '1d', agent: 'codex', origin: { tool: 'mcp' } }) });
+    const w = await mountJob();
+    expect(w.find('[data-meta="Schedule"]').text()).toContain('every day');
+    expect(w.find('[data-meta="Agent"]').text()).toContain('codex · read-only');
+    expect(w.find('[data-meta="Folder"]').text()).toContain('/tmp/project');
+    expect(w.find('[data-meta="Workspace"]').text()).toContain('Cronbot');
+    expect(w.find('[data-meta="Created from"]').text()).toContain('mcp');
+    w.unmount();
+  });
+
+  it('Run now on a one-off confirms and sends consume true', async () => {
+    setup();
+    const w = await mountJob();
+    await w.find('.run-now').trigger('click');
+    await vi.waitFor(() =>
+      expect(bodyEl('.confirm-dialog')?.textContent).toContain('This replaces the scheduled run.'),
+    );
+    expect(api.fire).not.toHaveBeenCalled();
+    await clickBody('.confirm-ok');
+    await vi.waitFor(() => expect(api.fire).toHaveBeenCalledWith('j1', { consume: true }));
+    // The job and the list reload after the action.
+    await vi.waitFor(() => expect(api.getJob.mock.calls.length).toBeGreaterThanOrEqual(2));
+    w.unmount();
+  });
+
+  it('cancelling the Run now confirm sends nothing', async () => {
+    setup();
+    const w = await mountJob();
+    await w.find('.run-now').trigger('click');
+    await clickBody('.confirm-cancel');
+    expect(api.fire).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it('Run now on a repeating job sends consume false without a confirm', async () => {
+    setup({ job: job({ every: '1d' }) });
+    const w = await mountJob();
+    await w.find('.run-now').trigger('click');
+    await vi.waitFor(() => expect(api.fire).toHaveBeenCalledWith('j1', { consume: false }));
+    expect(bodyEl('.confirm-dialog')).toBeNull();
+    w.unmount();
+  });
+
+  it('Run quietly sends quiet true, consume false', async () => {
+    setup();
+    const w = await mountJob();
+    await menuItem(w, '.run-quietly');
+    await vi.waitFor(() =>
+      expect(api.fire).toHaveBeenCalledWith('j1', { quiet: true, consume: false }),
+    );
+    expect(bodyEl('.confirm-dialog')).toBeNull();
+    w.unmount();
+  });
+
+  it('a 409 from fire shows Already running', async () => {
+    setup();
+    api.fire.mockRejectedValue(new ApiError(409, 'claimed', 'j1 is being dispatched right now'));
+    const w = await mountJob();
+    await w.find('.run-now').trigger('click');
+    await clickBody('.confirm-ok');
+    await vi.waitFor(() => expect(messages()).toContain('Already running'));
+    expect(router.currentRoute.value.path).toBe('/jobs/j1');
+    expect(w.find('.run-now').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('snooze tomorrow 9am calls snoozeNext with the preset', async () => {
+    setup();
+    const w = await mountJob();
+    await w.find('.snooze').trigger('click');
+    await clickBody('[data-preset="tomorrow-9am"]');
+    await vi.waitFor(() =>
+      expect(api.snoozeNext).toHaveBeenCalledWith('j1', { preset: 'tomorrow-9am' }),
+    );
+    w.unmount();
+  });
+
+  it('a custom snooze sends at, not an instant', async () => {
+    setup();
+    const w = await mountJob();
+    await w.find('.snooze').trigger('click');
+    // The job's zone differs from the test's browser zone.
+    await vi.waitFor(() =>
+      expect(bodyEl('.snooze-dialog')?.textContent).toContain(`Times are in ${OTHER_TZ}`),
+    );
+    await clickBody('[data-preset="custom"]');
+    await vi.waitFor(() => expect(bodyEl('.snooze-dialog input[type="date"]')).not.toBeNull());
+    const date = bodyEl('.snooze-dialog input[type="date"]') as HTMLInputElement;
+    const time = bodyEl('.snooze-dialog input[type="time"]') as HTMLInputElement;
+    date.value = '2026-11-20';
+    date.dispatchEvent(new Event('input'));
+    time.value = '07:30';
+    time.dispatchEvent(new Event('input'));
+    await flushPromises();
+    await clickBody('.custom-snooze');
+    await vi.waitFor(() =>
+      expect(api.snoozeNext).toHaveBeenCalledWith('j1', { at: '2026-11-20T07:30' }),
+    );
+    w.unmount();
+  });
+
+  it('a snooze warning is shown', async () => {
+    setup({ job: job({ every: '1d' }) });
+    api.snoozeNext.mockResolvedValue({
+      job: job({ every: '1d' }),
+      warnings: [{ code: 'runs_first', message: '6 runs of the series come first' }],
+    });
+    const w = await mountJob();
+    await w.find('.snooze').trigger('click');
+    await clickBody('[data-preset="in-1w"]');
+    await vi.waitFor(() => expect(messages()).toContain('6 runs of the series come first'));
+    w.unmount();
+  });
+
+  it('Mark done asks first', async () => {
+    setup();
+    const w = await mountJob();
+    await menuItem(w, '.mark-done');
+    expect(api.done).not.toHaveBeenCalled();
+    await clickBody('.confirm-ok');
+    await vi.waitFor(() => expect(api.done).toHaveBeenCalledWith('j1'));
+    w.unmount();
+  });
+
+  it('Delete asks first', async () => {
+    setup();
+    const w = await mountJob();
+    await menuItem(w, '.delete');
+    await vi.waitFor(() => expect(bodyEl('.confirm-dialog')?.textContent).toContain('Delete'));
+    expect(api.removeJob).not.toHaveBeenCalled();
+    await clickBody('.confirm-ok');
+    await vi.waitFor(() => expect(api.removeJob).toHaveBeenCalledWith('j1'));
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('upcoming'));
+    w.unmount();
+  });
+
+  it('needs_you runs list under Needed you and quiet runs fold after the first', async () => {
+    setup({
+      runs: [
+        run('q3', 'nothing'),
+        run('n2', 'needs_you'),
+        run('q2', 'nothing'),
+        run('x1', 'no_report'),
+        run('q1', 'nothing'),
+        run('f1', 'failed'),
+      ],
+      summary: {
+        counts: { nothing: 5, needs_you: 1, no_report: 1, failed: 1 },
+        last: ['nothing', 'needs_you', 'nothing', 'no_report', 'nothing', 'failed'],
+      },
+      nextBefore: 'f1',
+    });
+    const w = await mountJob();
+    expect(w.findAll('.history-strip .cell')).toHaveLength(6);
+
+    const needed = w.find('[data-history="needed-you"]');
+    expect(needed.text()).toContain('Needed you');
+    expect(needed.findAll('[data-run]').map((r) => r.attributes('data-run'))).toEqual(['n2', 'x1']);
+
+    const quiet = w.find('[data-history="quiet"]');
+    expect(quiet.findAll('[data-run]').map((r) => r.attributes('data-run'))).toEqual(['q3']);
+    expect(quiet.text()).toContain('Show 4 more quiet runs');
+
+    expect(w.find('[data-history="other"]').text()).toContain('failed');
+
+    // Expanding shows the loaded ones and pages for the rest.
+    await w.find('.show-quiet').trigger('click');
+    await flushPromises();
+    expect(
+      w
+        .find('[data-history="quiet"]')
+        .findAll('[data-run]')
+        .map((r) => r.attributes('data-run')),
+    ).toEqual(['q3', 'q2', 'q1']);
+    await vi.waitFor(() =>
+      expect(api.runsPage).toHaveBeenCalledWith({ job: 'j1', before: 'f1', limit: 50 }),
+    );
+    w.unmount();
+  });
+
+  it('expanding a run shows resume_command with a copy button', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    setup({ runs: [run('n1', 'needs_you', { promoted_at: '2026-11-14T14:01:00.000Z' })] });
+    api.getRunDetail.mockResolvedValue({
+      run: run('n1', 'needs_you', {
+        summary: 'the deploy is stuck',
+        promoted_at: '2026-11-14T14:01:00.000Z',
+      }),
+      resume_command: 'claude --resume abc123',
+    });
+    const w = await mountJob();
+    await w.find('[data-run="n1"]').trigger('click');
+    await vi.waitFor(() =>
+      expect(w.find('.run-detail').text()).toContain('claude --resume abc123'),
+    );
+    expect(api.getRunDetail).toHaveBeenCalledWith('n1');
+    const detail = w.find('.run-detail').text();
+    expect(detail).toContain('reason n1');
+    expect(detail).toContain('the deploy is stuck');
+    expect(detail).toContain('Started');
+    expect(detail).toContain('Ended');
+    expect(detail).toContain('Promoted');
+    await w.find('[aria-label="Copy resume command"]').trigger('click');
+    expect(writeText).toHaveBeenCalledWith('claude --resume abc123');
+    w.unmount();
+  });
+});

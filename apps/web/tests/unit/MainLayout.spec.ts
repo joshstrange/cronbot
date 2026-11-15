@@ -1,9 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia } from 'pinia';
 import { Quasar } from 'quasar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import App from '../../src/App.vue';
 import routes from '../../src/router/routes';
+
+// The pages load data; this layout test leaves every request pending.
+vi.mock('../../src/api', () => ({
+  api: new Proxy({}, { get: () => () => new Promise(() => undefined) }),
+}));
 
 const realWidth = window.innerWidth;
 
@@ -11,7 +17,10 @@ async function mountAt(width: number, path: string) {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   const router = createRouter({ history: createMemoryHistory(), routes });
   await router.push(path);
-  const w = mount(App, { global: { plugins: [Quasar, router] }, attachTo: document.body });
+  const w = mount(App, {
+    global: { plugins: [Quasar, router, createPinia()] },
+    attachTo: document.body,
+  });
   // Quasar installs its Screen plugin once and then follows (debounced) resize events.
   window.dispatchEvent(new Event('resize'));
   await vi.waitFor(() => {
