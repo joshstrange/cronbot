@@ -264,6 +264,14 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
         throw new Forbidden(`${job.id} is awaiting approval; it cannot run until it is approved`);
       }
       if (consume) {
+        // A stale page's Run now on a one-off that has since run: consuming it
+        // again would run it twice.
+        if (job.status !== 'pending') {
+          throw new Claimed(
+            `${job.id} is not scheduled (it is ${job.status}), so there is nothing to run now. ` +
+              'Reload to see its latest run.',
+          );
+        }
         // A double-tapped Run now: the first fire holds the claim, so say so
         // here rather than start a second `fire` that fails where nobody sees it.
         ctx.jobs.clearStaleClaims();

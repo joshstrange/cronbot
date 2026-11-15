@@ -529,6 +529,30 @@ test('a second consuming fire on a claimed one-off is 409 claimed', async () => 
   assert.equal(h.spawned.length, 2);
 });
 
+test('a consuming fire on a job that is not pending is 409 claimed', async () => {
+  const h = harness();
+  const job = await make(h);
+  // A stale page's second Run now, after the first one finished the one-off.
+  for (const status of ['done', 'failed']) {
+    h.set('jobs', job.id, { status });
+    const e = fails(
+      await call(h, 'POST', `/v1/jobs/${job.id}/fire`, { consume: true }),
+      409,
+      'claimed',
+    );
+    assert.match(e.message, /not scheduled/);
+    assert.match(e.message, new RegExp(status));
+  }
+  assert.deepEqual(h.spawned, []);
+  // A test run of a finished job still goes ahead: it consumes nothing.
+  ok(
+    await call(h, 'POST', `/v1/jobs/${job.id}/fire`, { consume: false }),
+    AcceptedResponseSchema,
+    202,
+  );
+  assert.deepEqual(h.spawned, [`${BIN} fire ${job.id}`]);
+});
+
 // --- runs -----------------------------------------------------------------------
 
 test('runs?waiting=1 lists waiting runs and excludes legacy', async () => {
