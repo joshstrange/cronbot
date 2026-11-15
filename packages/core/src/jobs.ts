@@ -2,7 +2,7 @@ import { readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { DateTime } from 'luxon';
-import { occurrences, seriesLimit, seriesWall, stepSeries } from './calendar.js';
+import { nextSeriesWall, occurrences, seriesLimit, seriesWall, stepSeries } from './calendar.js';
 import { AGENTS, type AgentName, type Config, isAtLeastAsStrict } from './config.js';
 import { all, type Db, exec, first, transaction } from './db.js';
 import { Claimed, Invalid } from './errors.js';
@@ -378,9 +378,11 @@ export class JobStore {
       ) {
         job.retry_due = wall;
       } else {
-        const stepped = naive(stepSeries(job, seriesWall(job.due)));
+        // The run after the skipped one, as the dispatcher would arm it.
+        const next = nextSeriesWall(job, seriesWall(job.due));
+        const stepped = next === null ? null : naive(next);
         const end = seriesLimit(job, now);
-        if (end !== null && resolve(stepped, job.tz) > end) {
+        if (stepped === null || (end !== null && resolve(stepped, job.tz) > end)) {
           job.due = wall;
           job.retry_due = null;
         } else {

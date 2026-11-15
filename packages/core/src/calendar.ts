@@ -40,6 +40,23 @@ export function stepSeries(job: Job, dt: DateTime): DateTime {
 }
 
 /**
+ * The series' next wall clock after `wall`: `every` steps until it resolves to
+ * an instant strictly after `wall`'s. A step can resolve to an instant already
+ * fired: wall 02:30 in a spring-forward gap reads as 03:30, and so does the
+ * next hourly step, wall 03:30. The dispatcher fires that instant once, so the
+ * series skips the repeat. Null when no step gets past it within MAX_STEPS.
+ */
+export function nextSeriesWall(job: Job, wall: DateTime): DateTime | null {
+  const prev = resolve(naive(wall), job.tz);
+  let next = wall;
+  for (let i = 0; i < MAX_STEPS; i++) {
+    next = stepSeries(job, next);
+    if (resolve(naive(next), job.tz) > prev) return next;
+  }
+  return null;
+}
+
+/**
  * A pending job's fire instants in the half-open range [from, to), soonest
  * first (a retry before a series run at the same instant), at most `limit`.
  * The series walks from its current due exactly as the dispatcher advances it:
@@ -64,12 +81,13 @@ export function occurrences(
     add(resolve(job.due, job.tz), 'once');
   } else {
     const end = seriesLimit(job, now);
-    let wall = seriesWall(job.due);
+    let wall: DateTime | null = seriesWall(job.due);
     let at = resolve(job.due, job.tz);
     for (let i = 0; at < to && out.length <= limit && i < MAX_STEPS; i++) {
       if (i > 0 && end !== null && at > end) break;
       add(at, 'repeat');
-      wall = stepSeries(job, wall);
+      wall = nextSeriesWall(job, wall);
+      if (wall === null) break;
       at = resolve(naive(wall), job.tz);
     }
   }

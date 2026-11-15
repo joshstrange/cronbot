@@ -82,6 +82,37 @@ test('a dispatched series keeps its wall time across a DST gap', () => {
   assert.equal(current.due, '2027-03-15T02:30:00');
 });
 
+/** The series' dues the dispatcher produces, firing each one on time, starting at `job`. */
+function dispatchedDues(h: ReturnType<typeof harness>, job: Job, count: number) {
+  const dues = [iso(resolve(job.due, job.tz))];
+  let current = job;
+  for (let i = 0; i < count; i++) {
+    const fired = resolve(current.due, current.tz);
+    current = h.store.finalizeDispatch(job.id, 'running', fired).job as Job;
+    assert.equal(current.status, 'pending');
+    dues.push(iso(resolve(current.due, current.tz)));
+  }
+  return dues;
+}
+
+test('an hourly series across spring-forward has no duplicate and matches the dispatcher', () => {
+  const h = harness();
+  const job = h.add({ at: '2027-03-14 00:30', every: '1h' });
+  // Wall 02:30 is in the gap and reads as 03:30, so wall 03:30 is the same
+  // instant again: the series fires there once.
+  const occ = shape(job, at('2027-03-14T00:00'), at('2027-03-14T05:00'), h.clock.now);
+  assert.deepEqual(occ, [
+    ['2027-03-14T00:30:00-05:00', 'repeat'],
+    ['2027-03-14T01:30:00-05:00', 'repeat'],
+    ['2027-03-14T03:30:00-04:00', 'repeat'],
+    ['2027-03-14T04:30:00-04:00', 'repeat'],
+  ]);
+  assert.deepEqual(
+    occ.map(([when]) => when),
+    dispatchedDues(h, job, 3),
+  );
+});
+
 test('the first occurrence equals JobStore.nextFire', () => {
   const h = harness();
   const series = h.add({ every: '1d' });

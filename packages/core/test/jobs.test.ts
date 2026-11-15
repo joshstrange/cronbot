@@ -981,6 +981,22 @@ test('snoozeOccurrence when the skipped run was the last before until runs once 
   assert.equal(fired?.status, 'done');
 });
 
+test('snoozeOccurrence of a run in a spring-forward gap skips to the next distinct run', () => {
+  const h = harness();
+  const job = h.add('hourly', { in: undefined, at: '2027-03-14 01:30', every: '1h' });
+  const fired = DateTime.fromISO('2027-03-14T01:30:00', { zone: ZONE });
+  h.clock.now = fired;
+  const armed = h.store.finalizeDispatch(job.id, 'running', fired).job as Job;
+  // The series is on wall 02:30, which reads as 03:30, and so does wall 03:30:
+  // skipping the 03:30 run must land the series on 04:30, not on 03:30 again.
+  assert.equal(armed.due, '2027-03-14T02:30:00');
+  const until = DateTime.fromISO('2027-03-14T03:45:00', { zone: ZONE });
+  const { job: snoozed, warnings } = h.store.snoozeOccurrence(job.id, until);
+  assert.equal(snoozed.due, '2027-03-14T04:30:00');
+  assert.equal(snoozed.retry_due, '2027-03-14T03:45:00');
+  assert.deepEqual(warnings, []);
+});
+
 test('snoozeOccurrence refuses done, past times and claimed jobs', () => {
   const h = harness();
   const soon = h.clock.now.plus({ hours: 2 });
