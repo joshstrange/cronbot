@@ -854,8 +854,10 @@ function leave(): void {
   gap: 16px;
 }
 
-/* Cancel and Save stay in reach at the bottom of the page area, above the phone's bottom bar
-   (which already pads for the safe area). */
+/* Cancel and Save stay in reach at the bottom of the page area. The footer takes no
+   env(safe-area-inset-bottom) of its own: on phones the shell's bottom bar is always below the
+   page area (MainLayout: `v-if="!wide"`, grid rows `minmax(0, 1fr) auto`) and already pads for
+   the safe area, so padding here would double it. A job-form test guards that layout. */
 .form-footer {
   position: sticky;
   bottom: 0;

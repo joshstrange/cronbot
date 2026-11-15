@@ -6,6 +6,7 @@ import { Notify, QInput, QLayout, QPageContainer, QSelect, Quasar } from 'quasar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, markRaw } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
+import App from '../../src/App.vue';
 import { api } from '../../src/api';
 import { formatDay, formatTime } from '../../src/format';
 import JobFormPage from '../../src/pages/JobFormPage.vue';
@@ -19,6 +20,9 @@ vi.mock('../../src/api', () => ({
     previewEdit: vi.fn(),
     createJob: vi.fn(),
     editJob: vi.fn(),
+    // The shell's polls, for the test that mounts the whole app.
+    doctor: vi.fn(),
+    runsPage: vi.fn(),
   },
 }));
 
@@ -421,5 +425,42 @@ describe('job form', () => {
       ),
     );
     expect(advancedShown(w)).toBe(true);
+  });
+
+  // The footer has no safe-area padding of its own: on phones the shell's bottom bar is always
+  // below the page area and pads for env(safe-area-inset-bottom). If the bottom bar ever leaves
+  // the form's routes, the footer needs that padding instead.
+  it('on phones the footer sits in the page area, above the bottom bar', async () => {
+    const realWidth = window.innerWidth;
+    mocked.doctor.mockReturnValue(new Promise(() => undefined));
+    mocked.runsPage.mockReturnValue(new Promise(() => undefined));
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      for (const path of ['/jobs/new', '/jobs/abc123/edit']) {
+        router = createRouter({ history: createMemoryHistory(), routes });
+        const pinia = createPinia();
+        pinia.use(() => ({ router: markRaw(router) }));
+        await router.push(path);
+        const w = mount(App, {
+          global: { plugins: [[Quasar, { plugins: { Notify } }], pinia, router] },
+          attachTo: document.body,
+        });
+        // Quasar's Screen plugin follows (debounced) resize events.
+        window.dispatchEvent(new Event('resize'));
+        await vi.waitFor(() => {
+          expect(w.find('[data-test="bottom-bar"]').exists()).toBe(true);
+          expect(w.find('[data-test="form-footer"]').exists()).toBe(true);
+        });
+        const main = w.find('[data-scroll-root]').element;
+        const footer = w.find('[data-test="form-footer"]').element;
+        const bar = w.find('[data-test="bottom-bar"]').element;
+        expect(main.contains(footer)).toBe(true);
+        expect(main.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        w.unmount();
+      }
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
+      document.body.innerHTML = '';
+    }
   });
 });
