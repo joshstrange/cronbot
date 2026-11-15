@@ -40,3 +40,5 @@ jobs:
             if (internal.length) throw new Error(`runtime dependency on ${internal.join(", ")}`);
             console.log(`ok: ${files.length} files`);
           '
+      - name: Run the publish bundle
+        run: bash scripts/ci-bundle-check.sh
