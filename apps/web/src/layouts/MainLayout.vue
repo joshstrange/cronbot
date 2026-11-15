@@ -129,16 +129,28 @@ usePolling(() => activity.loadWaiting(), undefined, { onError: onShellError });
 
 const doctor = ref<DoctorResponse | null>(null);
 const checkedAt = ref(Date.now());
+/** The last doctor call failed other than with a 401: the last answer says nothing about now. */
+const unreachable = ref(false);
 usePolling(
   async () => {
-    doctor.value = await api.doctor();
-    checkedAt.value = Date.now();
+    try {
+      doctor.value = await api.doctor();
+      checkedAt.value = Date.now();
+      unreachable.value = false;
+    } catch (e) {
+      // A 401 goes to sign-in; anything else means the daemon is not answering.
+      if (!(e instanceof ApiError && e.status === 401)) unreachable.value = true;
+      throw e;
+    }
   },
   DOCTOR_INTERVAL_MS,
   { onError: onShellError },
 );
 
 const daemon = computed(() => {
+  if (unreachable.value) {
+    return { word: 'Not ticking', detail: 'Cannot reach the daemon', stale: true, token: 'danger' };
+  }
   const d = doctor.value?.daemon;
   if (!d) return { word: 'Checking the daemon', detail: null, stale: false, token: 'neutral' };
   const ticks = [d.tick_started_at, d.tick_finished_at].filter((t): t is string => !!t);

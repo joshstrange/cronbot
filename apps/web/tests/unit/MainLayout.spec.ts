@@ -201,4 +201,39 @@ describe('MainLayout', () => {
     );
     w.unmount();
   });
+
+  it('says the daemon is not ticking when it cannot be reached', async () => {
+    handlers.doctor = () => Promise.reject(new Error('Failed to fetch'));
+    const w = await mountAt(1280, '/calendar');
+    const status = () => w.find('[data-test="daemon-status"]');
+    await vi.waitFor(() => expect(status().text()).toContain('Not ticking'));
+    expect(status().text()).toContain('Cannot reach the daemon');
+    expect(status().classes()).toContain('is-stale');
+    w.unmount();
+  });
+
+  it('stops saying ticking once the daemon stops answering, and recovers', async () => {
+    const aMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    let reachable = true;
+    handlers.doctor = () =>
+      reachable
+        ? Promise.resolve(doctorAt(aMinuteAgo))
+        : Promise.reject(new Error('Failed to fetch'));
+    const w = await mountAt(1280, '/calendar');
+    const status = () => w.find('[data-test="daemon-status"]');
+    await vi.waitFor(() => expect(status().text()).toContain('Ticking'));
+    expect(status().text()).not.toContain('Not ticking');
+
+    // The shell's polls also run when the window gains focus.
+    reachable = false;
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(status().text()).toContain('Not ticking'));
+    expect(status().classes()).toContain('is-stale');
+
+    reachable = true;
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(status().text()).not.toContain('Not ticking'));
+    expect(status().text()).toContain('Ticking');
+    w.unmount();
+  });
 });
