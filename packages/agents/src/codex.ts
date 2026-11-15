@@ -127,6 +127,25 @@ export function tomlString(s: string): string {
   return JSON.stringify(s.toWellFormed()).replaceAll('\u007f', '\\u007F');
 }
 
+/** A TOML key: bare when it can be, else a quoted key. */
+function tomlKey(k: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(k) ? k : tomlString(k);
+}
+
+/**
+ * `-c shell_environment_policy.set.<NAME>=<value>` for each variable cronbot
+ * puts in the agent's env prefix. Codex filters the environment of the shell
+ * commands it runs by the user's `shell_environment_policy` (`inherit =
+ * "core"` drops every CRONBOT_*), but `set` entries are always added.
+ */
+function envOverrides(runId: string, env: Record<string, string> | undefined): string[] {
+  const vars = { CRONBOT_RUN: runId, ...env };
+  return Object.entries(vars).flatMap(([k, v]) => [
+    '-c',
+    `shell_environment_policy.set.${tomlKey(k)}=${tomlString(v)}`,
+  ]);
+}
+
 function tomlArray(items: string[]): string {
   return `[${items.map(tomlString).join(', ')}]`;
 }
@@ -187,6 +206,7 @@ export function codexAdapter(config: Config): AgentAdapter {
           `developer_instructions=${tomlString(o.systemPrompt)}`,
           '-c',
           `notify=${tomlArray(notify)}`,
+          ...envOverrides(o.runId, o.env),
           o.prompt,
         ],
         sessionId: null,

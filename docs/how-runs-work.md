@@ -141,6 +141,9 @@ Three limits worth knowing, all specific to Codex:
   `notify` stop signal (or the backstop) as one that did not report. A job that
   should be able to stay quiet needs `ask` or a looser mode. `bypass` has no
   sandbox and reports over HTTP.
+- **Codex filters the environment its shell commands see.** cronbot sets its
+  variables (`CRONBOT_RUN`, `CRONBOT_STATE_DIR`, ...) through
+  `shell_environment_policy.set`, so your own `inherit` setting doesn't hide them.
 
 ## Manual firing and recurrence
 

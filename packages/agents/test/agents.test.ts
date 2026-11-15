@@ -413,7 +413,46 @@ describe('codex launch', () => {
     assert.equal(argv[10], '-c');
     assert.match(argv[11]!, /^notify=/);
     assert.equal(argv.at(-1), o.prompt);
-    assert.equal(argv.length, 13);
+    // The CRONBOT_RUN shell_environment_policy.set override follows notify.
+    assert.equal(argv[12], '-c');
+    assert.equal(argv.length, 15);
+  });
+
+  test('codex launch passes every CRONBOT_* env var via -c shell_environment_policy.set.<NAME>', () => {
+    const env = { CRONBOT_STATE_DIR: '/state/dir', CRONBOT_CONFIG_DIR: '/config/dir' };
+    const { argv } = getAdapter('codex', config()).launch(
+      launchOpts({ permissionMode: 'ask', env }),
+    );
+    const cs = valuesOf(argv, '-c');
+    assert.ok(cs.includes(`shell_environment_policy.set.CRONBOT_RUN="${RUN}"`));
+    assert.ok(cs.includes('shell_environment_policy.set.CRONBOT_STATE_DIR="/state/dir"'));
+    assert.ok(cs.includes('shell_environment_policy.set.CRONBOT_CONFIG_DIR="/config/dir"'));
+    // The /usr/bin/env prefix stays.
+    assert.deepEqual(argv.slice(0, 4), [
+      '/usr/bin/env',
+      `CRONBOT_RUN=${RUN}`,
+      'CRONBOT_STATE_DIR=/state/dir',
+      'CRONBOT_CONFIG_DIR=/config/dir',
+    ]);
+  });
+
+  test('codex env values are TOML-escaped', () => {
+    const weird = '/tmp/a b/"q"\\back';
+    const { argv } = getAdapter('codex', config()).launch(
+      launchOpts({ permissionMode: 'ask', env: { CRONBOT_STATE_DIR: weird } }),
+    );
+    const kv = valuesOf(argv, '-c').find((v) =>
+      v.startsWith('shell_environment_policy.set.CRONBOT_STATE_DIR='),
+    )!;
+    assert.equal(parseToml(`v = ${kv.slice(kv.indexOf('=') + 1)}`).v, weird);
+  });
+
+  test('claude launch unchanged', () => {
+    const { argv } = getAdapter('claude', config()).launch(
+      launchOpts({ permissionMode: 'auto', env: { CRONBOT_STATE_DIR: '/s' } }),
+    );
+    assert.ok(!argv.some((a) => a.includes('shell_environment_policy')));
+    assert.ok(!argv.includes('-c'));
   });
 
   test('the system prompt is a developer_instructions override, verbatim', () => {
