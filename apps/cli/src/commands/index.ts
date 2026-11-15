@@ -15,6 +15,7 @@ import { serve } from './serve.js';
 import { show } from './show.js';
 import { snooze } from './snooze.js';
 import { tick } from './tick.js';
+import { ui } from './ui.js';
 import { uninstall } from './uninstall.js';
 import type { Register } from './types.js';
 
@@ -38,4 +39,5 @@ export const commands: Register[] = [
   doctor,
   importCmd,
   daemon,
+  ui,
 ];

@@ -380,3 +380,71 @@ test('fire runs the dispatcher in-process and tick dry-runs', async () => {
   const t = await cli(['tick', '--dry-run']);
   assert.equal(t.code, 0, t.stderr);
 });
+
+/** A CLI env whose config lists `hosts`, on the test server's port. */
+function uiEnv(hosts: string[]): Record<string, string> {
+  const dir = mkdtempSync(join(testHome, 'ui-config-'));
+  const list = hosts.map((h) => `"${h}"`).join(', ');
+  writeFileSync(
+    join(dir, 'config.toml'),
+    `[serve]\nport = ${ctx.config.serve.port}\nhosts = [${list}]\n`,
+  );
+  return { CRONBOT_CONFIG_DIR: dir };
+}
+
+function codeIn(out: string): string {
+  const m = /\/ui\/login\?code=([\w-]+)/.exec(out);
+  assert.ok(m, out);
+  return m[1] as string;
+}
+
+test('ui prints one link per host and a QR for the first non-loopback host', async () => {
+  const r = await cli(['ui'], { env: uiEnv(['127.0.0.1', '192.0.2.10']) });
+  assert.equal(r.code, 0, r.stderr);
+  const port = ctx.config.serve.port;
+  assert.match(
+    r.stdout,
+    /^Open one of these on the device to sign in \(one use, valid 10 minutes\):\n/,
+  );
+  const code = codeIn(r.stdout);
+  assert.ok(r.stdout.includes(`http://127.0.0.1:${port}/ui/login?code=${code}`));
+  assert.ok(r.stdout.includes(`http://192.0.2.10:${port}/ui/login?code=${code}`));
+  assert.match(r.stdout, /[█▀▄]/);
+});
+
+test('ui skips 0.0.0.0 with a note and brackets IPv6', async () => {
+  const r = await cli(['ui'], { env: uiEnv(['0.0.0.0', '::1', '2001:db8::1']) });
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(r.stdout.includes("(listening on all interfaces: use this computer's address)"));
+  assert.ok(!r.stdout.includes('http://0.0.0.0'));
+  assert.match(r.stdout, /http:\/\/\[::1\]:\d+\/ui\/login\?code=/);
+  assert.match(r.stdout, /http:\/\/\[2001:db8::1\]:\d+\/ui\/login\?code=/);
+});
+
+test('the printed code signs in once', async () => {
+  const r = await cli(['ui'], { env: uiEnv(['127.0.0.1']) });
+  const code = codeIn(r.stdout);
+  const base = `http://127.0.0.1:${ctx.config.serve.port}`;
+  const page = await fetch(`${base}/ui/login?code=${code}`);
+  assert.equal(page.status, 200);
+  const post = (): Promise<Response> =>
+    fetch(`${base}/ui/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code }),
+    });
+  const first = await post();
+  assert.equal(first.status, 302);
+  assert.match(first.headers.get('set-cookie') ?? '', /^cronbot_session=/);
+  assert.equal((await post()).status, 400);
+});
+
+test('ui --revoke-all reports the count', async () => {
+  const r = await cli(['ui', '--revoke-all'], { env: uiEnv(['127.0.0.1']) });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^revoked \d+ sign-ins\n$/);
+  assert.ok(!r.stdout.includes('code='));
+  const again = await cli(['ui', '--revoke-all'], { env: uiEnv(['127.0.0.1']) });
+  assert.equal(again.stdout, 'revoked 0 sign-ins\n');
+});
