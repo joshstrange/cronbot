@@ -62,7 +62,13 @@ as the HTTP route does (closing or showing the terminal), then deletes the file.
 A file that is not a valid report, or whose run does not exist, moves to
 `inbox/failed/` with a `.error.txt` beside it saying why; it is never retried
 and never silently dropped. Each file is claimed by a rename before it is
-applied, so concurrent drains apply it once.
+applied, so concurrent drains apply it once. A claim still there after 10
+minutes (its drain died, or got stuck) is taken over by the next drain.
+
+The turn-end signal (`report --if-unreported`) can reach the server over HTTP
+while the agent's own report is still waiting in the mailbox. The server drains
+the mailbox before it applies that signal, so a mailed `nothing` still closes
+the run quietly instead of the signal showing it.
 
 The mailbox carries only run reports, and a report acts only on its own run, so
 it cannot be used to get round the rule that an agent may not move its own job.

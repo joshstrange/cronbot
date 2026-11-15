@@ -28,7 +28,14 @@ import type { Ctx } from './ctx.js';
 import { errorText } from './promote.js';
 import { handleReport } from './report.js';
 
-/** A claim this old, whose drain is gone, is taken over by the next drain. */
+/**
+ * A claim this old is taken over by the next drain, whether or not the process
+ * that took it is still alive (a drain records a report within moments of
+ * claiming it, and keeps the claim only while its effects run). Taking over a
+ * claim whose report was already recorded applies it again, which is
+ * harmless: an ended run is not killed twice, a promotion already done or
+ * under way is not repeated, and a snooze is only re-timed from the repeat.
+ */
 export const INBOX_RECLAIM_MS = 10 * 60 * 1000;
 
 /** Where mail that can never be applied goes, each with a `.error.txt` saying why. */
@@ -104,17 +111,8 @@ export function parseMail(text: string): { mail: Mail } | { error: string } {
 }
 
 const MAIL = /\.json$/;
-const CLAIM = /^(.+\.json)\.processing-(\d+)$/;
+const CLAIM = /^(.+\.json)\.processing-\d+$/;
 const STAMP = /-(\d+)-[0-9a-f]{6}\.json$/;
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 interface Entry {
   /** The mail's own name, `<runId>-<epochMs>-<hex>.json`. */
@@ -123,7 +121,7 @@ interface Entry {
   current: string;
 }
 
-/** Mail waiting in `dir`, plus claims left by a dead drain, oldest first. */
+/** Mail waiting in `dir`, plus claims old enough to take over, oldest first. */
 function waiting(dir: string, nowMs: number): Entry[] {
   let names: string[];
   try {
@@ -145,7 +143,6 @@ function waiting(dir: string, nowMs: number): Entry[] {
     } catch {
       continue;
     }
-    if (pidAlive(Number(claim[2]))) continue;
     found.push({ name: claim[1] as string, current });
   }
   const stamp = (name: string): number => Number(STAMP.exec(name)?.[1] ?? Infinity);
@@ -187,10 +184,17 @@ function fail(dir: string, name: string, claimed: string, reason: string, ctx: C
  * `handleReport` with its effects run before the file is deleted. Mail that
  * is not valid, or whose run doesn't exist, moves to `failed/` with a
  * `.error.txt` and is never retried. Safe to run from several processes at
- * once: each file is claimed by a rename first, and a claim left by a drain
- * that died is taken over after `INBOX_RECLAIM_MS`. Never throws.
+ * once: each file is claimed by a rename first, and a claim older than
+ * `INBOX_RECLAIM_MS` is taken over by the next drain. Never throws.
+ *
+ * With `deferEffects`, each report's effects start on a later turn of the
+ * event loop (as the HTTP route runs them), so the drain returns as soon as
+ * every report is recorded.
  */
-export async function drainInbox(ctx: Ctx): Promise<DrainResult> {
+export async function drainInbox(
+  ctx: Ctx,
+  { deferEffects = false }: { deferEffects?: boolean } = {},
+): Promise<DrainResult> {
   const result: DrainResult = { applied: 0, ignored: 0, failed: 0 };
   const dir = paths().inbox;
   for (const entry of waiting(dir, Date.now())) {
@@ -212,7 +216,7 @@ export async function drainInbox(ctx: Ctx): Promise<DrainResult> {
     const { run: ref, body } = parsed.mail;
     let handled: ReturnType<typeof handleReport>;
     try {
-      handled = handleReport(ctx, ref, body, { deferEffects: false });
+      handled = handleReport(ctx, ref, body, { deferEffects });
     } catch (e) {
       fail(dir, name, claimed, `run ${ref}: ${errorText(e)}`, ctx);
       result.failed += 1;

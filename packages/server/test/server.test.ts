@@ -869,6 +869,31 @@ test('report if_unreported with a hook payload records its session id', async ()
   assert.equal(r.run.reason, UNREPORTED_REASON);
 });
 
+test('report if_unreported drains the mailbox first, so a mailed nothing still wins', async () => {
+  const h = harness();
+  const job = await make(h);
+  const run = startRun(h, job.id);
+  rmSync(paths().inbox, { recursive: true, force: true });
+  // A sandboxed agent mailed its report; the turn-end signal then arrives over
+  // HTTP before the next interval drain.
+  queueReport(run.id, { outcome: 'nothing', reason: 'quiet today' });
+  const r = ok(
+    await call(h, 'POST', `/v1/runs/${run.id}/report`, { body: { outcome: 'if_unreported' } }),
+    RunResponseSchema,
+  );
+  assert.equal(r.run.state, 'nothing');
+  assert.equal(r.run.reason, 'quiet today');
+  assert.deepEqual(readdirSync(paths().inbox), []);
+  const kills = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'kill');
+  await waitFor(() => kills().length > 0);
+  assert.deepEqual(kills()[0], ['hc', 'kill', 't1']);
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'nothing');
+  assert.equal(after.promoted_at, null);
+  assert.equal(after.hook_reported, false);
+  assert.equal(h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label').length, 0);
+});
+
 test('a hook payload the adapter ignores makes the report a no-op', async () => {
   const h = harness();
   const job = await make(h, { agent: 'codex' });

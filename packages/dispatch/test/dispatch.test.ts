@@ -1304,24 +1304,29 @@ test('dispatch: two concurrent drains apply each file exactly once', async () =>
   assert.deepEqual(inboxFiles(), []);
 });
 
-test('dispatch: a claim left by a dead drain is reclaimed after 10 minutes, a fresh one is not', async () => {
+test('dispatch: a claim older than 10 minutes is reclaimed whether or not its drain is alive; a fresh one is not', async () => {
   const h = harness();
   const inbox = emptyInbox();
-  const stale = await hiddenRun(h, { text: 'stale', label: 'stale' });
+  const deadRun = await hiddenRun(h, { text: 'dead drain', label: 'dead' });
+  const liveRun = await hiddenRun(h, { text: 'live drain', label: 'live' });
   const fresh = await hiddenRun(h, { text: 'fresh', label: 'fresh' });
   const dead = 2 ** 22 + 12345; // above any pid this machine hands out
-  for (const [run, age] of [
-    [stale, INBOX_RECLAIM_MS + 60_000],
-    [fresh, 60_000],
+  for (const [run, pid, age] of [
+    [deadRun, dead, INBOX_RECLAIM_MS + 60_000],
+    // A live process (this one) that kept a claim too long, e.g. a serve that
+    // could not move bad mail aside: still taken over, so it is retried.
+    [liveRun, process.pid, INBOX_RECLAIM_MS + 60_000],
+    [fresh, dead, 60_000],
   ] as const) {
     const file = queueReport(run.id, { outcome: 'nothing' });
-    const claimed = `${file}.processing-${dead}`;
+    const claimed = `${file}.processing-${pid}`;
     renameSync(file, claimed);
     const when = new Date(Date.now() - age);
     utimesSync(claimed, when, when);
   }
-  assert.deepEqual(await drainInbox(h.ctx), { applied: 1, ignored: 0, failed: 0 });
-  assert.equal(h.ctx.runs.get(stale.id).state, 'nothing');
+  assert.deepEqual(await drainInbox(h.ctx), { applied: 2, ignored: 0, failed: 0 });
+  assert.equal(h.ctx.runs.get(deadRun.id).state, 'nothing');
+  assert.equal(h.ctx.runs.get(liveRun.id).state, 'nothing');
   assert.equal(h.ctx.runs.get(fresh.id).state, 'running');
   assert.equal(inboxFiles().length, 1);
   assert.match(inboxFiles()[0] as string, new RegExp(`^${fresh.id}-.+\\.processing-${dead}$`));

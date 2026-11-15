@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import type { RunState } from '@cronbot/core';
-import { type Ctx, handleReport } from '@cronbot/dispatch';
+import { type Ctx, drainInbox, handleReport } from '@cronbot/dispatch';
 import {
   ReportSchema,
   type RunResponse,
@@ -49,6 +49,12 @@ export function runRoutes(app: Hono, ctx: Ctx): void {
   route(app, '/v1/runs/:id/report', {
     POST: async (c) => {
       const report = parseBody(ReportSchema, await readJson(c));
+      if (report.outcome === 'if_unreported') {
+        // A sandboxed agent's own report may still be waiting in the mailbox
+        // when its turn-end signal arrives here. Record it first, or the
+        // signal would show a run that said it had nothing to show.
+        await drainInbox(ctx, { deferEffects: true });
+      }
       // Effects (show the run, or close its hidden terminal) start after the
       // reply, so an agent's own `report` call returns before anything
       // happens to its terminal. The mailbox drain applies reports the same way.
