@@ -16,6 +16,10 @@ export const useActivityStore = defineStore('activity', {
     /** Feed filters; `states` is sent comma-separated. */
     states: [] as string[],
     job: null as string | null,
+    /** Filters the current `feed` was loaded under; a change resets paging. */
+    feedKey: '',
+    /** Size of the head page, so a poll can tell it from the older pages after it. */
+    headCount: 0,
   }),
   getters: {
     running: (s): Run[] => s.feed.filter((r) => r.state === 'running'),
@@ -36,8 +40,22 @@ export const useActivityStore = defineStore('activity', {
         ...(q.before ? { before: q.before } : {}),
         limit: PAGE,
       });
-      this.feed = q.before ? [...this.feed, ...res.runs] : res.runs;
-      this.nextBefore = res.next_before ?? null;
+      const key = JSON.stringify([q.state ?? null, q.job ?? null]);
+      if (q.before) {
+        this.feed = [...this.feed, ...res.runs];
+        this.nextBefore = res.next_before ?? null;
+      } else if (key === this.feedKey && this.feed.length > this.headCount) {
+        // A poll under unchanged filters refreshes the head only; the older
+        // pages loaded by Load more (and their cursor) stay.
+        const ids = new Set(res.runs.map((r) => r.id));
+        this.feed = [...res.runs, ...this.feed.slice(this.headCount).filter((r) => !ids.has(r.id))];
+        this.headCount = res.runs.length;
+      } else {
+        this.feed = res.runs;
+        this.headCount = res.runs.length;
+        this.nextBefore = res.next_before ?? null;
+      }
+      this.feedKey = key;
     },
     async loadJobs(): Promise<void> {
       const res = await api.listJobs({ all: true });

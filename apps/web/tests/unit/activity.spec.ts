@@ -130,6 +130,19 @@ describe('Activity', () => {
     expect(w.find('[data-test="load-more"]').exists()).toBe(false);
   });
 
+  it('a poll keeps the older pages loaded by Load more', async () => {
+    const w = await mountPage();
+    await w.find('[data-test="load-more"]').trigger('click');
+    await flushPromises();
+    expect(w.findAll('[data-test="feed-row"]')).toHaveLength(2);
+    const { useActivityStore } = await import('../../src/stores/activity');
+    const store = useActivityStore();
+    await store.load();
+    expect(store.feed.map((r) => r.id)).toEqual(['f1', 'f2']);
+    expect(store.nextBefore).toBeNull();
+    w.unmount();
+  });
+
   it('filtering by state sends state', async () => {
     const w = await mountPage();
     const { useActivityStore } = await import('../../src/stores/activity');
