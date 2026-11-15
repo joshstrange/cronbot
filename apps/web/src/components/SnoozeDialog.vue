@@ -1,38 +1,51 @@
 <template>
   <q-dialog :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)">
-    <q-card class="snooze-dialog" style="min-width: 300px">
-      <q-card-section>
-        <div class="text-h6">Snooze the next run</div>
-        <div class="text-caption text-grey-7">Only the next run moves. The schedule stays.</div>
-        <div v-if="otherZone" class="text-caption q-mt-xs zone-note">Times are in {{ tz }}</div>
+    <q-card class="snooze-dialog cb-dialog">
+      <q-card-section class="cb-dialog__head">
+        <h2 class="cb-dialog__title">Snooze the next run</h2>
+        <p class="cb-dialog__body">Only the next run moves. The schedule stays.</p>
+        <p v-if="otherZone" class="cb-caption zone-note">Times are in {{ tz }}</p>
       </q-card-section>
 
-      <q-list>
-        <q-item
+      <div class="snooze-dialog__options">
+        <button
           v-for="p in PRESETS"
           :key="p.preset"
-          clickable
           v-close-popup
+          type="button"
+          class="snooze-dialog__option"
           :data-preset="p.preset"
           @click="emit('snooze', { preset: p.preset })"
         >
-          <q-item-section>{{ p.label }}</q-item-section>
-        </q-item>
-        <q-item clickable data-preset="custom" @click="custom = !custom">
-          <q-item-section>Custom…</q-item-section>
-        </q-item>
-      </q-list>
+          {{ p.label }}
+        </button>
+        <button
+          type="button"
+          class="snooze-dialog__option"
+          :aria-expanded="custom"
+          data-preset="custom"
+          @click="custom = !custom"
+        >
+          <span>Pick a date and time</span>
+          <q-icon
+            name="expand_more"
+            size="20px"
+            class="snooze-dialog__chevron"
+            :class="{ 'is-open': custom }"
+          />
+        </button>
+      </div>
 
-      <q-card-section v-if="custom" class="q-gutter-sm">
+      <q-card-section v-if="custom" class="snooze-dialog__custom">
         <q-input v-model="date" type="date" label="Date" dense outlined stack-label />
         <q-input v-model="time" type="time" label="Time" dense outlined stack-label />
       </q-card-section>
 
-      <q-card-actions align="right">
+      <q-card-actions align="right" class="cb-dialog__actions">
         <q-btn flat label="Cancel" v-close-popup />
         <q-btn
           v-if="custom"
-          flat
+          unelevated
           color="primary"
           label="Snooze"
           class="custom-snooze"
@@ -61,7 +74,7 @@ const emit = defineEmits<{
 const PRESETS: readonly { preset: Preset; label: string }[] = [
   { preset: 'in-1h', label: 'In 1 hour' },
   { preset: 'in-3h', label: 'In 3 hours' },
-  { preset: 'tomorrow-9am', label: 'Tomorrow 9am' },
+  { preset: 'tomorrow-9am', label: 'Tomorrow at 9am' },
   { preset: 'in-1w', label: 'In 1 week' },
 ];
 
@@ -84,3 +97,64 @@ function snoozeCustom(): void {
   emit('update:modelValue', false);
 }
 </script>
+
+<style scoped>
+.snooze-dialog {
+  width: 360px;
+  max-width: calc(100vw - 32px);
+}
+.cb-dialog__head {
+  padding: 20px 20px 8px;
+}
+.cb-dialog__title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 650;
+}
+.cb-dialog__body {
+  margin: 6px 0 0;
+  color: var(--cb-muted);
+}
+.zone-note {
+  margin: 6px 0 0;
+}
+.snooze-dialog__options {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+}
+.snooze-dialog__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--cb-radius-control);
+  background: none;
+  color: var(--cb-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.snooze-dialog__option:hover {
+  background: var(--cb-raised);
+}
+.snooze-dialog__chevron {
+  color: var(--cb-muted);
+  transition: transform 160ms ease;
+}
+.snooze-dialog__chevron.is-open {
+  transform: rotate(180deg);
+}
+.snooze-dialog__custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 20px 4px;
+}
+.cb-dialog__actions {
+  padding: 8px 12px 12px;
+}
+</style>

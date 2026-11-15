@@ -2,7 +2,7 @@ import { ApiError } from '@cronbot/client';
 import type { Job, Run, RunSummary } from '@cronbot/protocol';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
-import { Notify, Quasar } from 'quasar';
+import { Notify, Quasar, Screen } from 'quasar';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createApp, markRaw } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   snoozeNext: vi.fn(),
   done: vi.fn(),
   removeJob: vi.fn(),
+  doctor: vi.fn(),
 }));
 vi.mock('../../src/api', () => ({ api }));
 
@@ -109,17 +110,25 @@ function setup(opts: { job?: Job; runs?: Run[]; summary?: RunSummary; nextBefore
   });
 }
 
-async function mountJob(): Promise<VueWrapper> {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+/** Width comes from Quasar's Screen, set explicitly: jsdom's default width is neither. */
+function setScreen(wide: boolean): void {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: wide ? 1280 : 390 });
+  Screen.gt.sm = wide;
+  Screen.lt.md = !wide;
+}
+
+async function mountJob(opts: { path?: string; wide?: boolean } = {}): Promise<VueWrapper> {
+  setScreen(opts.wide ?? false);
   router = createRouter({ history: createMemoryHistory(), routes });
   const pinia = createPinia();
   pinia.use(() => ({ router: markRaw(router) }));
-  await router.push('/jobs/j1');
+  await router.push(opts.path ?? '/jobs/j1');
   const w = mount(App, {
     // Notify was installed in beforeEach; installing it again would replace the spy.
     global: { plugins: [Quasar, pinia, router] },
     attachTo: document.body,
   });
+  setScreen(opts.wide ?? false);
   await vi.waitFor(() => expect(w.find('.run-now').exists()).toBe(true));
   await flushPromises();
   return w;
@@ -127,7 +136,7 @@ async function mountJob(): Promise<VueWrapper> {
 
 /** Like `mountJob`, for a job whose detail is gone: its list copy is cached but there is no Run now. */
 async function mountJob404(): Promise<VueWrapper> {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  setScreen(false);
   router = createRouter({ history: createMemoryHistory(), routes });
   const pinia = createPinia();
   pinia.use(() => ({ router: markRaw(router) }));
@@ -175,6 +184,8 @@ beforeEach(() => {
   api.snoozeNext.mockResolvedValue({ job: job(), warnings: [] });
   api.done.mockResolvedValue({ job: job({ status: 'done' }), warnings: [] });
   api.removeJob.mockResolvedValue({ removed: 'j1', label: 'deploy check', warnings: [] });
+  // The shell's daemon check: never answers here.
+  api.doctor.mockReturnValue(new Promise(() => undefined));
 });
 
 afterEach(() => {
@@ -182,18 +193,87 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
+  Screen.gt.sm = true;
+  Screen.lt.md = false;
   document.body.innerHTML = '';
 });
 
 describe('Job detail', () => {
-  it('shows the meta', async () => {
+  it('shows the details as a definition list', async () => {
     setup({ job: job({ every: '1d', agent: 'codex', origin: { tool: 'mcp' } }) });
     const w = await mountJob();
-    expect(w.find('[data-meta="Schedule"]').text()).toContain('every day');
-    expect(w.find('[data-meta="Agent"]').text()).toContain('codex · read-only');
-    expect(w.find('[data-meta="Folder"]').text()).toContain('/tmp/project');
-    expect(w.find('[data-meta="Workspace"]').text()).toContain('Cronbot');
-    expect(w.find('[data-meta="Created from"]').text()).toContain('mcp');
+    expect(w.find('.job-page .page-header').text()).toContain('deploy check');
+    expect(w.find('.job-text').text()).toBe('check the deploy');
+    const details = w.find('dl.job-details');
+    expect(details.exists()).toBe(true);
+    expect(details.find('[data-meta="Agent"]').text()).toContain('codex');
+    expect(details.find('[data-meta="Permission mode"]').text()).toContain('read-only');
+    expect(details.find('[data-meta="Folder"]').text()).toContain('/tmp/project');
+    expect(details.find('[data-meta="Workspace"]').text()).toContain('Cronbot');
+    expect(details.find('[data-meta="Time zone"]').text()).toContain(OTHER_TZ);
+    expect(details.find('[data-meta="Created"]').text()).toContain('mcp');
+    expect(w.find('.job-page').text()).not.toContain('·');
+    w.unmount();
+  });
+
+  it('says the schedule in one sentence', async () => {
+    setup({ job: job({ every: '1d' }) });
+    const w = await mountJob();
+    const s = w.find('[data-test="schedule"]').text();
+    expect(s.startsWith('Runs every day at')).toBe(true);
+    expect(s).toContain('Next run');
+    w.unmount();
+
+    setup({ job: job({ status: 'done' }) });
+    const done = await mountJob();
+    expect(done.find('[data-test="schedule"]').text()).toBe("Done. It won't run again.");
+    done.unmount();
+  });
+
+  it('shortens the folder from the left and keeps the full path in a tooltip', async () => {
+    const long = '/home/someone/projects/a-rather-long-folder-name/and/deeper/still/project';
+    setup({ job: job({ cwd: long, derived: { ...job().derived, cwd_trusted: false } }) });
+    const w = await mountJob();
+    const folder = w.find('[data-meta="Folder"]');
+    expect(folder.find('.folder-path').attributes('dir')).toBe('rtl');
+    expect(folder.find('.folder-path').text()).toBe(long);
+    expect(folder.text()).toContain('Not trusted');
+    await folder.find('.folder-path').trigger('pointerenter');
+    await vi.waitFor(() => expect(bodyEl('.q-tooltip')?.textContent).toContain(long));
+    w.unmount();
+  });
+
+  it('closes to Upcoming on a phone with a back arrow, and with a close button beside the list', async () => {
+    setup();
+    const phone = await mountJob();
+    expect(phone.find('.job-page .page-header [aria-label="Back"]').attributes('href')).toBe('/');
+    expect(phone.find('.job-page .page-header [aria-label="Close"]').exists()).toBe(false);
+    phone.unmount();
+
+    setup();
+    const wide = await mountJob({ wide: true });
+    expect(wide.find('.job-page .page-header [aria-label="Close"]').attributes('href')).toBe('/');
+    expect(wide.find('.job-page .page-header [aria-label="Back"]').exists()).toBe(false);
+    wide.unmount();
+  });
+
+  it('under Activity, goes back to Activity', async () => {
+    setup();
+    const w = await mountJob({ path: '/activity/jobs/j1' });
+    const back = w.find('.job-page .page-header [aria-label="Back"]');
+    expect(back.attributes('href')).toBe('/activity');
+    await back.trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('activity'));
+    w.unmount();
+  });
+
+  it('Delete is marked as dangerous', async () => {
+    setup();
+    const w = await mountJob();
+    await w.find('.more').trigger('click');
+    await vi.waitFor(() => expect(bodyEl('.delete')).not.toBeNull());
+    expect(bodyEl('.delete')?.classList.contains('is-danger')).toBe(true);
+    expect(bodyEl('.run-quietly')?.classList.contains('is-danger')).toBe(false);
     w.unmount();
   });
 
@@ -381,10 +461,10 @@ describe('Job detail', () => {
     const w = await mountJob();
     await w.find('[data-run="n1"]').trigger('click');
     await vi.waitFor(() =>
-      expect(w.find('.run-detail').text()).toContain('claude --resume abc123'),
+      expect(w.find('[data-run="n1"] .run-row__body').text()).toContain('claude --resume abc123'),
     );
     expect(api.getRunDetail).toHaveBeenCalledWith('n1');
-    const detail = w.find('.run-detail').text();
+    const detail = w.find('[data-run="n1"] .run-row__body').text();
     expect(detail).toContain('reason n1');
     expect(detail).toContain('the deploy is stuck');
     expect(detail).toContain('Started');
@@ -392,6 +472,40 @@ describe('Job detail', () => {
     expect(detail).toContain('Promoted');
     await w.find('[aria-label="Copy resume command"]').trigger('click');
     expect(writeText).toHaveBeenCalledWith('claude --resume abc123');
+    w.unmount();
+  });
+
+  it('a legacy run says it opened a tab, not that it needed you', async () => {
+    setup({ runs: [run('l1', 'needs_you', { legacy: true, reason: null })] });
+    const w = await mountJob();
+    const legacy = w.find('[data-run="l1"]');
+    expect(legacy.text()).toContain('Opened a tab');
+    expect(legacy.text()).toContain('imported');
+    expect(w.find('[data-history="needed-you"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('a machine reason shows only under Technical details', async () => {
+    const reason = 'space=sp4 tab=tb8 terminal=t12h';
+    setup({ runs: [run('d1', 'degraded', { reason, terminal: 't12h' })] });
+    api.getRunDetail.mockResolvedValue({
+      run: run('d1', 'degraded', { reason, terminal: 't12h' }),
+      resume_command: null,
+    });
+    const w = await mountJob();
+    expect(w.find('[data-run="d1"]').text()).toContain("Couldn't open a tab");
+    expect(w.find('.job-page').text()).not.toContain('space=');
+
+    await w.find('[data-run="d1"]').trigger('click');
+    await vi.waitFor(() => expect(w.find('[data-run="d1"] details').exists()).toBe(true));
+    // Every element holding the machine text sits inside the disclosure.
+    const holders = [...document.body.querySelectorAll<HTMLElement>('.job-page *')].filter((el) =>
+      [...el.childNodes].some(
+        (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.includes('space='),
+      ),
+    );
+    expect(holders.length).toBeGreaterThan(0);
+    for (const el of holders) expect(el.closest('details')).not.toBeNull();
     w.unmount();
   });
 

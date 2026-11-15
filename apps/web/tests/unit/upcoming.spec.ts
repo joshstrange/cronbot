@@ -1,7 +1,7 @@
 import type { Job, Run } from '@cronbot/protocol';
-import { flushPromises, mount } from '@vue/test-utils';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { Notify, Quasar } from 'quasar';
+import { Notify, Quasar, Screen } from 'quasar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -13,6 +13,9 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   runsPage: vi.fn(),
   options: vi.fn(),
+  doctor: vi.fn(),
+  getJob: vi.fn(),
+  jobRunsSummary: vi.fn(),
 }));
 vi.mock('../../src/api', () => ({ api }));
 
@@ -142,7 +145,9 @@ describe('Upcoming page', () => {
       },
     );
     api.options.mockResolvedValue({ defaults: { agent: 'claude' } });
-    // jsdom has no Web Animations; QExpansionItem slides open with one and settles on a timer.
+    // The shell's daemon check: never answers here.
+    api.doctor.mockReturnValue(new Promise(() => undefined));
+    // jsdom has no Web Animations; Quasar's transitions settle on a timer.
     Element.prototype.animate = vi.fn(
       () => ({ cancel() {}, reverse() {}, onfinish: null }) as unknown as Animation,
     );
@@ -153,11 +158,23 @@ describe('Upcoming page', () => {
     vi.unstubAllGlobals();
     vi.resetAllMocks();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
+    Screen.gt.sm = true;
+    Screen.lt.md = false;
     document.body.innerHTML = '';
   });
 
-  async function mountUpcoming() {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  /** Jobs for the list, and `waiting` runs for the shell's waiting poll. */
+  function serve(jobs: Job[], runs: Run[] = [], waiting: Run[] = []) {
+    api.listJobs.mockResolvedValue({ jobs, now: NOW, warnings: [] });
+    api.runsPage.mockImplementation((q: { waiting?: boolean }) =>
+      Promise.resolve({ runs: q.waiting ? waiting : runs, next_before: null }),
+    );
+  }
+
+  // Width comes from Quasar's Screen, set explicitly: jsdom's default width is neither.
+  async function mountUpcoming(opts: { wide?: boolean } = {}) {
+    const wide = opts.wide ?? false;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: wide ? 1280 : 390 });
     const router = createRouter({ history: createMemoryHistory(), routes });
     const pinia = createPinia();
     pinia.use(() => ({ router: markRaw(router) }));
@@ -166,46 +183,150 @@ describe('Upcoming page', () => {
       global: { plugins: [[Quasar, { plugins: { Notify } }], pinia, router] },
       attachTo: document.body,
     });
+    Screen.gt.sm = wide;
+    Screen.lt.md = !wide;
     await vi.waitFor(() => expect(w.find('[data-group]').exists()).toBe(true));
     await flushPromises();
-    return w;
+    return { w, router };
   }
 
-  it('a repeating job shows ↻ and every day', async () => {
-    api.listJobs.mockResolvedValue({
-      jobs: [
+  const row = (w: VueWrapper, id: string) => w.find(`[data-job="${id}"]`);
+
+  it('a repeating job shows its time, the repeat icon and its last outcome', async () => {
+    serve(
+      [
         job('rep', { every: '1d', agent: 'codex' }, at(0, 19)),
         job('one', { agent: 'claude' }, at(1, 9)),
         job('gone', { status: 'done' }, null),
       ],
-      now: NOW,
-      warnings: [],
-    });
-    api.runsPage.mockResolvedValue({ runs: [run('r1', 'rep', 'needs_you')], next_before: null });
-    const w = await mountUpcoming();
+      [run('r1', 'rep', 'needs_you')],
+    );
+    const { w } = await mountUpcoming();
 
     const today = w.find('[data-group="Today"]');
-    expect(today.text()).toContain('label rep');
-    expect(today.text()).toContain('check rep');
-    expect(today.text()).toContain('↻');
-    expect(today.text()).toContain('today 7:00pm · every day');
-    expect(today.text()).toContain('needed you');
-    expect(today.text()).toContain('codex'); // not the default agent
+    expect(today.text()).toContain('Today');
+    const rep = row(w, 'rep');
+    expect(rep.text()).toContain('label rep');
+    expect(rep.text()).toContain('check rep');
+    // The time sits in its own column; today's rows show no day.
+    expect(rep.find('.time-cell').text()).toBe('7:00pm');
+    expect(rep.find('[data-test="repeats"]').exists()).toBe(true);
+    // The last outcome is a dot with its word as the accessible label, not a chip.
+    expect(rep.find('.status-dot').attributes('aria-label')).toBe('needed you');
+    expect(rep.find('.status-chip').exists()).toBe(false);
+    expect(rep.text()).toContain('codex'); // not the default agent
 
     const tomorrow = w.find('[data-group="Tomorrow"]');
-    expect(tomorrow.text()).toContain('1');
-    expect(tomorrow.text()).toContain('tomorrow 9:00am');
-    expect(tomorrow.text()).not.toContain('claude'); // the default agent is not shown
+    const one = row(w, 'one');
+    expect(tomorrow.find('[data-job="one"]').exists()).toBe(true);
+    expect(one.find('.time-cell').text()).toContain('9:00am');
+    expect(one.find('.time-cell').text()).toContain('Mon Nov 16');
+    expect(one.find('[data-test="repeats"]').exists()).toBe(false);
+    expect(one.find('.status-dot').exists()).toBe(false); // no run yet
+    expect(one.text()).not.toContain('claude'); // the default agent is not shown
 
     // Not scheduled is collapsed: its rows are not shown until it is opened.
     const notScheduled = w.find('[data-group="Not scheduled"]');
     expect(notScheduled.text()).toContain('Not scheduled (1)');
-    expect(notScheduled.find('.q-item.job-row').isVisible()).toBe(false);
-    await notScheduled.find('.q-expansion-item__container > .q-item').trigger('click');
-    await vi.waitFor(() => expect(notScheduled.find('.q-item.job-row').isVisible()).toBe(true));
-    expect(notScheduled.text()).toContain('label gone');
+    expect(row(w, 'gone').isVisible()).toBe(false);
+    await notScheduled.find('[data-test="not-scheduled-toggle"]').trigger('click');
+    await vi.waitFor(() => expect(row(w, 'gone').isVisible()).toBe(true));
+    expect(row(w, 'gone').text()).toContain('label gone');
+    expect(row(w, 'gone').text()).toContain('Done');
 
-    expect(w.find('[aria-label="Add a job"]').attributes('href')).toBe('/jobs/new');
+    // No middle-dot joins anywhere in the list.
+    expect(w.find('[data-pane="list"]').text()).not.toContain('·');
+    w.unmount();
+  });
+
+  it('has no floating button; the header’s Add job goes to the new job form', async () => {
+    serve([job('a')]);
+    const phone = await mountUpcoming();
+    expect(phone.w.find('.q-page-sticky').exists()).toBe(false);
+    expect(phone.w.find('.q-btn--fab').exists()).toBe(false);
+    const add = phone.w.find('.page-header [data-test="add-job"]');
+    expect(add.attributes('aria-label')).toBe('Add job');
+    expect(add.attributes('href')).toBe('/jobs/new');
+    phone.w.unmount();
+
+    const wide = await mountUpcoming({ wide: true });
+    const label = wide.w.find('.page-header [data-test="add-job"]');
+    expect(label.text()).toContain('Add job');
+    expect(label.attributes('href')).toBe('/jobs/new');
+    expect(wide.w.find('.q-btn--fab').exists()).toBe(false);
+    wide.w.unmount();
+  });
+
+  it('the filter narrows the list by label and text as you type', async () => {
+    serve([
+      job('a', { label: 'Pizza place', text: 'is it open' }),
+      job('b', { label: 'louisville', text: 'Best PIZZA this week' }, at(1)),
+      job('c', { label: 'deploy', text: 'check the deploy' }, at(2)),
+      job('d', { label: 'pizzeria list', status: 'done' }, null),
+    ]);
+    const { w } = await mountUpcoming();
+    expect(w.findAll('[data-job]')).toHaveLength(4);
+
+    await w.find('input[data-test="job-filter"]').setValue('pizza');
+    await flushPromises();
+    const shown = w.findAll('[data-job]').map((r) => r.attributes('data-job'));
+    expect(shown).toEqual(['a', 'b']);
+    expect(w.find('[data-group="This week"]').exists()).toBe(false);
+    expect(w.find('[data-group="Not scheduled"]').exists()).toBe(false);
+
+    await w.find('input[data-test="job-filter"]').setValue('nothing like it');
+    await flushPromises();
+    expect(w.findAll('[data-job]')).toHaveLength(0);
+    expect(w.find('[data-pane="list"]').text()).toContain('No jobs match');
+
+    await w.find('input[data-test="job-filter"]').setValue('');
+    await flushPromises();
+    expect(w.findAll('[data-job]')).toHaveLength(4);
+    w.unmount();
+  });
+
+  it('a banner counts the runs waiting on you and links to Activity', async () => {
+    const waiting = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...run(`w${i}`, 'a', 'needs_you'), waiting: true }));
+
+    serve([job('a')], [], waiting(2));
+    const two = await mountUpcoming();
+    await vi.waitFor(() =>
+      expect(two.w.find('[data-test="waiting-banner"]').text()).toContain(
+        '2 runs are waiting on you',
+      ),
+    );
+    expect(two.w.find('[data-test="waiting-banner"]').attributes('href')).toBe('/activity');
+    await two.w.find('[data-test="waiting-banner"]').trigger('click');
+    await vi.waitFor(() => expect(two.router.currentRoute.value.name).toBe('activity'));
+    two.w.unmount();
+
+    serve([job('a')], [], waiting(1));
+    const one = await mountUpcoming();
+    await vi.waitFor(() =>
+      expect(one.w.find('[data-test="waiting-banner"]').text()).toContain(
+        '1 run is waiting on you',
+      ),
+    );
+    one.w.unmount();
+
+    serve([job('a')], [], []);
+    const none = await mountUpcoming();
+    expect(none.w.find('[data-test="waiting-banner"]').exists()).toBe(false);
+    none.w.unmount();
+  });
+
+  it('on wide screens the open job sits beside the list and its row is selected', async () => {
+    serve([job('a'), job('b', {}, at(1))]);
+    api.getJob.mockResolvedValue({ job: job('a'), warnings: [] });
+    api.jobRunsSummary.mockResolvedValue({ counts: {}, last: [] });
+    const { w, router } = await mountUpcoming({ wide: true });
+    await router.push('/jobs/a');
+    await flushPromises();
+    expect(w.find('[data-pane="list"]').isVisible()).toBe(true);
+    expect(w.find('[data-pane="detail"]').text()).toContain('label a');
+    expect(row(w, 'a').classes()).toContain('is-active');
+    expect(row(w, 'b').classes()).not.toContain('is-active');
     w.unmount();
   });
 });

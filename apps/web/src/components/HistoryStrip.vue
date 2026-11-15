@@ -1,41 +1,55 @@
 <template>
   <!-- Oldest on the left, newest on the right. -->
-  <div class="history-strip row no-wrap items-center" role="img" :aria-label="summary">
+  <div v-if="states.length" class="history-strip" role="img" :aria-label="summary">
     <span
-      v-for="(state, i) in oldestFirst"
+      v-for="(cell, i) in cells"
       :key="i"
       class="cell"
-      :class="`bg-${OUTCOMES[state].color}`"
-      :data-state="state"
-      :title="OUTCOMES[state].label"
+      :class="`status-${cell.token}`"
+      :data-state="cell.state"
+      :title="cell.label"
     />
-    <span v-if="!states.length" class="text-caption text-grey">No runs yet.</span>
   </div>
+  <p v-else class="history-strip history-strip--empty cb-caption">No runs yet.</p>
 </template>
 
 <script setup lang="ts">
 import type { RunState } from '@cronbot/protocol';
 import { computed } from 'vue';
-import { OUTCOMES } from '../outcomes';
+import { STATUS } from '../outcomes';
+import { runStatus } from '../runs';
 
-/** The most recent outcomes, newest first, as `jobRunsSummary` returns them. */
-const props = defineProps<{ states: RunState[] }>();
+const props = defineProps<{
+  /** The most recent outcomes, newest first, as `jobRunsSummary` returns them. */
+  states: RunState[];
+  /** Per outcome, in the same order: the run was imported from claude-reminders. */
+  legacy?: boolean[];
+}>();
 
-const oldestFirst = computed(() => [...props.states].reverse());
+const cells = computed(() =>
+  props.states
+    .map((state, i) => ({ state, ...STATUS[runStatus(state, props.legacy?.[i] ?? false)] }))
+    .reverse(),
+);
 const summary = computed(
   () =>
-    `Last ${props.states.length} runs: ${oldestFirst.value.map((s) => OUTCOMES[s].label).join(', ')}`,
+    `Last ${props.states.length} runs, oldest first: ${cells.value.map((c) => c.label).join(', ')}`,
 );
 </script>
 
 <style scoped>
 .history-strip {
+  display: flex;
+  align-items: center;
   gap: 2px;
-  min-height: 18px;
+  min-height: 20px;
+  margin: 0;
 }
 .cell {
+  flex: none;
   width: 8px;
-  height: 18px;
+  height: 20px;
   border-radius: 2px;
+  background: var(--cb-status);
 }
 </style>
