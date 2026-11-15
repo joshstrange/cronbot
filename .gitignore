@@ -3,3 +3,4 @@ dist/
 *.tsbuildinfo
 .superpowers/
 apps/cli/skills/
+apps/web/.quasar/

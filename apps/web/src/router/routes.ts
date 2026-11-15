@@ -1,0 +1,41 @@
+import type { RouteRecordRaw } from 'vue-router';
+
+// Paths are relative to the router base `/ui/`.
+// At ≥ 1024 px Upcoming and Activity are master-detail: a job opens as their nested child route
+// in the right pane. On phones the parent page shows only the child while one is open.
+const JobPage = () => import('../pages/JobPage.vue');
+const JobFormPage = () => import('../pages/JobFormPage.vue');
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    name: 'layout',
+    component: () => import('../layouts/MainLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'upcoming',
+        component: () => import('../pages/UpcomingPage.vue'),
+        children: [{ path: 'jobs/:id', name: 'job', component: JobPage }],
+      },
+      { path: 'jobs/new', name: 'job-new', component: JobFormPage },
+      { path: 'jobs/:id/edit', name: 'job-edit', component: JobFormPage },
+      { path: 'calendar', name: 'calendar', component: () => import('../pages/CalendarPage.vue') },
+      {
+        path: 'activity',
+        name: 'activity',
+        component: () => import('../pages/ActivityPage.vue'),
+        children: [{ path: 'jobs/:id', name: 'activity-job', component: JobPage }],
+      },
+      { path: 'settings', name: 'settings', component: () => import('../pages/SettingsPage.vue') },
+    ],
+  },
+  {
+    path: '/signed-out',
+    name: 'signed-out',
+    component: () => import('../pages/SignInPage.vue'),
+  },
+  { path: '/:catchAll(.*)*', redirect: '/' },
+];
+
+export default routes;
