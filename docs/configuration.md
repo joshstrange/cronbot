@@ -134,9 +134,23 @@ a prompt, so no signal fires. The agents are told: if an action you need is
 blocked or needs approval, `report needs-you` and say what was blocked. See
 [how-runs-work.md](how-runs-work.md) for the signals that catch the rest.
 
-## Servers and tokens
+## Servers, tokens and the web UI
 
-`serve.hosts` defaults to loopback only. The server requires a bearer token,
-stored in `serve.token` in the state directory and created by
+`serve.hosts` defaults to loopback only. The daemon requires a bearer token for
+the API, stored in `serve.token` in the state directory and created by
 `cronbot install`. Binding other interfaces exposes that API to your network;
 only do so deliberately.
+
+The web UI is served on the same port, at `/ui/`, and signs in with
+`cronbot ui` (see [web-ui.md](web-ui.md)). There is no TLS: use it on loopback
+or a private network such as Tailscale. To reach it from a phone on a tailnet,
+add the machine's tailnet address to the hosts and restart the daemon:
+
+```toml
+[serve]
+hosts = ["127.0.0.1", "<tailnet-ip>"]
+```
+
+then open `http://<tailnet-ip>:7477/ui/`. A request is accepted only when its
+`Origin` is the address it was sent to, so an HTTPS proxy in front (such as
+`tailscale serve`) will get 403 on sign-in and saves.

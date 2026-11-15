@@ -2,7 +2,8 @@
 
 ## Launch, hidden
 
-Every minute, `cronbot tick` looks for due jobs. For each one (at most 3 per
+Every minute, the daemon's tick (a worker thread inside `cronbot daemon`; the same
+work `cronbot tick` does by hand) looks for due jobs. For each one (at most 3 per
 tick, and at most 6 hidden runs at once) it:
 
 1. records a run and writes a **brief**: the job's text and context, plus what
@@ -55,7 +56,7 @@ half written. A server that answers and refuses (a 4xx or 5xx) is not mailed:
 that error stands. If the mailbox cannot be written either, both errors are
 printed and the command fails.
 
-`cronbot serve` drains the mailbox when it starts and every 2 seconds, and
+`cronbot daemon` drains the mailbox when it starts and every 2 seconds, and
 every `cronbot tick` drains it first, before the timeout backstop, so mailed
 reports land even while the server is down. A drain applies each report exactly
 as the HTTP route does (closing or showing the terminal), then deletes the file.
@@ -96,7 +97,19 @@ tab, waits for the window to adopt the terminal, names the tab
   once Codex has reported its session id), so the session is not lost.
 - Only one process promotes a run: the server (after a `needs-you`) and the
   tick never both show it.
-- Closing a promoted tab is not an outcome. The run keeps its state.
+- Closing a promoted tab is not an outcome. The run keeps its state. It does
+  stop the run being "waiting on you" (below).
+
+### Waiting on you
+
+The web UI's Activity page pins the runs that need you: promoted runs, or runs
+that ended `needs-you`, that you have not dismissed and whose tab is not known
+to be closed. **Dismiss** (`POST /v1/runs/<id>/dismiss`) removes a run from the
+list for good; it stays in history as "needed you". Each tick checks the
+terminals of waiting runs and stamps the ones that are gone as tab-closed, so
+closing the tab in Herdr clears the run within about a minute. A run that never
+got a tab stays until dismissed. Runs imported from claude-reminders are never
+listed. See [web-ui.md](web-ui.md).
 
 ## Anything that is not a clear "nothing" gets promoted
 
@@ -147,7 +160,7 @@ Three limits worth knowing, all specific to Codex:
 
 ## Manual firing and recurrence
 
-- `cronbot fire <id>` promotes at launch: the tab appears immediately, because
+- `cronbot fire <id>` (and the UI's Run now) promotes at launch: the tab appears immediately, because
   you are usually testing or want it now. If the window is closed, later ticks
   keep trying to show it. `--quiet` launches it hidden like a scheduled run.
 - Without `--consume` a fire is a **test run**: whatever its outcome

@@ -34,9 +34,10 @@ cronbot doctor
 ```
 
 `cronbot install` writes a small launcher, creates the server's access token and
-starts two background jobs: a resident HTTP server, and a scheduler that runs
-`cronbot tick` once a minute. On macOS these are LaunchAgents, on Linux systemd
-user units. `cronbot doctor` tells you what is and is not working.
+starts one background service, the daemon: the HTTP server, the web UI and a
+scheduler that ticks once a minute. On macOS it is a LaunchAgent
+(`com.cronbot.daemon`), on Linux a systemd user unit (`cronbot.service`).
+`cronbot doctor` tells you what is and is not working.
 
 ## Examples
 
@@ -73,6 +74,15 @@ There is also a Claude Code skill, in [`skills/cronbot/SKILL.md`](skills/cronbot
 Copy it to `~/.claude/skills/cronbot/` and Claude will schedule follow-ups when
 you say "check back on this in a week".
 
+## Web UI
+
+The daemon also serves a web UI at `http://127.0.0.1:7477/ui/`: what is coming,
+a calendar, job history, adding and editing jobs, and **Waiting on you**, the
+runs that need an answer. Sign in with `cronbot ui` (it prints a single-use link
+and a QR code; `--open` opens it here). To use it from a phone over Tailscale,
+add the machine's tailnet address to `serve.hosts`. It is plain HTTP, so keep it
+on a private network. Details in [docs/web-ui.md](docs/web-ui.md).
+
 ## How runs end
 
 A run starts **hidden**: no tab, no notification. It ends when the agent calls
@@ -96,11 +106,11 @@ permission mode each agent runs with.
 
 ## Things that will bite you
 
-- **The server must be running** for every command except `tick`. If it is not,
-  the CLI says so and prints the restart command. Jobs still fire, because the
-  scheduler does not use the server. An agent's `cronbot report` is the
-  exception: it is queued in a mailbox in the state directory and applied by the
-  next `serve` or `tick`.
+- **The daemon must be running** for every command except `tick`. If it is not,
+  the CLI says so and prints the restart command. An agent's `cronbot report` is
+  the exception: it is queued in a mailbox in the state directory and applied by
+  the next `daemon` or `tick`. The scheduler runs in its own thread, so a busy
+  web request never delays a job, and a stalled scheduler restarts the daemon.
 - **A job may only tighten permissions**, never loosen them past the agent's
   configured mode. Asking for something looser is refused.
 - **Folder trust.** An agent in a directory it has never trusted stops at a
