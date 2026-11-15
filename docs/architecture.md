@@ -60,6 +60,10 @@ Enforced by `test/boundaries.test.ts`, which reads every workspace's
 | packages/mcp (planned) | client, protocol |
 | packages/auth (planned) | core |
 
+`dispatch` depends on `protocol` for one reason: the report mailbox checks
+each queued report against protocol's `ReportSchema`, the same schema the HTTP
+route uses. protocol depends only on zod, so this adds no cycle.
+
 `protocol` and `client` must stay browser-safe: no `node:` imports, no
 Node-only dependencies. Nothing imports another package's `src/*` path; each
 package's single public entry is `src/index.ts`, through `exports`.
