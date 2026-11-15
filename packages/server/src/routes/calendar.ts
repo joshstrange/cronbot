@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { localTzName, occurrences, resolve } from '@cronbot/core';
+import { localTzName, MIN_EVERY_SECONDS, occurrences, resolve } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
 import type { CalendarResponse } from '@cronbot/protocol';
 import { HttpError, route } from '../http.js';
@@ -51,10 +51,22 @@ export function calendarRoutes(app: Hono, ctx: Ctx): void {
       }
       const to = last.plus({ days: 1 }).startOf('day');
 
+      // Core caps a job's occurrences (500 by default), which an hourly series
+      // passes in 21 days. Size the cap for the range instead: a series fires
+      // at most once per MIN_EVERY_SECONDS, plus one pending retry and one spare.
+      const limit = Math.ceil(to.diff(from).as('seconds') / MIN_EVERY_SECONDS) + 2;
       const now = ctx.clock();
       const found = ctx.jobs.list().flatMap((job) => {
         try {
-          return occurrences(job, from, to, now);
+          const own = occurrences(job, from, to, now, limit);
+          if (own.length >= limit) {
+            // Only a series stepping faster than MIN_EVERY_SECONDS can reach
+            // the cap; say so rather than leave its later days silently empty.
+            ctx.log(
+              `calendar: ${job.id} reached the cap of ${limit} occurrences; later ones are left out`,
+            );
+          }
+          return own;
         } catch (e) {
           // One job whose zone or due will not resolve must not blank the calendar.
           ctx.log(`calendar: skipping ${job.id}: ${(e as Error).message}`);

@@ -645,6 +645,31 @@ test('calendar over 62 days is 400', async () => {
   }
 });
 
+test('calendar returns every run of an hourly series over the full 62 days', async () => {
+  const h = harness();
+  const job = await make(h, { in: undefined, at: '2026-11-15 00:00', tz: 'UTC', every: '1h' });
+  const r = ok(
+    await call(h, 'GET', '/v1/calendar?from=2026-11-15&to=2027-01-15'),
+    CalendarResponseSchema,
+  );
+  // Every whole UTC hour from the host-tz start of 2026-11-15 to the end of 2027-01-15.
+  const host = localTzName();
+  const from = DateTime.fromISO('2026-11-15T12:00:00', { zone: host }).startOf('day');
+  const to = DateTime.fromISO('2027-01-15T12:00:00', { zone: host })
+    .plus({ days: 1 })
+    .startOf('day');
+  const expected: number[] = [];
+  for (let t = DateTime.fromISO('2026-11-15T00:00:00Z'); t < to; t = t.plus({ hours: 1 })) {
+    if (t >= from) expected.push(t.toMillis());
+  }
+  assert.ok(expected.length > 1400, String(expected.length));
+  assert.ok(r.occurrences.every((o) => o.job_id === job.id && o.kind === 'repeat'));
+  assert.deepEqual(
+    r.occurrences.map((o) => DateTime.fromISO(o.at).toMillis()),
+    expected,
+  );
+});
+
 test('calendar occurrences equal derived.next_fire_instant for the first entry', async () => {
   const h = harness();
   const job = await daily(h, { at: '2026-11-16 19:30' });
