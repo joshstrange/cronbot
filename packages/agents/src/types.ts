@@ -18,6 +18,12 @@ export interface LaunchOptions {
   /** The run's effective permission mode: the job's own, else the agent's configured one. */
   permissionMode: string;
   /**
+   * cronbot's report mailbox (`paths().inbox`). `cronbot report` writes a
+   * report here when it cannot reach the server, so an adapter whose sandbox
+   * blocks the server's loopback port must leave this directory writable.
+   */
+  inboxDir: string;
+  /**
    * The agent program as the caller resolved it (an absolute path), used in
    * place of the configured command. hc starts argv from Herdr's environment,
    * not the caller's, so a bare name there may not be found.

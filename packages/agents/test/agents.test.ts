@@ -30,6 +30,7 @@ const STUB_AGENT = resolve(dirname(fileURLToPath(import.meta.url)), '../../testk
 const RUN = 'r-abc123';
 const BIN = '"/opt/node/bin/node" "/opt/cronbot/dist/main.js"';
 const HOOK_CMD = `${BIN} report --if-unreported --run ${RUN} --hook-stdin`;
+const INBOX = '/home/test/state/inbox';
 
 let seq = 0;
 function freshDir(name: string): string {
@@ -53,6 +54,7 @@ function launchOpts(over: Partial<Parameters<AgentAdapter['launch']>[0]> = {}) {
     cronbotBin: BIN,
     runDir: freshDir('run'),
     permissionMode: 'auto',
+    inboxDir: INBOX,
     ...over,
   };
 }
@@ -396,20 +398,22 @@ describe('codex launch', () => {
     const o = launchOpts({ permissionMode: 'approve-for-me' });
     const { argv, sessionId } = getAdapter('codex', c).launch(o);
     assert.equal(sessionId, null);
-    assert.deepEqual(argv.slice(0, 6), [
+    assert.deepEqual(argv.slice(0, 8), [
       '/usr/bin/env',
       `CRONBOT_RUN=${RUN}`,
       'codex',
       '--approve-for-me',
+      '--add-dir',
+      INBOX,
       '--model',
       'x',
     ]);
-    assert.equal(argv[6], '-c');
-    assert.match(argv[7]!, /^developer_instructions=/);
     assert.equal(argv[8], '-c');
-    assert.match(argv[9]!, /^notify=/);
+    assert.match(argv[9]!, /^developer_instructions=/);
+    assert.equal(argv[10], '-c');
+    assert.match(argv[11]!, /^notify=/);
     assert.equal(argv.at(-1), o.prompt);
-    assert.equal(argv.length, 11);
+    assert.equal(argv.length, 13);
   });
 
   test('the system prompt is a developer_instructions override, verbatim', () => {
@@ -455,6 +459,30 @@ describe('codex launch', () => {
       for (const f of all) assert.ok(!rest.includes(f), `${f} appears only in the mode flags`);
     });
   }
+
+  test('codex approve-for-me and ask add --add-dir <inbox>; read-only and bypass do not; claude unaffected', () => {
+    const c = config((c) => {
+      c.agents.codex.permission_mode = 'bypass';
+      c.agents.claude.permission_mode = 'bypassPermissions';
+      c.agents.claude.allow_bypass = true;
+    });
+    const codex = (mode: string) =>
+      getAdapter('codex', c).launch(launchOpts({ permissionMode: mode })).argv;
+    // The workspace-write sandbox blocks the server's loopback port, so the
+    // agent's `cronbot report` falls back to the mailbox, which must be writable.
+    for (const mode of ['approve-for-me', 'ask']) {
+      assert.deepEqual(valuesOf(codex(mode), '--add-dir'), [INBOX], mode);
+    }
+    // read-only can't write anywhere; bypass has no sandbox to open.
+    for (const mode of ['read-only', 'bypass']) {
+      assert.ok(!codex(mode).includes('--add-dir'), mode);
+    }
+    for (const mode of ['manual', 'auto', 'bypassPermissions']) {
+      const argv = getAdapter('claude', c).launch(launchOpts({ permissionMode: mode })).argv;
+      assert.ok(!argv.includes('--add-dir'), mode);
+      assert.ok(!argv.includes(INBOX), mode);
+    }
+  });
 
   test('a mode looser than the configured one is refused', () => {
     const a = getAdapter('codex', config());

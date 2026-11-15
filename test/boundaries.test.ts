@@ -26,7 +26,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   'packages/herdr': [],
   'packages/platform': [],
   'packages/agents': ['core'],
-  'packages/dispatch': ['core', 'herdr', 'agents', 'platform'],
+  'packages/dispatch': ['core', 'protocol', 'herdr', 'agents', 'platform'],
   'packages/server': ['core', 'protocol', 'dispatch'],
   'packages/testkit': ['core'],
   'apps/cli': ['core', 'protocol', 'client', 'herdr', 'agents', 'platform', 'dispatch', 'server'],

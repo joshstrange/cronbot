@@ -47,6 +47,15 @@
 //    - approve-for-me `--approve-for-me`: "Route approval requests through
 //                     automatic review using the workspace-write sandbox"
 //    - bypass         `--dangerously-bypass-approvals-and-sandbox`
+//    `ask` and `approve-for-me` use the workspace-write sandbox, which also
+//    blocks the agent from connecting to cronbot's server on 127.0.0.1 (seen
+//    in an end-to-end run: every `cronbot report` failed as "the server is not
+//    running"). Codex's network-proxy allowlist is experimental and off by
+//    default, so those two modes add `--add-dir <inbox>` instead: `cronbot
+//    report` then falls back to writing its report into that mailbox, which
+//    the server and the dispatcher drain. `read-only` can write nowhere, so
+//    its runs can't report quietly; they surface through notify (or the
+//    timeout backstop) as runs that did not report. `bypass` has no sandbox.
 //    Under approve-for-me an action the automatic reviewer denies is a
 //    refusal, returned to the model; the TUI shows the denial and lets the
 //    user approve it afterwards. It is not a prompt and fires no hook or
@@ -86,6 +95,9 @@ const MODE_FLAGS: Record<Config['agents']['codex']['permission_mode'], string[]>
   'approve-for-me': ['--approve-for-me'],
   bypass: ['--dangerously-bypass-approvals-and-sandbox'],
 };
+
+/** The modes whose sandbox is workspace-write, which needs the mailbox added. */
+const SANDBOXED_WRITE = new Set<string>(['ask', 'approve-for-me']);
 
 /** The start of the prompt Codex's TUI uses for its own task-title turn. */
 const TITLE_PROMPT = 'Generate a concise, single-line task title';
@@ -169,6 +181,7 @@ export function codexAdapter(config: Config): AgentAdapter {
           ...envPrefix(o.runId, o.env),
           o.command ?? agent.command,
           ...flags,
+          ...(SANDBOXED_WRITE.has(o.permissionMode) ? ['--add-dir', o.inboxDir] : []),
           ...agent.args,
           '-c',
           `developer_instructions=${tomlString(o.systemPrompt)}`,

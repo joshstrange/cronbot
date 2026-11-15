@@ -20,6 +20,7 @@
     "@cronbot/core": "*",
     "@cronbot/herdr": "*",
     "@cronbot/platform": "*",
+    "@cronbot/protocol": "*",
     "better-sqlite3": "^13.2.0",
     "luxon": "^3.7.2"
   },
