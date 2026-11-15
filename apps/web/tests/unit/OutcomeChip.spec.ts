@@ -17,7 +17,7 @@ describe('OutcomeChip', () => {
       degraded: ['degraded', 'red'],
       failed: ['failed', 'red'],
       skipped: ['skipped', 'grey'],
-      running: ['running', 'blue'],
+      running: ['running', 'teal'],
     };
     for (const [state, [label, colour]] of Object.entries(want)) {
       const w = chip(state as RunState);

@@ -5,20 +5,10 @@
 <script setup lang="ts">
 import type { RunState } from '@cronbot/protocol';
 import { computed } from 'vue';
+import { OUTCOMES } from '../outcomes';
 
 const props = defineProps<{ state: RunState | null }>();
 
-const LOOKS: Record<RunState, { label: string; color: string }> = {
-  nothing: { label: 'quiet', color: 'green' },
-  needs_you: { label: 'needed you', color: 'orange' },
-  snoozed: { label: 'snoozed', color: 'grey' },
-  no_report: { label: 'no report', color: 'red' },
-  degraded: { label: 'degraded', color: 'red' },
-  failed: { label: 'failed', color: 'red' },
-  skipped: { label: 'skipped', color: 'grey' },
-  running: { label: 'running', color: 'blue' },
-};
-
 // No run yet: no chip.
-const look = computed(() => (props.state ? LOOKS[props.state] : null));
+const look = computed(() => (props.state ? OUTCOMES[props.state] : null));
 </script>

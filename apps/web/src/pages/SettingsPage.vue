@@ -17,7 +17,14 @@
             </q-item-label>
           </q-item-section>
           <q-item-section side>
-            <q-btn flat dense color="negative" label="Revoke" data-test="revoke" @click="revoke(s)" />
+            <q-btn
+              flat
+              dense
+              color="negative"
+              label="Revoke"
+              data-test="revoke"
+              @click="revoke(s)"
+            />
           </q-item-section>
         </q-item>
       </q-list>
@@ -62,7 +69,7 @@
 
     <section v-if="options" class="q-mt-md">
       <div class="text-subtitle1">Agents and folders</div>
-      <div v-for="agent in AGENTS" :key="agent" class="q-mb-sm" :data-test="`agent-${agent}`">
+      <div v-for="agent in agents" :key="agent" class="q-mb-sm" :data-test="`agent-${agent}`">
         <div class="text-weight-medium">{{ agent }}</div>
         <div class="text-caption">
           Permission modes (strictest first): {{ options.permission_modes[agent].join(', ') }};
@@ -94,14 +101,13 @@
 <script setup lang="ts">
 import type { DoctorResponse, Options, UiSession } from '@cronbot/protocol';
 import { Dialog } from 'quasar';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../api';
 import { usePolling } from '../composables/usePolling';
 import { formatWhen } from '../format';
 import { useSessionStore } from '../stores/session';
 
-const AGENTS = ['claude', 'codex'] as const;
 const ICONS = {
   ok: { name: 'check_circle', color: 'positive' },
   warn: { name: 'warning', color: 'warning' },
@@ -115,11 +121,26 @@ const doctor = ref<DoctorResponse | null>(null);
 const options = ref<Options | null>(null);
 const nowIso = ref(new Date().toISOString());
 
+/** Whatever agents the server offers modes for. */
+const agents = computed(
+  () =>
+    Object.keys(options.value?.permission_modes ?? {}) as Array<keyof Options['permission_modes']>,
+);
+
+// Each section loads on its own: one failing call (a toast) never hides the others.
 const { refresh } = usePolling(async () => {
-  const [s, d, o] = await Promise.all([api.sessions(), api.doctor(), api.options()]);
-  sessions.value = s;
-  doctor.value = d;
-  options.value = o;
+  const handleError = (e: unknown) => useSessionStore().handleError(e);
+  await Promise.all([
+    api.sessions().then((s) => {
+      sessions.value = s;
+    }, handleError),
+    api.doctor().then((d) => {
+      doctor.value = d;
+    }, handleError),
+    api.options().then((o) => {
+      options.value = o;
+    }, handleError),
+  ]);
   nowIso.value = new Date().toISOString();
 });
 

@@ -2,14 +2,15 @@ import type { CalendarResponse, Run } from '@cronbot/protocol';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { QLayout, QPageContainer, Quasar } from 'quasar';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { api } from '../../src/api';
+import { OUTCOMES } from '../../src/outcomes';
 import MonthGrid from '../../src/components/MonthGrid.vue';
 import CalendarPage from '../../src/pages/CalendarPage.vue';
 import routes from '../../src/router/routes';
-import { gridRange, useCalendarStore } from '../../src/stores/calendar';
+import { gridRange, localDayKey, useCalendarStore } from '../../src/stores/calendar';
 
 const run = (over: Partial<Run>): Run => ({
   id: 'r1',
@@ -133,6 +134,45 @@ describe('calendar store', () => {
   });
 });
 
+describe('calendar store order', () => {
+  it('sorts a day by instant, not by string, across offsets', async () => {
+    // 10:00 at +02:00 is 08:00 UTC, before 09:00 UTC, though "09:00Z" sorts first as a string.
+    const early = '2026-11-12T10:00:00+02:00';
+    const late = '2026-11-12T09:00:00Z';
+    stubApi(
+      response({
+        occurrences: [
+          { job_id: 'j1', at: late, kind: 'once' },
+          { job_id: 'j2', at: early, kind: 'repeat' },
+        ],
+      }),
+    );
+    const store = useCalendarStore();
+    await store.load({ year: 2026, month: 11 });
+    const day = localDayKey(new Date(early));
+    expect(store.byDay.get(day)?.map((e) => e.at)).toEqual([early, late]);
+  });
+
+  it('a new month shows no entries of the old one until its data arrives', async () => {
+    const calendar = vi
+      .spyOn(api, 'calendar')
+      .mockResolvedValue(
+        response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }),
+      );
+    vi.spyOn(api, 'listJobs').mockResolvedValue({ jobs: [], now: '', warnings: [] } as never);
+    const store = useCalendarStore();
+    await store.load({ year: 2026, month: 11 });
+    expect(store.byDay.size).toBe(1);
+    let finish: (r: CalendarResponse) => void = () => undefined;
+    calendar.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const pending = store.load({ year: 2026, month: 12 });
+    expect(store.byDay.size).toBe(0);
+    finish(response());
+    await pending;
+    expect(store.byDay.size).toBe(0);
+  });
+});
+
 describe('CalendarPage', () => {
   it('the view defaults to Both and remembers Month', async () => {
     stubApi(response());
@@ -177,6 +217,10 @@ describe('CalendarPage', () => {
       }),
     );
     const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
     Element.prototype.scrollIntoView = function (this: Element) {
       scrolled.push(this.getAttribute('data-day') ?? '');
     };
@@ -184,6 +228,20 @@ describe('CalendarPage', () => {
     await w.find('[data-day="2026-11-25"]').trigger('click');
     await flushPromises();
     expect(scrolled).toEqual(['2026-11-25']);
+  });
+
+  it('stepping to another month shows a loading bar, not the old month', async () => {
+    const calendar = stubApi(
+      response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }),
+    );
+    const { w } = await mountPage();
+    expect(w.findAll('.pill')).toHaveLength(1);
+    expect(w.find('.q-linear-progress').exists()).toBe(false);
+    calendar.mockReturnValue(new Promise(() => undefined));
+    await w.find('[aria-label="Next month"]').trigger('click');
+    await flushPromises();
+    expect(w.findAll('.pill')).toHaveLength(0);
+    expect(w.find('.q-linear-progress').exists()).toBe(true);
   });
 
   it('opens the job from an agenda row by route name', async () => {
@@ -231,5 +289,16 @@ describe('MonthGrid', () => {
         .map((p) => p.classes().find((c) => c.startsWith('bg-')));
     expect(colours('2026-11-12')).toEqual(['bg-green', 'bg-orange']);
     expect(colours('2026-11-13')).toEqual(['bg-blue', 'bg-purple', 'bg-grey']);
+  });
+
+  it('a running run is not the blue of a repeating job', () => {
+    const e = { at: at(2026, 11, 12), job_id: 'j1', kind: 'run', state: 'running' };
+    const w = mountGrid(new Map([['2026-11-12', [e]]]) as never);
+    const colour = w
+      .find('[data-day="2026-11-12"] .pill')
+      .classes()
+      .find((c) => c.startsWith('bg-'));
+    expect(colour).toBe(`bg-${OUTCOMES.running.color}`);
+    expect(colour).not.toBe('bg-blue');
   });
 });

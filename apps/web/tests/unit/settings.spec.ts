@@ -18,8 +18,20 @@ vi.mock('../../src/api', () => ({ api: new Proxy({}, { get: (_t, k) => (api as n
 import SettingsPage from '../../src/pages/SettingsPage.vue';
 
 const sessions: UiSession[] = [
-  { id: 'aaaa', label: 'Phone', created_at: '2026-11-01T10:00:00Z', last_seen_at: '2026-11-15T10:00:00Z', current: false },
-  { id: 'bbbb', label: 'Laptop', created_at: '2026-11-02T10:00:00Z', last_seen_at: '2026-11-15T11:00:00Z', current: true },
+  {
+    id: 'aaaa',
+    label: 'Phone',
+    created_at: '2026-11-01T10:00:00Z',
+    last_seen_at: '2026-11-15T10:00:00Z',
+    current: false,
+  },
+  {
+    id: 'bbbb',
+    label: 'Laptop',
+    created_at: '2026-11-02T10:00:00Z',
+    last_seen_at: '2026-11-15T11:00:00Z',
+    current: true,
+  },
 ];
 const doctor: DoctorResponse = {
   checks: [
@@ -38,7 +50,9 @@ const doctor: DoctorResponse = {
 };
 const options = {
   cwds: {
-    claude: [{ path: '/work/app', name: 'app', parent: '/work', last_used_ms: null, display: 'app' }],
+    claude: [
+      { path: '/work/app', name: 'app', parent: '/work', last_used_ms: null, display: 'app' },
+    ],
     codex: [],
   },
   workspaces: [],
@@ -56,7 +70,10 @@ async function mountPage() {
   setActivePinia(pinia);
   await router.push('/settings');
   const w = mount(SettingsPage, {
-    global: { plugins: [[Quasar, { plugins: { Notify, Dialog } }], pinia, router], stubs: { QPage: { template: '<div><slot /></div>' } } },
+    global: {
+      plugins: [[Quasar, { plugins: { Notify, Dialog } }], pinia, router],
+      stubs: { QPage: { template: '<div><slot /></div>' } },
+    },
   });
   await flushPromises();
   return { w, router };
@@ -121,5 +138,24 @@ describe('Settings', () => {
     expect(w.find('[data-test="agent-claude"]').text()).toContain('app');
     expect(w.find('[data-test="config"]').text()).toContain('America/New_York');
     expect(w.find('[data-test="config"]').text()).toContain('config.toml');
+  });
+
+  it('devices still show when doctor fails', async () => {
+    api.doctor.mockRejectedValue(new Error('doctor is down'));
+    const { w } = await mountPage();
+    expect(w.findAll('[data-test="device"]')).toHaveLength(2);
+    expect(w.find('[data-test="check"]').exists()).toBe(false);
+    expect(w.find('[data-test="agent-claude"]').exists()).toBe(true);
+  });
+
+  it('the agent list comes from the permission modes the server sends', async () => {
+    api.options.mockResolvedValue({
+      ...options,
+      permission_modes: { claude: ['plan'] },
+      default_permission_mode: { claude: 'plan' },
+    });
+    const { w } = await mountPage();
+    expect(w.find('[data-test="agent-claude"]').exists()).toBe(true);
+    expect(w.find('[data-test="agent-codex"]').exists()).toBe(false);
   });
 });

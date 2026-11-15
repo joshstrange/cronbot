@@ -33,10 +33,15 @@ export function gridRange(m: VisibleMonth): { from: string; to: string } {
   return { from: localDayKey(from), to: localDayKey(to) };
 }
 
+/** The range of the newest `load`, so an older response never lands. */
+let latest: string | null = null;
+
 export const useCalendarStore = defineStore('calendar', {
   state: () => ({
     data: null as CalendarResponse | null,
     labels: {} as Record<string, string>,
+    /** The range `data` covers: a different range clears it, a poll of the same one keeps it. */
+    range: null as string | null,
   }),
   getters: {
     byDay(): Map<string, Entry[]> {
@@ -52,17 +57,25 @@ export const useCalendarStore = defineStore('calendar', {
       }
       for (const o of this.data?.occurrences ?? [])
         add({ at: o.at, job_id: o.job_id, kind: o.kind });
-      for (const list of days.values()) list.sort((a, b) => a.at.localeCompare(b.at));
+      for (const list of days.values()) list.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
       return days;
     },
   },
   actions: {
     async load(month: VisibleMonth): Promise<void> {
       const { from, to } = gridRange(month);
+      const range = `${from}/${to}`;
+      latest = range;
+      if (this.range !== range) {
+        // Another month: never show the old month's entries on the new grid.
+        this.data = null;
+        this.range = range;
+      }
       const [data, jobs] = await Promise.all([
         api.calendar(from, to),
         api.listJobs({ all: true }).catch(() => null),
       ]);
+      if (latest !== range) return; // a newer month was asked for meanwhile
       this.data = data;
       if (jobs) this.labels = Object.fromEntries(jobs.jobs.map((j) => [j.id, j.label]));
     },
