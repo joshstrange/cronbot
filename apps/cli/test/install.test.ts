@@ -22,7 +22,7 @@ import { loadConfig, openDb, paths } from '@cronbot/core';
 import { makeCtx, type Ctx } from '@cronbot/dispatch';
 import { getPlatform } from '@cronbot/platform';
 import { createApp, ensureToken, listenAll, type Listening } from '@cronbot/server';
-import { useStubs } from '@cronbot/testkit';
+import { useServiceStubs, useStubs } from '@cronbot/testkit';
 
 const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 const AGENT_STUB = fileURLToPath(new URL('../../../packages/testkit/stubs/agent', import.meta.url));
@@ -85,14 +85,7 @@ before(async () => {
   );
   cwd = join(testHome, 'proj');
   mkdirSync(cwd);
-  // Doctor asks the service manager whether the daemon is loaded. These stand
-  // in for it on the PATH every CLI widens (`~/bin`), so no test asks the real one.
-  const bin = join(testHome, 'bin');
-  mkdirSync(bin, { recursive: true });
-  for (const name of ['launchctl', 'systemctl']) {
-    writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n');
-    chmodSync(join(bin, name), 0o755);
-  }
+  useServiceStubs(testHome);
   ctx = makeCtx({ config: loadConfig(), db: openDb() });
 });
 
@@ -206,6 +199,35 @@ test('doctor does not create a missing database', async () => {
   const r = await cli(['doctor'], { CRONBOT_STATE_DIR: state });
   assert.equal(existsSync(db), false, `doctor created ${db}`);
   assert.match(r.stdout, /^warn {2}database\s+no database yet/m);
+});
+
+test('doctor with an unreadable database prints one FAIL database line and no "no database yet"', async () => {
+  const state = join(testHome, 'corrupt-state');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, basename(paths().db)), 'this is not a sqlite database'.repeat(100));
+  const r = await cli(['doctor'], { CRONBOT_STATE_DIR: state });
+  const lines = r.stdout.split('\n').filter((l) => /^\S+\s+database\b/.test(l));
+  assert.equal(lines.length, 1, r.stdout);
+  assert.match(lines[0] as string, /^FAIL {2}database\s+\S/);
+  assert.doesNotMatch(r.stdout, /no database yet/);
+  assert.equal(r.code, 1);
+});
+
+test('doctor with a database that cannot be opened prints one FAIL database line', async () => {
+  const state = join(testHome, 'locked-state');
+  mkdirSync(state, { recursive: true });
+  const file = join(state, basename(paths().db));
+  writeFileSync(file, 'x');
+  chmodSync(file, 0o000);
+  try {
+    const r = await cli(['doctor'], { CRONBOT_STATE_DIR: state });
+    const lines = r.stdout.split('\n').filter((l) => /^\S+\s+database\b/.test(l));
+    assert.equal(lines.length, 1, r.stdout);
+    assert.match(lines[0] as string, /^FAIL {2}database\s+\S/);
+    assert.doesNotMatch(r.stdout, /no database yet/);
+  } finally {
+    chmodSync(file, 0o600);
+  }
 });
 
 test('doctor warns on an nvm node path in the shim and on untrusted cwds and stuck runs', async () => {

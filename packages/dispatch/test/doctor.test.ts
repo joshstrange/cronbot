@@ -103,6 +103,22 @@ test('watchdog warns within 24 h', () => {
   assert.equal(find(daemonChecks(d), 'watchdog')?.level, 'ok');
 });
 
+test('an unparseable watchdog_fired_at warns', () => {
+  const d = deps();
+  setDaemonState(d.db!, { watchdog_fired_at: 'garbage' }, NOW);
+  const w = find(daemonChecks(d), 'watchdog');
+  assert.equal(w?.level, 'warn');
+  assert.equal(w?.detail, 'watchdog fired at an unreadable time: garbage');
+});
+
+test('a future tick_started_at is ok and "just now"', () => {
+  const d = deps();
+  setDaemonState(d.db!, { tick_started_at: NOW.plus({ seconds: 30 }).toUTC().toISO() }, NOW);
+  const h = find(daemonChecks(d), 'daemon heartbeat');
+  assert.equal(h?.level, 'ok');
+  assert.equal(h?.detail, 'last tick started just now');
+});
+
 test('serviceChecks reports daemon loaded false as FAIL', async () => {
   const checks = await serviceChecks(deps({ platform: { serviceLoaded: async () => false } }));
   assert.equal(find(checks, 'daemon loaded')?.level, 'FAIL');

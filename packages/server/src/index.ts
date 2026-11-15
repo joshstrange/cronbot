@@ -1,5 +1,5 @@
 export { type AppOptions, createApp } from './app.js';
-export { type Auth, authenticate, ensureToken, SESSION_COOKIE } from './auth.js';
+export { type Auth, authenticate, checkedToken, ensureToken, SESSION_COOKIE } from './auth.js';
 export {
   HttpError,
   MAX_BODY,

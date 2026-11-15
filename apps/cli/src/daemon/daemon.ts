@@ -1,18 +1,17 @@
-import { statSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { Worker } from 'node:worker_threads';
-import { paths, setDaemonState } from '@cronbot/core';
+import { setDaemonState } from '@cronbot/core';
 import { type Ctx, errorText, runDoctor } from '@cronbot/dispatch';
 import {
+  checkedToken,
   createApp,
   drainInboxEvery,
-  ensureToken,
   INBOX_DRAIN_MS,
   type Listening,
   listenAll,
   parseHosts,
 } from '@cronbot/server';
-import { serviceOptions } from '../commands/service.js';
+import { serviceOptions } from '../service-paths.js';
 import type { TickMessage } from './tick-worker.js';
 import { type TickTimes, WATCHDOG_CHECK_MS, watchdogVerdict } from './watchdog.js';
 
@@ -68,22 +67,7 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
   const now = o.now ?? (() => performance.now());
   const exit = o.exit ?? ((code: number): never => process.exit(code));
 
-  const token = ensureToken();
-  // As `serve` does: a hand-edited short token is refused rather than served.
-  if (token.length < 32) {
-    process.stderr.write(
-      `cronbot daemon: the token in ${paths().token} is too short; ` +
-        'delete the file to have a new one made. Refusing to serve.\n',
-    );
-    exit(1);
-  }
-  try {
-    if (statSync(paths().token).mode & 0o077) {
-      log(`warning: ${paths().token} should be mode 0600`);
-    }
-  } catch {
-    // Read a moment ago; a race here is not worth failing over.
-  }
+  const token = checkedToken('cronbot daemon', exit);
 
   const options = serviceOptions();
   const app = createApp(ctx, token, {

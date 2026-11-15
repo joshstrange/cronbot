@@ -1,7 +1,8 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { DateTime } from 'luxon';
 import { all, type Db, exec, first, transaction } from './db.js';
 import { NotFound } from './errors.js';
+import { instant } from './time.js';
 
 export const LOGIN_LINK_TTL_SECONDS = 600;
 export const SESSION_MAX_AGE_DAYS = 400;
@@ -16,18 +17,8 @@ export interface Session {
   revoked_at: string | null;
 }
 
-function instant(dt: DateTime): string {
-  return dt.toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
-}
-
 function hash(secret: string): string {
   return createHash('sha256').update(secret).digest('hex');
-}
-
-function sameHash(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
 }
 
 function publicSession(row: {
@@ -74,12 +65,7 @@ export class SessionStore {
         this.db,
         this.db.selectFrom('login_links').selectAll().where('code_hash', '=', codeHash),
       );
-      if (
-        row === undefined ||
-        !sameHash(row.code_hash, codeHash) ||
-        row.used_at !== null ||
-        row.expires_at <= stamp
-      ) {
+      if (row === undefined || row.used_at !== null || row.expires_at <= stamp) {
         return null;
       }
       exec(
@@ -114,7 +100,8 @@ export class SessionStore {
         this.db,
         this.db.selectFrom('sessions').selectAll().where('secret_hash', '=', secretHash),
       );
-      if (row === undefined || !sameHash(row.secret_hash, secretHash)) return null;
+      // The lookup by hash is the comparison: SQL matched the stored hash exactly.
+      if (row === undefined) return null;
       if (row.revoked_at !== null) return null;
       if (row.created_at <= instant(now.minus({ days: SESSION_MAX_AGE_DAYS }))) return null;
       const lastSeen = row.last_seen_at;
