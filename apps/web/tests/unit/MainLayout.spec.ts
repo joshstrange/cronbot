@@ -14,7 +14,11 @@ async function mountAt(width: number, path: string) {
   const w = mount(App, { global: { plugins: [Quasar, router] }, attachTo: document.body });
   // Quasar installs its Screen plugin once and then follows (debounced) resize events.
   window.dispatchEvent(new Event('resize'));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await vi.waitFor(() => {
+    const layout = w.find('.q-layout');
+    expect(layout.exists()).toBe(true);
+    expect(w.find(width >= 1024 ? '.q-drawer' : '.q-footer').exists()).toBe(true);
+  });
   await flushPromises();
   return w;
 }
