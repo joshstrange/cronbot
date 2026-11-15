@@ -134,7 +134,7 @@ describe('MainLayout', () => {
   it('shows only the job on phones', async () => {
     const w = await mountAt(390, '/activity/jobs/abc');
     expect(w.text()).toContain('Job abc');
-    expect(w.find('.q-page > .col').isVisible()).toBe(false);
+    expect(w.find('[data-pane="list"]').isVisible()).toBe(false);
     w.unmount();
   });
 
