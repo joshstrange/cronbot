@@ -65,28 +65,66 @@ plain `http://` address instead.
 
 ## Screens
 
+On a wide screen (1024 px and up) a left rail holds the four destinations,
+Upcoming, Activity, Calendar and Settings, and at its foot the daemon status:
+"Ticking" with the time of the last tick, or "Not ticking" when the heartbeat
+is more than three minutes old. On a phone the same four destinations sit in a
+bottom bar. Lists and their detail share the screen on wide displays, each
+scrolling on its own; on a phone one is shown at a time and the list keeps its
+place when you come back to it.
+
 - **Upcoming** (`/ui/`) lists jobs by next run: Today, Tomorrow, This week,
   Later. Done, failed and awaiting-approval jobs sit in a collapsed "Not
-  scheduled" group. Each row shows the label, the next run, a schedule summary
-  and the last outcome. The + button adds a job.
-- **Job detail** shows the schedule, agent, folder and workspace, the actions
-  below, and the history: a strip of the last 30 outcomes, the runs that needed
-  you, and the latest quiet runs. Tap a run to see its reason, summary, times and
-  resume command.
-- **Add / Edit** is one form. The first run is a date and time in the job's own
-  time zone, or one of the chips: In 1 hour, Tomorrow 9am, In 1 week, Every day,
-  Every Monday. A chip sends the preset's name to the server, which resolves it
-  in the job's time zone; the browser never works out a due time. A live preview
-  shows the next three runs. The folder is chosen from the agent's trusted
-  folders, and the permission mode can only be as strict as the agent's
-  configured mode, or stricter.
-- **Calendar** shows a month grid with an agenda below it (or either alone).
-  Past days are coloured by run outcome, future ones by kind (repeat, once,
-  retry).
-- **Activity** has **Waiting on you** pinned at the top, then a feed of runs,
-  newest first, with filters by outcome and job.
-- **Settings** lists signed-in devices, the doctor checks and last tick, the
-  agents and their trusted folders, and the config, read-only.
+  scheduled" group. Each row shows the time of the next run, the label, one line
+  of the job text, a repeat icon for repeating jobs, and the last outcome as a
+  small dot with its word. A "Filter jobs" field under the header narrows the
+  list as you type. When runs are waiting on you, a banner above the list says
+  how many and links to Activity. "Add job" is in the header.
+- **Job detail** shows the job text, one sentence about the schedule ("Runs
+  every day at 7:30 pm. Next run today at 7:30 pm."), the actions below, the
+  agent, folder and workspace, and the history: a strip of the last 30
+  outcomes, the runs that needed you, and the latest quiet runs. Tap a run to
+  expand it.
+- **Add / Edit** is one form in sections: What, When, Where, and a collapsed
+  Advanced. The first run is a date and time in the job's own time zone, or one
+  of the chips: In 1 hour, Tomorrow 9am, In 1 week, Every day, Every Monday. A
+  chip sends the preset's name to the server, which resolves it in the job's
+  time zone; the browser never works out a due time. A live preview shows the
+  next three runs. The folder is chosen from the agent's trusted folders, and
+  the permission mode can only be as strict as the agent's configured mode, or
+  stricter.
+- **Calendar** has a Month and an Agenda view, chosen with a switch in the
+  header. Phones open on Agenda and wide screens on Month. The month grid shows
+  each day's entries as text, with "+N more", and selecting a day lists its
+  entries beside the grid (below it on a phone). The agenda groups entries by
+  day and opens at today. Past entries are coloured by run outcome, future ones
+  by kind (repeat, once, retry). Tapping an entry opens the job.
+- **Activity** has **Waiting on you** pinned at the top, then **Running now**
+  when something is running, then a history of runs, newest first, with filters
+  by outcome and job. The Activity item in the navigation shows how many runs
+  are waiting.
+- **Settings** has four sections: Daemon (whether it is ticking, the last tick,
+  and each doctor check with a pass, warning or fail icon and its message),
+  Devices (this device is marked, and each device can be revoked), Agents and
+  folders, and Config, which is read-only and collapsed until opened.
+- **Signed out** (`/ui/signed-out`) is a card that tells you to run
+  `cronbot ui` and open the link it prints.
+
+### Runs in words
+
+A run is described in plain words, not fields. Its title is the summary the
+agent reported or, without one, a phrase for what happened: "Needed you",
+"Nothing to report", "Snoozed", "Ended without reporting", "Skipped", "Couldn't
+open a tab", "Failed" or "Running". The line under it is the reason, when it is
+a sentence. Machine output such as `space=... tab=... terminal=...` is never
+shown there: it appears only under "Technical details" when you expand a run,
+together with the terminal and session ids. An expanded run also shows the
+summary, when it started and ended, when it was promoted, and the resume command
+with a copy button.
+
+Runs imported from claude-reminders are marked "imported" and titled "Opened a
+tab". claude-reminders opened a tab for every run, so those runs say nothing
+about whether the job needed you, and they never take the attention colour.
 
 Times shown are in the browser's zone, and are the instants the server sent.
 
