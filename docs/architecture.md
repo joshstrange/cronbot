@@ -10,21 +10,32 @@ dependencies external.
 ```
   cronbot CLI ──┐
   other clients ┤  HTTP /v1 + bearer token
-  agents ───────┘ ───────────────────────────►  cronbot serve ─┐
-                                                               ▼
-                                       core (domain + store) ── cronbot.db (SQLite, WAL)
-                                                               ▲
-  every 60 s ──► cronbot tick (dispatcher) ────────────────────┘  direct, no HTTP
-                     │
-                     ├─ agent adapters:    claude | codex
-                     ├─ platform adapters: launchd | systemd, notifications
-                     └─ Herdr (hc + herdr-app)
+  agents ───────┤
+  web UI ───────┘  HTTP /ui + /v1, session cookie
+                        │
+                        ▼
+                 cronbot daemon ── main thread: Hono server, mailbox drain, watchdog
+                        │
+                        └─ worker thread: tick every 60 s, own SQLite connection
+                                │
+       core (domain + store) ── cronbot.db (SQLite, WAL)
+                                │
+                                ├─ agent adapters:    claude | codex
+                                ├─ platform adapters: launchd | systemd, notifications
+                                └─ Herdr (hc + herdr-app)
 ```
 
-- `cronbot serve` is the HTTP API, a resident service.
-- `cronbot tick` is the dispatcher, run every minute by the platform scheduler.
-  It uses the core library directly, so a crashed server never stops a job from
-  firing.
+- `cronbot daemon` is the one resident service. Its main thread serves the HTTP
+  API at `/v1` and the web UI at `/ui`, drains the report mailbox every 2
+  seconds and runs a watchdog. A worker thread runs the dispatcher's tick every
+  minute with its own database connection, so a slow request never delays a job.
+- The watchdog exits the daemon, and launchd or systemd restarts it, when no
+  tick has started for 3 minutes of awake time or one tick has run for more than
+  15 minutes. It measures with the monotonic clock, so a sleeping laptop is not
+  a stall.
+- `cronbot serve` is a deprecated alias of `cronbot daemon`. `cronbot tick`
+  remains for `--dry-run` and manual runs; it shares the tick's lock, so it never
+  overlaps the daemon's.
 - Every other CLI command is a thin client of the HTTP API.
 
 ## Packages
@@ -38,7 +49,8 @@ dependencies external.
 | `packages/agents` | the Claude Code and Codex adapters: launch arguments, hook wiring, trust checks. |
 | `packages/platform` | launchd and systemd, desktop notifications, PATH repair. |
 | `packages/dispatch` | brief, launch, promote, degrade, tick, fire, applying reports, the report mailbox. |
-| `packages/server` | the Hono app: routes, optional claude-reminders compatibility, listen. |
+| `packages/server` | the Hono app: routes, sessions and the web UI mount, optional claude-reminders compatibility, listen. |
+| `apps/web` | the web UI: Quasar, Vue 3, Vite, Pinia. Built to static files that the daemon serves. |
 | `packages/testkit` | private, test-only: temp state, stub `hc`, stub Herdr app, stub agent. |
 | `apps/cli` | the `cronbot` command. Wires everything together. |
 
@@ -56,7 +68,7 @@ Enforced by `test/boundaries.test.ts`, which reads every workspace's
 | server | core, protocol, dispatch |
 | testkit | core |
 | apps/cli | everything above |
-| apps/web (planned) | client, protocol |
+| apps/web | client, protocol |
 | packages/mcp (planned) | client, protocol |
 | packages/auth (planned) | core |
 
@@ -71,10 +83,8 @@ package's single public entry is `src/index.ts`, through `exports`.
 ## Where later pieces slot in
 
 These are not built yet. Their dependency rows exist now so the rule exists
-before the code.
+before the code. (The web UI, `apps/web`, is built: see [web-ui.md](web-ui.md).)
 
-- **`apps/web`**: a static single-page app built on `@cronbot/client`, served by
-  `server` under `/ui`.
 - **`packages/mcp`**: MCP tools defined over `@cronbot/client`, mounted by
   `server` at `/mcp` and runnable over stdio as `cronbot mcp`.
 - **`packages/auth`**: OAuth for remote MCP access. Jobs created over a remote

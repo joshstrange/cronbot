@@ -148,9 +148,13 @@ That is a task in this piece's plan, done in the private repo (my call, from the
   - prints one link per configured host, `http://<host>:<port>/ui/login?code=…`, and a QR code in the
     terminal for the first non-loopback host;
   - with `--open`, opens the loopback link in the default browser.
-- **`GET /ui/login?code=…`** checks and consumes the code, creates a session, and sets the cookie
-  `cronbot_session=<random id>` with `HttpOnly`, `SameSite=Strict`, `Path=/` and `Max-Age` = 400 days.
-  It then redirects to `/ui/`. The session id is stored hashed.
+- **Signing in is two steps.** `GET /ui/login?code=…` only shows a confirm page with a "Sign in on
+  this device" button and never redeems the code, so a link prefetch or unfurl cannot use it up. The
+  button submits `POST /ui/login` (a form with the `code` field), which requires a same-origin
+  `Origin`. Only the POST checks and consumes the code, creates a session, and answers 302 to `/ui/`
+  with the cookie `cronbot_session=<random secret>`, set with `HttpOnly`, `SameSite=Strict`,
+  `Path=/` and `Max-Age` = 400 days. The secret is stored hashed; the session's public id (16 hex
+  characters) is what URLs and the devices list carry.
   - `Secure` can't be set on plain HTTP. Private networks such as Tailscale encrypt the transport,
     and the docs say so.
   - A bad, used or expired code returns a small page saying to run `cronbot ui` again.
@@ -180,22 +184,25 @@ All of these are defined in `@cronbot/protocol` and parsed in server tests.
   - `runs`: runs that started in range, `{ run, job_id, outcome }`.
 
   The calendar never computes a recurrence itself.
-- **`POST /v1/jobs/preview`** takes a create/edit body and returns `{ next: [instant × 3], warnings }`
+- **`POST /v1/jobs/preview`** (a create body) and **`POST /v1/jobs/{ref}/preview`** (an edit patch) return `{ next: [instant × 3], warnings }`
   without saving. It validates exactly like create/edit, so the form shows real errors and the real
   next runs.
 - **Presets.** Create, edit and preview accept the first run either as a wall-clock time in the job's
-  tz, as today, or as a named preset (`in-1h`, `tomorrow-9am`, `in-1w`, …). The server resolves the
+  tz, as today, or as a named preset (`in-1h`, `in-3h`, `in-1w`, `next-9am`, `tomorrow-9am`, `next-monday-9am`). The server resolves the
   preset in the job's tz. The UI never turns a preset into a time itself (my call).
-- **Run now consumes on one-off jobs.** The fire request gains `consume` (boolean, default false).
+- **Run now consumes on one-off jobs.** The fire request gains `consume` (boolean). Over HTTP it
+  defaults to **true**, as fire always consumed before and the compat route relies on that; the UI
+  always sends it explicitly.
   - The UI sends `consume: true` for a one-off job, after a confirm saying "this replaces the
     scheduled run". A one-off that has been run is done.
   - For a repeating job it sends `consume: false`, so the series is unchanged.
-  - "Run quietly" is a test run, never consumes, and isn't promoted.
+  - "Run quietly" sends `{ quiet: true, consume: false }`: a test run that never consumes and isn't
+    promoted.
 
   (My call, from the review: a one-off's Run now otherwise left the scheduled run in place and the
   job ran twice.)
 - **`POST /v1/jobs/{ref}/snooze-next`** moves only the next occurrence (the user's decision). The body
-  is `{ until }` (an instant) or `{ preset }` (`1h`, `3h`, `tomorrow-9am`, `1w`), resolved in the
+  is `{ until }` (an instant) or `{ preset }` (`in-1h`, `in-3h`, `tomorrow-9am`, `in-1w`), resolved in the
   job's tz.
   - On a repeating job, core's new `snoozeOccurrence` advances the series past its next occurrence
     and sets `retry_due` to the new time. The job runs once then, and the series keeps its time.
@@ -279,6 +286,8 @@ the tab is visible and refetch at once on focus. A request that fails with 401 s
 5. **Activity** (`/ui/activity`).
    - Pinned at the top: **Waiting on you** (the user's decision). A run is waiting when it was
      promoted or ended `needs_you`, it hasn't been dismissed, and its tab is not known to be closed.
+     - Runs imported from claude-reminders (`legacy`) are never listed, so a cutover does not flood
+       the list.
      - Each run has a Dismiss button (`POST /v1/runs/{id}/dismiss`, setting `acknowledged_at`).
      - Each tick checks the terminals of promoted runs that are still waiting and stamps a new
        `tab_closed_at` on any that are gone. Closing the tab in Herdr therefore clears the run within

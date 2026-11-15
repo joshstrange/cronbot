@@ -3,7 +3,8 @@
 cronbot is the successor to claude-reminders. It keeps the same verbs and flags
 (`add`, `edit`, `list`, `show`, `next`, `snooze`, `rm`, `done`, `fire`,
 `doctor`), so muscle memory carries over, and adds `--agent`, `report`, `runs`,
-`tick`, `serve`, `install`, `uninstall` and `import`.
+`tick`, `daemon`, `ui`, `install`, `uninstall` and `import`. (`serve` still works as
+a deprecated alias of `daemon`.)
 
 **Never run both schedulers live.** claude-reminders and cronbot each dispatch
 every job that is due, so with both running every job fires twice. And each
@@ -37,6 +38,15 @@ step, not the first.
       start cronbot: `cronbot install` (or `cronbot install --alias remind`).
       `--alias` refuses to replace a link that points at another tool.
    4. Check: `cronbot list`, then `cronbot doctor`.
+
+cronbot runs as **one** background service, `com.cronbot.daemon` on macOS or
+`cronbot.service` on Linux: the API, the web UI and the scheduler in one process.
+If you ran an earlier cronbot that installed separate serve and tick services
+(`com.cronbot.serve` and `com.cronbot.tick`, or `cronbot-serve.service` and
+`cronbot-tick.service`/`.timer`), running `cronbot install` migrates them
+automatically: it stops and removes the old ones, then installs the daemon.
+Anything of yours that checks for the old labels to tell whether cronbot is live
+should check for `com.cronbot.daemon` too.
 4. From now on, change jobs in cronbot only. Do not re-import: the old JSON
    no longer matches what cronbot has run.
 
@@ -54,6 +64,8 @@ step, not the first.
 
 ## Differences to know about
 
+- There is a web UI: run `cronbot ui` to sign in (see [web-ui.md](web-ui.md)).
+  Runs imported from claude-reminders never appear in its "Waiting on you".
 - Runs start hidden, and you only see a tab when the agent reports `needs-you`
   (or anything unexpected happens). See [how-runs-work.md](how-runs-work.md).
 - The default Herdr space is `cronbot`, not `Reminders`. Set `default_workspace`

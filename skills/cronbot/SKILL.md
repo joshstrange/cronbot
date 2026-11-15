@@ -7,8 +7,8 @@ description: Schedule a future agent session to follow up on something from this
 
 Turn "let's check back on this in a week" into a real thing that happens.
 
-`cronbot add` writes a job to a local store. A scheduler runs `cronbot tick`
-every minute, and when a job comes due it starts a coding agent (Claude Code or
+`cronbot add` writes a job to a local store. The `cronbot daemon` service (installed by
+`cronbot install`) ticks every minute, and when a job comes due it starts a coding agent (Claude Code or
 Codex) in the right directory with the check already underway. The run is
 hidden. If the agent finds nothing to report, no one is bothered. If it needs
 the user, its tab appears in Herdr with a notification, so the user finds a live
@@ -113,7 +113,9 @@ cronbot list [--all] [--json]     what is pending
 cronbot next                      the soonest one
 cronbot show <id>                 full record as JSON
 cronbot edit <id> --text ...      change one in place, keeping its id
-cronbot snooze <id> 1w            push it further out
+cronbot snooze <id> 1w            push the whole series further out
+cronbot daemon                    the resident service (cronbot serve is an old alias)
+cronbot ui                        sign-in link for the web UI
 cronbot done <id>                 mark it done without running it
 cronbot rm <id>...                cancel it
 cronbot fire <id>                 run it now, tab visible
@@ -129,6 +131,10 @@ already scheduled: `add` mints a new id, and the id is what the brief, the
 notification and the run history are keyed on. Pass `''` to clear a field.
 Editing the due date of a recurring job moves **every** future occurrence, so
 say so when you do it.
+
+`cronbot snooze` moves the **series** (every later occurrence moves too). The
+web UI's Snooze moves only **one run** and leaves the series alone, so tell the
+user which one they are getting.
 
 If the user asks "what am I supposed to be following up on?", answer from
 `cronbot list`, not from memory.
