@@ -1,7 +1,7 @@
 // Store records as the wire shapes in @cronbot/protocol. Routes (and the
 // claude-reminders compat routes) build every job and run they return here.
 import { statSync } from 'node:fs';
-import { type Job, relative, resolve, type Run } from '@cronbot/core';
+import { isWaiting, type Job, relative, resolve, type Run } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
 import type {
   Derived,
@@ -98,7 +98,9 @@ export function decorateJob(job: Job, ctx: Ctx): JobJson {
 }
 
 /** A run as the API returns it. Dispatcher bookkeeping (`promote_deferrals`, `hook_reported`) stays internal. */
-export function serializeRun(run: Run): RunJson {
+export function serializeRun(
+  run: Run,
+): RunJson & { acknowledged_at: string | null; tab_closed_at: string | null; waiting: boolean } {
   return {
     id: run.id,
     job_id: run.job_id,
@@ -117,5 +119,8 @@ export function serializeRun(run: Run): RunJson {
     tab_label: run.tab_label,
     brief_path: run.brief_path,
     legacy: run.legacy,
+    acknowledged_at: run.acknowledged_at,
+    tab_closed_at: run.tab_closed_at,
+    waiting: isWaiting(run),
   };
 }

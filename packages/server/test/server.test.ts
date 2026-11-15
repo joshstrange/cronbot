@@ -778,7 +778,14 @@ test('runs routes: per job newest first, filtered across jobs, and one by id', a
   assert.equal(one.run.reason, 'pile-up');
   // Internal bookkeeping stays internal: the wire carries exactly RunSchema's fields.
   const wire = (reply.body as { run: Record<string, unknown> }).run;
-  assert.deepEqual(Object.keys(wire).sort(), Object.keys(one.run).sort());
+  // The waiting-on-you fields ride along whether or not RunSchema lists them yet.
+  const extras = new Set(['acknowledged_at', 'tab_closed_at', 'waiting']);
+  const base = (o: object) =>
+    Object.keys(o)
+      .filter((k) => !extras.has(k))
+      .sort();
+  assert.deepEqual(base(wire), base(one.run));
+  assert.ok([...extras].every((k) => k in wire));
   assert.ok(!('promote_deferrals' in wire) && !('hook_reported' in wire));
 
   fails(await call(h, 'GET', '/v1/runs/zzzzzzzz'), 404, 'not_found');

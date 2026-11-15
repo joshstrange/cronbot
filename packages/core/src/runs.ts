@@ -49,6 +49,10 @@ export interface Run {
    * waiting: it is never promoted or degraded again.
    */
   gave_up_at: string | null;
+  /** When the user dismissed this run from "waiting on you". */
+  acknowledged_at: string | null;
+  /** When the run's Herdr tab was seen closed. */
+  tab_closed_at: string | null;
   /** A run synthesised from a claude-reminders `fires[]` entry. */
   legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
@@ -108,8 +112,28 @@ const FINISHES_ONE_OFF: ReadonlySet<RunState> = new Set([
   'skipped',
 ]);
 
+/**
+ * Whether a run is waiting on the user: asking for them (promoted, or
+ * needs-you) and neither dismissed nor its tab closed. Imported legacy runs
+ * never are. `RunStore.waiting` is the SQL twin of this.
+ */
+export function isWaiting(run: Run): boolean {
+  return (
+    !run.legacy &&
+    run.acknowledged_at === null &&
+    run.tab_closed_at === null &&
+    (run.promoted_at !== null || run.state === 'needs_you')
+  );
+}
+
 function instant(dt: DateTime): string {
   return dt.toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;
+}
+
+function instantOf(name: string, iso: string): string {
+  const at = DateTime.fromISO(iso, { setZone: true });
+  if (!at.isValid) throw new Invalid(`${name} must be an ISO instant, got "${iso}"`);
+  return instant(at);
 }
 
 function toRun(row: RunsTable): Run {
@@ -222,6 +246,8 @@ export class RunStore {
         promote_deferrals: 0,
         promoting_at: null,
         gave_up_at: null,
+        acknowledged_at: null,
+        tab_closed_at: null,
         legacy: 0,
         hook_reported: 0,
         consume: consume ? 1 : 0,
@@ -284,22 +310,50 @@ export class RunStore {
     ).map(toRun);
   }
 
-  /** Runs newest first, optionally in one or more states and started at or after `since` (an ISO instant). */
+  /**
+   * Runs newest first, optionally in one or more states, of one job, started
+   * at or after `since` and before `until` (ISO instants), and strictly older
+   * than the run `before` (an id cursor, in the same order).
+   */
   list({
     state,
     since,
+    until,
+    job,
+    before,
     limit = 100,
-  }: { state?: RunState | readonly RunState[]; since?: string; limit?: number } = {}): Run[] {
+  }: {
+    state?: RunState | readonly RunState[];
+    since?: string;
+    until?: string;
+    job?: string;
+    before?: string;
+    limit?: number;
+  } = {}): Run[] {
     let q = this.db.selectFrom('runs').selectAll();
     if (state !== undefined) {
       const states = typeof state === 'string' ? [state] : [...state];
       if (states.length === 0) return [];
       q = q.where('state', 'in', states);
     }
-    if (since !== undefined) {
-      const at = DateTime.fromISO(since, { setZone: true });
-      if (!at.isValid) throw new Invalid(`since must be an ISO instant, got "${since}"`);
-      q = q.where('started_at', '>=', instant(at));
+    if (since !== undefined) q = q.where('started_at', '>=', instantOf('since', since));
+    if (until !== undefined) q = q.where('started_at', '<', instantOf('until', until));
+    if (job !== undefined) q = q.where('job_id', '=', job);
+    if (before !== undefined) {
+      const cursor = mustRun(this.db, before);
+      const rowid = first(
+        this.db,
+        this.db
+          .selectFrom('runs')
+          .select(sql<number>`rowid`.as('rowid'))
+          .where('id', '=', before),
+      )?.rowid as number;
+      q = q.where((eb) =>
+        eb.or([
+          eb('started_at', '<', cursor.started_at),
+          eb.and([eb('started_at', '=', cursor.started_at), eb(sql`rowid`, '<', rowid)]),
+        ]),
+      );
     }
     return all(
       this.db,
@@ -308,6 +362,78 @@ export class RunStore {
         .orderBy(sql`rowid`, 'desc')
         .limit(limit),
     ).map(toRun);
+  }
+
+  /** Runs waiting on the user, newest first: the SQL twin of `isWaiting`. */
+  waiting(): Run[] {
+    return all(this.db, this.waitingQuery()).map(toRun);
+  }
+
+  /** `waiting()` restricted to runs whose tab was shown and whose terminal is known. */
+  waitingWithTab(): Run[] {
+    return all(
+      this.db,
+      this.waitingQuery().where('promoted_at', 'is not', null).where('terminal', 'is not', null),
+    ).map(toRun);
+  }
+
+  private waitingQuery() {
+    return this.db
+      .selectFrom('runs')
+      .selectAll()
+      .where('legacy', '=', 0)
+      .where('acknowledged_at', 'is', null)
+      .where('tab_closed_at', 'is', null)
+      .where((eb) => eb.or([eb('promoted_at', 'is not', null), eb('state', '=', 'needs_you')]))
+      .orderBy('started_at', 'desc')
+      .orderBy(sql`rowid`, 'desc');
+  }
+
+  /** Dismiss a run from "waiting on you". Idempotent: the first time is kept. */
+  acknowledge(id: string): Run {
+    const now = this.clock();
+    return transaction(this.db, () => {
+      const run = mustRun(this.db, id);
+      if (run.acknowledged_at !== null) return run;
+      return patchRun(this.db, run, { acknowledged_at: instant(now) });
+    });
+  }
+
+  /** Record that the run's tab was seen closed; the first time is kept. */
+  markTabClosed(id: string): void {
+    const now = this.clock();
+    transaction(this.db, () => {
+      const run = mustRun(this.db, id);
+      if (run.tab_closed_at === null) patchRun(this.db, run, { tab_closed_at: instant(now) });
+    });
+  }
+
+  /**
+   * A job's run history at a glance: counts by state over all its runs, and
+   * the newest `n` states, newest first.
+   */
+  summary(jobId: string, n = 30): { counts: Partial<Record<RunState, number>>; last: RunState[] } {
+    const counts: Partial<Record<RunState, number>> = {};
+    const rows = all(
+      this.db,
+      this.db
+        .selectFrom('runs')
+        .select(['state', sql<number>`count(*)`.as('n')])
+        .where('job_id', '=', jobId)
+        .groupBy('state'),
+    );
+    for (const row of rows) counts[row.state as RunState] = row.n;
+    const last = all(
+      this.db,
+      this.db
+        .selectFrom('runs')
+        .select('state')
+        .where('job_id', '=', jobId)
+        .orderBy('started_at', 'desc')
+        .orderBy(sql`rowid`, 'desc')
+        .limit(n),
+    ).map((r) => r.state as RunState);
+    return { counts, last };
   }
 
   /** Every run still `running`, oldest first. */

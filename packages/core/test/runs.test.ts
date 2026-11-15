@@ -14,6 +14,7 @@ import {
   KILL_DELAY_MS,
   type Report,
   type Run,
+  isWaiting,
   RunStore,
 } from '../src/runs.js';
 import { advance, naive } from '../src/time.js';
@@ -109,6 +110,8 @@ test('start records a running run for the occurrence, with every field', () => {
     promote_deferrals: 0,
     promoting_at: null,
     gave_up_at: null,
+    acknowledged_at: null,
+    tab_closed_at: null,
     legacy: false,
     hook_reported: false,
     consume: true,
@@ -697,4 +700,162 @@ test('assertMayMutate: a run of a different job, or an unknown run, does not gua
   const run = h.started(other);
   assert.doesNotThrow(() => assertMayMutate(h.db, run.id, mine.id, 'edit'));
   assert.doesNotThrow(() => assertMayMutate(h.db, 'deadbeef', mine.id, 'edit'));
+});
+
+// --- waiting, paging and summaries ---------------------------------------------
+
+function fixture(h: Harness) {
+  const job = h.oneOff();
+  const mk = (fields: Record<string, string | number | null>) => {
+    const run = h.runs.start(job, job.due, 'claude');
+    if (Object.keys(fields).length > 0) h.setRun(run.id, fields);
+    h.clock.now = h.clock.now.plus({ minutes: 1 });
+    return h.runs.get(run.id);
+  };
+  return { job, mk };
+}
+
+test('waiting includes promoted and needs_you runs', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  const promoted = mk({ promoted_at: '2026-09-01T14:00:00Z' });
+  const needs = mk({ state: 'needs_you' });
+  mk({});
+  mk({ state: 'nothing' });
+  assert.deepEqual(
+    h.runs.waiting().map((r) => r.id),
+    [needs.id, promoted.id],
+  );
+});
+
+test('waiting excludes acknowledged, tab-closed and legacy runs', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  const kept = mk({ state: 'needs_you' });
+  mk({ state: 'needs_you', acknowledged_at: '2026-09-01T15:00:00Z' });
+  mk({ state: 'needs_you', tab_closed_at: '2026-09-01T15:00:00Z' });
+  mk({ state: 'needs_you', legacy: 1 });
+  mk({ promoted_at: '2026-09-01T14:00:00Z', terminal: null, legacy: 1 });
+  assert.deepEqual(
+    h.runs.waiting().map((r) => r.id),
+    [kept.id],
+  );
+});
+
+test('isWaiting agrees with waiting() for every fixture run', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  mk({ state: 'needs_you' });
+  mk({ state: 'needs_you', acknowledged_at: '2026-09-01T15:00:00Z' });
+  mk({ state: 'needs_you', tab_closed_at: '2026-09-01T15:00:00Z' });
+  mk({ state: 'needs_you', legacy: 1 });
+  mk({ promoted_at: '2026-09-01T14:00:00Z', legacy: 1 });
+  mk({ promoted_at: '2026-09-01T14:00:00Z' });
+  mk({ state: 'nothing' });
+  mk({});
+  const waiting = new Set(h.runs.waiting().map((r) => r.id));
+  const every = h.runs.list({ limit: 100 });
+  assert.equal(every.length, 8);
+  for (const run of every) assert.equal(isWaiting(run), waiting.has(run.id), run.id);
+});
+
+test('waitingWithTab needs a promotion and a terminal', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  const shown = mk({ promoted_at: '2026-09-01T14:00:00Z', terminal: 't1' });
+  mk({ promoted_at: '2026-09-01T14:00:00Z' });
+  mk({ state: 'needs_you', terminal: 't2' });
+  assert.deepEqual(
+    h.runs.waitingWithTab().map((r) => r.id),
+    [shown.id],
+  );
+});
+
+test('list filters by job and pages with before', () => {
+  const h = harness();
+  const { job, mk } = fixture(h);
+  const other = h.recurring();
+  h.runs.start(other, other.due, 'claude');
+  const ids = [1, 2, 3, 4, 5].map(() => mk({}).id);
+  const newest = ids.slice().reverse();
+  const page1 = h.runs.list({ job: job.id, limit: 2 });
+  assert.deepEqual(
+    page1.map((r) => r.id),
+    newest.slice(0, 2),
+  );
+  const page2 = h.runs.list({ job: job.id, limit: 2, before: page1[1]?.id as string });
+  assert.deepEqual(
+    page2.map((r) => r.id),
+    newest.slice(2, 4),
+  );
+  const page3 = h.runs.list({ job: job.id, limit: 2, before: page2[1]?.id as string });
+  assert.deepEqual(
+    page3.map((r) => r.id),
+    newest.slice(4),
+  );
+});
+
+test('list pages across runs sharing a started_at', () => {
+  const h = harness();
+  const job = h.oneOff();
+  const ids = [1, 2, 3].map(() => h.runs.start(job, job.due, 'claude').id).reverse();
+  const first = h.runs.list({ limit: 1 });
+  assert.deepEqual(
+    h.runs.list({ before: first[0]?.id as string }).map((r) => r.id),
+    ids.slice(1),
+  );
+});
+
+test('list with an unknown before is NotFound', () => {
+  const h = harness();
+  assert.throws(() => h.runs.list({ before: 'deadbeef' }), NotFound);
+});
+
+test('list until is exclusive', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  const a = mk({});
+  const b = mk({});
+  assert.deepEqual(
+    h.runs.list({ until: b.started_at }).map((r) => r.id),
+    [a.id],
+  );
+});
+
+test('summary counts by state and returns the newest 30 states', () => {
+  const h = harness();
+  const { job, mk } = fixture(h);
+  for (let i = 0; i < 35; i++) mk({ state: i % 5 === 0 ? 'failed' : 'nothing' });
+  mk({ state: 'needs_you' });
+  const s = h.runs.summary(job.id);
+  assert.deepEqual(s.counts, { failed: 7, nothing: 28, needs_you: 1 });
+  assert.equal(s.last.length, 30);
+  assert.equal(s.last[0], 'needs_you');
+  assert.equal(h.runs.summary(job.id, 2).last.length, 2);
+  assert.deepEqual(h.runs.summary('nojob'), { counts: {}, last: [] });
+});
+
+test('acknowledge keeps the first timestamp', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  const run = mk({ state: 'needs_you' });
+  const first = h.runs.acknowledge(run.id);
+  assert.equal(first.acknowledged_at, '2026-09-01T14:01:00Z');
+  h.clock.now = h.clock.now.plus({ hours: 1 });
+  assert.equal(h.runs.acknowledge(run.id).acknowledged_at, '2026-09-01T14:01:00Z');
+  assert.equal(h.runs.waiting().length, 0);
+  assert.throws(() => h.runs.acknowledge('deadbeef'), NotFound);
+});
+
+test('markTabClosed takes a run off waiting and keeps the first time', () => {
+  const h = harness();
+  const { mk } = fixture(h);
+  const run = mk({ state: 'needs_you' });
+  h.runs.markTabClosed(run.id);
+  const at = h.runs.get(run.id).tab_closed_at;
+  assert.equal(at, '2026-09-01T14:01:00Z');
+  h.clock.now = h.clock.now.plus({ hours: 1 });
+  h.runs.markTabClosed(run.id);
+  assert.equal(h.runs.get(run.id).tab_closed_at, at);
+  assert.equal(h.runs.waiting().length, 0);
 });
