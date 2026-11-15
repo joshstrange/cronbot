@@ -221,6 +221,34 @@ test('GET /ui/login shows a confirm page and does not consume the code', async (
   assert.equal((await submitLogin(h, code)).status, 302);
 });
 
+test('the confirm and bad-link pages are readable on a phone, with no scripts or assets', async () => {
+  const h = harness();
+  const pages = [
+    await confirmPage(h, await loginCode(h)),
+    await confirmPage(h, ''),
+    await submitLogin(h, 'not-a-code'),
+  ];
+  assert.deepEqual(
+    pages.map((p) => p.status),
+    [200, 400, 400],
+  );
+  for (const page of pages) {
+    const html = await page.text();
+    assert.ok(
+      html.includes('<meta name="viewport" content="width=device-width, initial-scale=1">'),
+      html,
+    );
+    const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+    assert.match(style, /font(?:-size)?:\s*18px/);
+    assert.match(style, /@media \(prefers-color-scheme: dark\)/);
+    assert.ok(!/<script|<link|src=|url\(/i.test(html), html);
+  }
+  const confirm = await (await confirmPage(h, await loginCode(h))).text();
+  const button = /button\s*\{([^}]*)\}/.exec(confirm)?.[1] ?? '';
+  assert.match(button, /width:\s*100%/);
+  assert.match(button, /min-height:\s*48px/);
+});
+
 test('the confirm page escapes the code', async () => {
   const h = harness();
   const page = await confirmPage(h, '"><script>alert(1)</script>');

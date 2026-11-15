@@ -18,35 +18,59 @@ const HTML_ESCAPES: Record<string, string> = {
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch] as string);
 
 /**
- * What a sign-in link opens. It only asks: link previewers (iMessage, Slack)
- * fetch links with GET or HEAD, and must neither burn the code nor get the
- * session. The button posts the code back to redeem it.
+ * The sign-in pages' look, inline: plain HTML and CSS, no scripts and no
+ * assets. A system font at 18px in a centred card, a full-width 48px button
+ * for a thumb, and dark colours when the device asks for them.
  */
-function confirmPage(code: string): string {
+const PAGE_STYLE = `:root { color-scheme: light dark; --bg: #f4f5f7; --card: #fff; --fg: #1d1f23; --muted: #5b616b; --accent: #1f6feb; --accent-fg: #fff; --code: #eef0f3; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111317; --card: #1c1f25; --fg: #e8eaed; --muted: #a1a7b0; --accent: #4c8dff; --accent-fg: #0b0d10; --code: #2a2e35; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); color: var(--fg); font: 18px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { width: 100%; max-width: 26rem; padding: 24px; border-radius: 12px; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / 0.15); }
+h1 { margin: 0 0 8px; font-size: 22px; }
+p { margin: 0 0 20px; color: var(--muted); }
+p:last-child { margin-bottom: 0; }
+code { padding: 1px 6px; border-radius: 4px; background: var(--code); color: var(--fg); font-size: 16px; }
+button { display: block; width: 100%; min-height: 48px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font: inherit; font-weight: 600; cursor: pointer; }
+button:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }`;
+
+function page(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cronbot: sign in</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem">
-<p>Sign in to cronbot on this device?</p>
-<form method="post" action="${LOGIN_PATH}">
-<input type="hidden" name="code" value="${escapeHtml(code)}">
-<button type="submit">Sign in on this device</button>
-</form>
+<title>${title}</title>
+<style>${PAGE_STYLE}</style></head>
+<body>
+<main>
+${body}
+</main>
 </body>
 </html>
 `;
 }
 
-const BAD_LINK_PAGE = `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cronbot: sign-in link</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem">
-<p>This sign-in link is invalid, used or expired. Run <code>cronbot ui</code> for a new one.</p>
-</body>
-</html>
-`;
+/**
+ * What a sign-in link opens. It only asks: link previewers (iMessage, Slack)
+ * fetch links with GET or HEAD, and must neither burn the code nor get the
+ * session. The button posts the code back to redeem it.
+ */
+function confirmPage(code: string): string {
+  return page(
+    'cronbot: sign in',
+    `<h1>cronbot</h1>
+<p>Sign in to cronbot on this device?</p>
+<form method="post" action="${LOGIN_PATH}">
+<input type="hidden" name="code" value="${escapeHtml(code)}">
+<button type="submit">Sign in on this device</button>
+</form>`,
+  );
+}
+
+const BAD_LINK_PAGE = page(
+  'cronbot: sign-in link',
+  `<h1>cronbot</h1>
+<p>This sign-in link is invalid, used or expired. Run <code>cronbot ui</code> for a new one.</p>`,
+);
 
 const BROWSERS: [RegExp, string][] = [
   [/\bEdg(?:e|A|iOS)?\//, 'Edge'],
