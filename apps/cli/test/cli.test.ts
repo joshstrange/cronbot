@@ -1,7 +1,7 @@
 import { testConfigDir, testHome, testRoot } from '@cronbot/testkit/env';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -268,7 +268,7 @@ test('errors print "cronbot: <message>" on stderr and exit 1', async () => {
   assert.match(both.stderr, /^cronbot: /);
 });
 
-test('with the server down every API command exits 1 with the restart hint', async () => {
+test('with the server down every API command but report exits 1 with the restart hint', async () => {
   const dir = join(testRoot, 'down-config');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'config.toml'), `[serve]\nport = ${await freePort()}\n`);
@@ -284,7 +284,6 @@ test('with the server down every API command exits 1 with the restart hint', asy
     ['rm', 'x'],
     ['done', 'x'],
     ['runs', 'x'],
-    ['report', 'nothing', '--run', 'r1'],
   ];
   for (const args of calls) {
     const r = await cli(args, { env });
@@ -296,6 +295,82 @@ test('with the server down every API command exits 1 with the restart hint', asy
     );
   }
   assert.ok(paths().token);
+});
+
+/** Env for a CLI whose server is down, with its own state dir (and so its own mailbox). */
+async function serverDown(): Promise<{ env: Record<string, string>; inbox: string }> {
+  const config = mkdtempSync(join(testRoot, 'down-config-'));
+  const state = mkdtempSync(join(testRoot, 'down-state-'));
+  writeFileSync(join(config, 'config.toml'), `[serve]\nport = ${await freePort()}\n`);
+  return {
+    env: { CRONBOT_CONFIG_DIR: config, CRONBOT_STATE_DIR: state },
+    inbox: join(state, 'inbox'),
+  };
+}
+
+test('cli: report with the server down writes one mailbox file with the exact body and exits 0', async () => {
+  const { env, inbox } = await serverDown();
+  const hook = JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-1' });
+  const r = await cli(
+    ['report', '--if-unreported', '--hook-stdin', '--summary', 'sum', '--reason', 'why'],
+    { env: { ...env, CRONBOT_RUN: 'run-1' }, stdin: hook },
+  );
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  const files = readdirSync(inbox);
+  assert.equal(files.length, 1);
+  const file = join(inbox, files[0] as string);
+  assert.equal(r.stderr, `cronbot: server unreachable; report queued in the mailbox (${file})\n`);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+    run: 'run-1',
+    body: { outcome: 'if_unreported', reason: 'why', summary: 'sum', hook_raw: hook },
+  });
+
+  const s = await cli(['report', 'snooze', '2h', '--run', 'run-2'], { env });
+  assert.equal(s.code, 0, s.stderr);
+  const second = readdirSync(inbox).find((f) => f.startsWith('run-2-')) as string;
+  assert.deepEqual(JSON.parse(readFileSync(join(inbox, second), 'utf8')), {
+    run: 'run-2',
+    body: { outcome: 'snooze', for: '2h' },
+  });
+});
+
+test('cli: report on a 4xx does not write the mailbox and exits 1', async () => {
+  const r = await cli(['report', 'nothing', '--run', 'no-such-run']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^cronbot: .*no-such-run.*\n$/);
+  assert.equal(r.stderr.includes('mailbox'), false);
+  let queued: string[] = [];
+  try {
+    queued = readdirSync(paths().inbox).filter((f) => f.endsWith('.json'));
+  } catch {
+    // No mailbox at all is fine too.
+  }
+  assert.deepEqual(queued, []);
+});
+
+test('cli: the mailbox file is written atomically (no .tmp left behind; name pattern)', async () => {
+  const { env, inbox } = await serverDown();
+  const before = Date.now();
+  const r = await cli(['report', 'needs-you', '--run', 'abc123'], { env });
+  assert.equal(r.code, 0, r.stderr);
+  const files = readdirSync(inbox);
+  assert.equal(files.length, 1, files.join(', '));
+  const m = /^abc123-(\d+)-[0-9a-f]{6}\.json$/.exec(files[0] as string);
+  assert.ok(m, files[0]);
+  assert.ok(Number(m[1]) >= before && Number(m[1]) <= Date.now());
+  assert.ok(!files.some((f) => f.startsWith('.') || f.endsWith('.tmp')));
+});
+
+test('cli: a report that can be neither sent nor queued prints both errors and exits 1', async () => {
+  const { env, inbox } = await serverDown();
+  // A file where the mailbox dir should be: the write fails, as in a sandbox that forbids it.
+  mkdirSync(join(inbox, '..'), { recursive: true });
+  writeFileSync(inbox, '');
+  const r = await cli(['report', 'nothing', '--run', 'r1'], { env });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^cronbot: the server is not running\. Start it with: .*\n/);
+  assert.match(r.stderr, /\ncronbot: cannot queue the report in the mailbox \(.+inbox\): .+\n$/);
 });
 
 test('fire runs the dispatcher in-process and tick dry-runs', async () => {

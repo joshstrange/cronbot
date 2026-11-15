@@ -1,5 +1,20 @@
+import { ApiUnavailable } from '@cronbot/client';
+import { paths } from '@cronbot/core';
+import { queueReport } from '@cronbot/dispatch';
 import type { Report } from '@cronbot/protocol';
 import type { Register } from './types.js';
+
+/** The server could not be reached, and the report could not be queued in the mailbox either. */
+export class ReportNotQueued extends Error {
+  readonly unavailable: ApiUnavailable;
+
+  constructor(unavailable: ApiUnavailable, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`cannot queue the report in the mailbox (${paths().inbox}): ${detail}`, { cause });
+    this.name = 'ReportNotQueued';
+    this.unavailable = unavailable;
+  }
+}
 
 interface ReportOptions {
   run?: string;
@@ -58,7 +73,23 @@ export const report: Register = (program, env) => {
         }
       }
 
-      const res = await env.client(runId).report(runId, body);
+      let res;
+      try {
+        res = await env.client(runId).report(runId, body);
+      } catch (e) {
+        // The server answered and refused (ApiError): that stands. Only a
+        // server that can't be reached at all (down, or blocked by an agent's
+        // sandbox) gets the report queued, for `serve` or `tick` to apply.
+        if (!(e instanceof ApiUnavailable)) throw e;
+        let file: string;
+        try {
+          file = queueReport(runId, body);
+        } catch (writeError) {
+          throw new ReportNotQueued(e, writeError);
+        }
+        env.err(`cronbot: server unreachable; report queued in the mailbox (${file})\n`);
+        return;
+      }
       env.out(`run ${res.run.id}: ${res.run.state}\n`);
     });
 };

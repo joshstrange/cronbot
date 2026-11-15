@@ -11,6 +11,8 @@ export interface Paths {
   briefs: string;
   runsDir: string;
   binDir: string;
+  /** The report mailbox: `cronbot report` queues here when the server can't be reached. */
+  inbox: string;
 }
 
 /** An env var's value, with the empty string treated as unset. */
@@ -50,5 +52,6 @@ export function paths(): Paths {
     briefs: join(stateDir, 'briefs'),
     runsDir: join(stateDir, 'runs'),
     binDir: join(stateDir, 'bin'),
+    inbox: join(stateDir, 'inbox'),
   };
 }

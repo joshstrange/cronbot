@@ -6,6 +6,7 @@ import { Claimed, Forbidden, type Job, MAX_DEFERRALS, paths, type Run } from '@c
 import { setupPath } from '@cronbot/platform';
 import type { Ctx } from './ctx.js';
 import { degrade } from './degrade.js';
+import { drainInbox } from './inbox.js';
 import {
   agentFor,
   agentNotFound,
@@ -193,6 +194,9 @@ function deadReason(run: Run): string {
 
 async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
   const report = emptyReport(false);
+  // Reports mailed while the server was down (or unreachable from an agent's
+  // sandbox) land before the backstop could time their runs out.
+  await drainInbox(ctx);
   ctx.jobs.clearStaleClaims();
   const spaces: SpaceCache = new Map();
 
@@ -317,7 +321,7 @@ async function dryRun(ctx: Ctx, now: DateTime, print: (line: string) => void): P
 }
 
 /**
- * One dispatcher pass (spec §8): clear stale claims, run the timeout
+ * One dispatcher pass (spec §8): drain the report mailbox, clear stale claims, run the timeout
  * backstop, retry pending promotions, then launch due jobs hidden, up to
  * MAX_LAUNCHES_PER_TICK and while fewer than MAX_RUNNING runs are open, and
  * finalize each. A tick already running elsewhere makes this one a silent

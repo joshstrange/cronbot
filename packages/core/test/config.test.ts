@@ -211,6 +211,7 @@ test('paths honour overrides and XDG', () => {
       assert.equal(p.briefs, '/home/test/override-state/briefs');
       assert.equal(p.runsDir, '/home/test/override-state/runs');
       assert.equal(p.binDir, '/home/test/override-state/bin');
+      assert.equal(p.inbox, '/home/test/override-state/inbox');
     },
   );
   withEnv({ CRONBOT_STATE_DIR: undefined, XDG_STATE_HOME: '/home/test/xdg-state' }, () => {

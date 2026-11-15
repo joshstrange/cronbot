@@ -8,8 +8,11 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -30,6 +33,7 @@ import type { NotifyOptions, Platform } from '@cronbot/platform';
 import { type Stubs, useStubs } from '@cronbot/testkit';
 import { type Ctx, makeCtx, resolveCronbotBin } from '../src/ctx.js';
 import { degrade } from '../src/degrade.js';
+import { drainInbox, INBOX_RECLAIM_MS, queueReport } from '../src/inbox.js';
 import { hcNameFor, launch } from '../src/launch.js';
 import { promote, quietClose } from '../src/promote.js';
 import { fire, tick, tryLock } from '../src/tick.js';
@@ -242,6 +246,9 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
     '--approve-for-me',
   ]);
   assert.equal(codex.run?.agent, 'codex');
+  // Its sandbox can't reach the server, so its report mailbox is made writable.
+  assert.deepEqual(codexArgv.slice(6, 8), ['--add-dir', paths().inbox]);
+  assert.equal(statSync(paths().inbox).mode & 0o777, 0o700);
 
   // The job's own agent, at the job's own (tighter) permission mode.
   const claude = await launch(
@@ -1178,4 +1185,168 @@ test('fire refuses a job awaiting approval and leaves it alone', async () => {
   await assert.rejects(fire(job.id, h.ctx, { consume: true }), Forbidden);
   assert.equal(h.hcRuns().length, 0);
   assert.equal(h.job(job.id).claim_pid, null);
+});
+
+// --- the report mailbox ---------------------------------------------------------
+
+/** An empty mailbox, so each test sees only its own files. */
+function emptyInbox(): string {
+  rmSync(paths().inbox, { recursive: true, force: true });
+  mkdirSync(paths().inbox, { recursive: true, mode: 0o700 });
+  return paths().inbox;
+}
+
+const inboxFiles = (): string[] => readdirSync(paths().inbox).sort();
+
+test('dispatch: drainInbox applies a nothing report → run nothing, terminal killed (quietClose), file deleted', async () => {
+  const h = harness();
+  emptyInbox();
+  const run = await hiddenRun(h);
+  const file = queueReport(run.id, { outcome: 'nothing', reason: 'no new mail' });
+  assert.deepEqual(inboxFiles(), [file.slice(paths().inbox.length + 1)]);
+
+  const res = await drainInbox(h.ctx);
+  assert.deepEqual(res, { applied: 1, ignored: 0, failed: 0 });
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'nothing');
+  assert.equal(after.reason, 'no new mail');
+  assert.equal(h.job(run.job_id).status, 'done');
+  assert.deepEqual(inboxFiles(), []);
+  await until(() => h.stubs.calls().some((c) => c[1] === 'kill'));
+  assert.deepEqual(
+    h.stubs.calls().find((c) => c[1] === 'kill'),
+    ['hc', 'kill', 't42'],
+  );
+  assert.ok(
+    h.logs.some((l) => l.includes(run.id) && l.includes('applied')),
+    h.logs.join('\n'),
+  );
+});
+
+test('dispatch: drainInbox with hook_raw for another session → ignored, file deleted', async () => {
+  const h = harness();
+  emptyInbox();
+  const run = await hiddenRun(h, { agent: 'codex' });
+  queueReport(run.id, {
+    outcome: 'if_unreported',
+    hook_raw: JSON.stringify({ type: 'something-else' }),
+  });
+  assert.deepEqual(await drainInbox(h.ctx), { applied: 0, ignored: 1, failed: 0 });
+  assert.equal(h.ctx.runs.get(run.id).state, 'running');
+  assert.deepEqual(inboxFiles(), []);
+  assert.ok(
+    h.logs.some((l) => l.includes(run.id) && l.includes('ignored')),
+    h.logs.join('\n'),
+  );
+});
+
+test('dispatch: invalid file → moved to failed/ with .error.txt, others still processed', async () => {
+  const h = harness();
+  const inbox = emptyInbox();
+  const run = await hiddenRun(h);
+  writeFileSync(join(inbox, 'a-1-000000.json'), 'not json');
+  writeFileSync(
+    join(inbox, 'b-2-000000.json'),
+    JSON.stringify({ run: run.id, body: { outcome: 'done' } }),
+  );
+  writeFileSync(
+    join(inbox, 'c-3-000000.json'),
+    JSON.stringify({ run: 'zzzzzzzz', body: { outcome: 'nothing' } }),
+  );
+  queueReport(run.id, { outcome: 'needs_you', summary: 'a question' });
+  // Not mail: a write in progress and a dotfile are left alone.
+  writeFileSync(join(inbox, '.d-4-000000.json.tmp'), '{');
+  writeFileSync(join(inbox, 'e-5-000000.json.tmp'), '{');
+
+  assert.deepEqual(await drainInbox(h.ctx), { applied: 1, ignored: 0, failed: 3 });
+  assert.equal(h.ctx.runs.get(run.id).state, 'needs_you');
+  assert.deepEqual(inboxFiles(), ['.d-4-000000.json.tmp', 'e-5-000000.json.tmp', 'failed']);
+  const failed = readdirSync(join(inbox, 'failed')).sort();
+  assert.deepEqual(failed, [
+    'a-1-000000.json',
+    'a-1-000000.json.error.txt',
+    'b-2-000000.json',
+    'b-2-000000.json.error.txt',
+    'c-3-000000.json',
+    'c-3-000000.json.error.txt',
+  ]);
+  assert.equal(readFileSync(join(inbox, 'failed', 'a-1-000000.json'), 'utf8'), 'not json');
+  assert.match(readFileSync(join(inbox, 'failed', 'a-1-000000.json.error.txt'), 'utf8'), /JSON/);
+  assert.match(readFileSync(join(inbox, 'failed', 'b-2-000000.json.error.txt'), 'utf8'), /outcome/);
+  assert.match(
+    readFileSync(join(inbox, 'failed', 'c-3-000000.json.error.txt'), 'utf8'),
+    /zzzzzzzz/,
+  );
+  assert.equal(h.logs.filter((l) => l.includes('failed/')).length, 3, h.logs.join('\n'));
+
+  // Failed mail is never retried.
+  assert.deepEqual(await drainInbox(h.ctx), { applied: 0, ignored: 0, failed: 0 });
+});
+
+test('dispatch: two concurrent drains apply each file exactly once', async () => {
+  const h = harness();
+  emptyInbox();
+  const runs: Run[] = [];
+  for (let i = 0; i < 6; i++) {
+    runs.push(await hiddenRun(h, { text: `job ${i}`, label: `job-${i}` }));
+  }
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  // needs-you reports, so each drain awaits a promotion and the two interleave.
+  for (const run of runs) queueReport(run.id, { outcome: 'needs_you', summary: run.id });
+
+  const [a, b] = await Promise.all([drainInbox(h.ctx), drainInbox(h.ctx)]);
+  assert.equal(a.applied + b.applied, runs.length);
+  assert.ok(a.applied > 0 && b.applied > 0, 'both drains took part');
+  assert.equal(a.failed + b.failed + a.ignored + b.ignored, 0);
+  for (const run of runs) assert.equal(h.ctx.runs.get(run.id).state, 'needs_you');
+  const applied = h.logs.filter((l) => l.startsWith('mailbox:') && l.includes('applied'));
+  assert.equal(applied.length, runs.length, applied.join('\n'));
+  assert.deepEqual(inboxFiles(), []);
+});
+
+test('dispatch: a claim older than 10 minutes is reclaimed whether or not its drain is alive; a fresh one is not', async () => {
+  const h = harness();
+  const inbox = emptyInbox();
+  const deadRun = await hiddenRun(h, { text: 'dead drain', label: 'dead' });
+  const liveRun = await hiddenRun(h, { text: 'live drain', label: 'live' });
+  const fresh = await hiddenRun(h, { text: 'fresh', label: 'fresh' });
+  const dead = 2 ** 22 + 12345; // above any pid this machine hands out
+  for (const [run, pid, age] of [
+    [deadRun, dead, INBOX_RECLAIM_MS + 60_000],
+    // A live process (this one) that kept a claim too long, e.g. a serve that
+    // could not move bad mail aside: still taken over, so it is retried.
+    [liveRun, process.pid, INBOX_RECLAIM_MS + 60_000],
+    [fresh, dead, 60_000],
+  ] as const) {
+    const file = queueReport(run.id, { outcome: 'nothing' });
+    const claimed = `${file}.processing-${pid}`;
+    renameSync(file, claimed);
+    const when = new Date(Date.now() - age);
+    utimesSync(claimed, when, when);
+  }
+  assert.deepEqual(await drainInbox(h.ctx), { applied: 2, ignored: 0, failed: 0 });
+  assert.equal(h.ctx.runs.get(deadRun.id).state, 'nothing');
+  assert.equal(h.ctx.runs.get(liveRun.id).state, 'nothing');
+  assert.equal(h.ctx.runs.get(fresh.id).state, 'running');
+  assert.equal(inboxFiles().length, 1);
+  assert.match(inboxFiles()[0] as string, new RegExp(`^${fresh.id}-.+\\.processing-${dead}$`));
+  rmSync(inbox, { recursive: true, force: true });
+});
+
+test('dispatch: tick drains the inbox before the timeout backstop (a report mailed 31 min after launch wins over no_report)', async () => {
+  const h = harness();
+  emptyInbox();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  h.clock.now = START.plus({ minutes: 31 });
+  queueReport(run.id, { outcome: 'nothing', reason: 'quiet week' });
+
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.timedOut, []);
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'nothing');
+  assert.equal(after.reason, 'quiet week');
+  assert.equal(after.promoted_at, null);
+  assert.deepEqual(inboxFiles(), []);
+  assert.deepEqual(titles(h), []);
 });

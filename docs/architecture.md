@@ -37,7 +37,7 @@ dependencies external.
 | `packages/herdr` | wrappers for the `hc` command and `herdr-app`. |
 | `packages/agents` | the Claude Code and Codex adapters: launch arguments, hook wiring, trust checks. |
 | `packages/platform` | launchd and systemd, desktop notifications, PATH repair. |
-| `packages/dispatch` | brief, launch, promote, degrade, tick, fire. |
+| `packages/dispatch` | brief, launch, promote, degrade, tick, fire, applying reports, the report mailbox. |
 | `packages/server` | the Hono app: routes, optional claude-reminders compatibility, listen. |
 | `packages/testkit` | private, test-only: temp state, stub `hc`, stub Herdr app, stub agent. |
 | `apps/cli` | the `cronbot` command. Wires everything together. |
@@ -52,13 +52,17 @@ Enforced by `test/boundaries.test.ts`, which reads every workspace's
 | core, protocol, herdr, platform | nothing internal |
 | client | protocol |
 | agents | core |
-| dispatch | core, herdr, agents, platform |
+| dispatch | core, protocol, herdr, agents, platform |
 | server | core, protocol, dispatch |
 | testkit | core |
 | apps/cli | everything above |
 | apps/web (planned) | client, protocol |
 | packages/mcp (planned) | client, protocol |
 | packages/auth (planned) | core |
+
+`dispatch` depends on `protocol` for one reason: the report mailbox checks
+each queued report against protocol's `ReportSchema`, the same schema the HTTP
+route uses. protocol depends only on zod, so this adds no cycle.
 
 `protocol` and `client` must stay browser-safe: no `node:` imports, no
 Node-only dependencies. Nothing imports another package's `src/*` path; each

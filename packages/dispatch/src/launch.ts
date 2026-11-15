@@ -15,6 +15,7 @@ import { promptFor, systemPrompt, writeBrief } from './brief.js';
 import type { Ctx } from './ctx.js';
 import { cwdFor } from './cwd.js';
 import { degrade } from './degrade.js';
+import { ensureInbox } from './inbox.js';
 import { closeTerminal, errorText, isTransient, promote, type SpaceCache } from './promote.js';
 
 export interface LaunchResult {
@@ -229,6 +230,7 @@ export async function launch(
       cronbotBin: ctx.cronbotBin,
       runDir: join(paths().runsDir, run.id),
       permissionMode: permissionModeFor(job, ctx.config),
+      inboxDir: ensureInbox(),
       command: program,
       // The dirs this dispatcher uses, so the agent's report reaches the same
       // server with the same token, whatever environment hc starts it in.

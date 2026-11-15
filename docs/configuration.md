@@ -119,8 +119,11 @@ never touched. Two cases are not verified yet:
 
 - Claude's `plan` mode may not run shell commands at all, so a `plan` run may
   be unable to report and end at its stop signal (shown to you) instead.
-- Codex's `read-only` and `ask` sandboxes may block the report's loopback HTTP
-  call; such a run then ends at the 30-minute backstop.
+- Codex's sandboxes block the report's loopback HTTP call. In `ask` and
+  `approve-for-me` the run is given write access to the report mailbox
+  (`<state>/inbox`) and the report arrives that way. A `read-only` run can't
+  write it, so it can't report quietly and is shown to you when it stops. See
+  [how-runs-work.md](how-runs-work.md#the-report-mailbox).
 
 ### A blocked action means the user is needed
 

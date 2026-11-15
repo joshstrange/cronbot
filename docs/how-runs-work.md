@@ -43,6 +43,39 @@ After promotion the agent may report again (for example `snooze` after you
 answer) to record the final outcome. That updates the record but never closes
 the terminal.
 
+### The report mailbox
+
+`cronbot report` normally posts to the server. When the server cannot be
+reached at all (it is down, or the agent's sandbox blocks the loopback port),
+the CLI instead writes the exact request it would have sent into the state
+directory's `inbox/`, as one file `<run>-<epoch ms>-<6 hex>.json`, prints
+`server unreachable; report queued in the mailbox (<file>)` and exits 0. The
+file is written to a dotfile first and renamed into place, so it is never read
+half written. A server that answers and refuses (a 4xx or 5xx) is not mailed:
+that error stands. If the mailbox cannot be written either, both errors are
+printed and the command fails.
+
+`cronbot serve` drains the mailbox when it starts and every 2 seconds, and
+every `cronbot tick` drains it first, before the timeout backstop, so mailed
+reports land even while the server is down. A drain applies each report exactly
+as the HTTP route does (closing or showing the terminal), then deletes the file.
+A file that is not a valid report, or whose run does not exist, moves to
+`inbox/failed/` with a `.error.txt` beside it saying why; it is never retried
+and never silently dropped. Each file is claimed by a rename before it is
+applied, so concurrent drains apply it once. A claim still there after 10
+minutes (its drain died, or got stuck) is taken over by the next drain.
+
+The turn-end signal (`report --if-unreported`) can reach the server over HTTP
+while the agent's own report is still waiting in the mailbox. The server drains
+the mailbox before it applies that signal, so a mailed `nothing` still closes
+the run quietly instead of the signal showing it.
+
+The mailbox carries only run reports, and a report acts only on its own run, so
+it cannot be used to get round the rule that an agent may not move its own job.
+The `inbox/` directory is mode 0700. Anything able to write your state
+directory can submit run reports this way; that is the same trust as the
+server's token file, which lives there too.
+
 ## Promotion
 
 Promoting a run makes it visible: cronbot adds the labels Herdr needs to show a
@@ -90,7 +123,7 @@ this to Thursdays".
 | Stopped without reporting | `Stop` hook | `notify` |
 | Waiting for input or approval | `Notification` hook | **none** |
 
-Two limits worth knowing, both specific to Codex:
+Three limits worth knowing, all specific to Codex:
 
 - **Codex hooks passed with `-c` never fire.** Codex only runs hooks from
   entries it trusts, and that trust lives in your own Codex config, which
@@ -100,6 +133,14 @@ Two limits worth knowing, both specific to Codex:
   permission prompt, in `read-only` or `ask` mode, is only caught by the
   30-minute backstop. In the auto modes the agent is told to `report needs-you`
   when an action is blocked, which is the main defence.
+- **Codex's sandbox cannot reach the server.** The workspace-write sandbox
+  (`ask` and `approve-for-me`) blocks the loopback connection, so cronbot
+  launches those runs with `--add-dir <state>/inbox` and their reports arrive
+  through the mailbox (above). `read-only` can write nowhere, so a `read-only`
+  Codex job **cannot report quietly**: every run reaches you through its
+  `notify` stop signal (or the backstop) as one that did not report. A job that
+  should be able to stay quiet needs `ask` or a looser mode. `bypass` has no
+  sandbox and reports over HTTP.
 
 ## Manual firing and recurrence
 

@@ -26,7 +26,9 @@ const ALLOWED: Record<string, readonly string[]> = {
   'packages/herdr': [],
   'packages/platform': [],
   'packages/agents': ['core'],
-  'packages/dispatch': ['core', 'herdr', 'agents', 'platform'],
+  // dispatch → protocol: the report mailbox validates mail with protocol's ReportSchema,
+  // so the schema can't drift from the HTTP route's. protocol is a zod-only leaf: no cycle.
+  'packages/dispatch': ['core', 'protocol', 'herdr', 'agents', 'platform'],
   'packages/server': ['core', 'protocol', 'dispatch'],
   'packages/testkit': ['core'],
   'apps/cli': ['core', 'protocol', 'client', 'herdr', 'agents', 'platform', 'dispatch', 'server'],

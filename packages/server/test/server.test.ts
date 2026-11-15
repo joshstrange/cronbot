@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -24,7 +25,7 @@ import {
   resolve,
   UNREPORTED_REASON,
 } from '@cronbot/core';
-import { type Ctx, makeCtx } from '@cronbot/dispatch';
+import { type Ctx, makeCtx, queueReport } from '@cronbot/dispatch';
 import {
   AcceptedResponseSchema,
   ErrorResponseSchema,
@@ -41,7 +42,7 @@ import { type Stubs, useStubs } from '@cronbot/testkit';
 import type { Hono } from 'hono';
 import { createApp } from '../src/app.js';
 import { ensureToken } from '../src/auth.js';
-import { bindLater, listenAll, parseHosts } from '../src/listen.js';
+import { bindLater, listenAll, parseHosts, serve } from '../src/listen.js';
 
 const ZONE = 'America/New_York';
 const BIN = '"/opt/test/node" "/opt/test/main.js"';
@@ -868,6 +869,31 @@ test('report if_unreported with a hook payload records its session id', async ()
   assert.equal(r.run.reason, UNREPORTED_REASON);
 });
 
+test('report if_unreported drains the mailbox first, so a mailed nothing still wins', async () => {
+  const h = harness();
+  const job = await make(h);
+  const run = startRun(h, job.id);
+  rmSync(paths().inbox, { recursive: true, force: true });
+  // A sandboxed agent mailed its report; the turn-end signal then arrives over
+  // HTTP before the next interval drain.
+  queueReport(run.id, { outcome: 'nothing', reason: 'quiet today' });
+  const r = ok(
+    await call(h, 'POST', `/v1/runs/${run.id}/report`, { body: { outcome: 'if_unreported' } }),
+    RunResponseSchema,
+  );
+  assert.equal(r.run.state, 'nothing');
+  assert.equal(r.run.reason, 'quiet today');
+  assert.deepEqual(readdirSync(paths().inbox), []);
+  const kills = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'kill');
+  await waitFor(() => kills().length > 0);
+  assert.deepEqual(kills()[0], ['hc', 'kill', 't1']);
+  const after = h.ctx.runs.get(run.id);
+  assert.equal(after.state, 'nothing');
+  assert.equal(after.promoted_at, null);
+  assert.equal(after.hook_reported, false);
+  assert.equal(h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label').length, 0);
+});
+
 test('a hook payload the adapter ignores makes the report a no-op', async () => {
   const h = harness();
   const job = await make(h, { agent: 'codex' });
@@ -1052,4 +1078,39 @@ test('serve exits 1 when its port is taken', async () => {
   } finally {
     await new Promise((r) => blocker.close(r));
   }
+});
+
+test('serve drains the inbox on start, then on an interval', async () => {
+  const h = harness();
+  const job = await make(h);
+  const first = startRun(h, job.id);
+  const second = startRun(h, (await make(h, { text: 'second job' })).id);
+  rmSync(paths().inbox, { recursive: true, force: true });
+  // Mailed while the server was down: applied as it starts.
+  queueReport(first.id, { outcome: 'nothing', reason: 'mailed early' });
+
+  const port = await freePort();
+  const ctx: Ctx = {
+    ...h.ctx,
+    config: { ...h.ctx.config, serve: { ...h.ctx.config.serve, port, hosts: ['127.0.0.1'] } },
+  };
+  const listening = await serve(ctx, { drainMs: 50, log: () => {} });
+  try {
+    await waitFor(() => h.ctx.runs.get(first.id).state === 'nothing');
+    // Mailed while it runs (a sandboxed agent): the interval picks it up.
+    queueReport(second.id, { outcome: 'needs_you', summary: 'mailed later' });
+    await waitFor(() => h.ctx.runs.get(second.id).state === 'needs_you');
+    assert.equal(h.ctx.runs.get(second.id).summary, 'mailed later');
+    await waitFor(() => readdirSync(paths().inbox).length === 0);
+    const res = await fetch(`http://127.0.0.1:${port}/v1/health`);
+    assert.equal(res.status, 200);
+  } finally {
+    await listening.close();
+  }
+  // Closed: the interval is gone too.
+  const third = startRun(h, (await make(h, { text: 'third job' })).id);
+  queueReport(third.id, { outcome: 'nothing' });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(h.ctx.runs.get(third.id).state, 'running');
+  rmSync(paths().inbox, { recursive: true, force: true });
 });

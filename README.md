@@ -98,7 +98,9 @@ permission mode each agent runs with.
 
 - **The server must be running** for every command except `tick`. If it is not,
   the CLI says so and prints the restart command. Jobs still fire, because the
-  scheduler does not use the server.
+  scheduler does not use the server. An agent's `cronbot report` is the
+  exception: it is queued in a mailbox in the state directory and applied by the
+  next `serve` or `tick`.
 - **A job may only tighten permissions**, never loosen them past the agent's
   configured mode. Asking for something looser is refused.
 - **Folder trust.** An agent in a directory it has never trusted stops at a

@@ -5,6 +5,7 @@ import { Command, CommanderError } from 'commander';
 import { ApiError, ApiUnavailable } from '@cronbot/client';
 import { getPlatform } from '@cronbot/platform';
 import { commands } from './commands/index.js';
+import { ReportNotQueued } from './commands/report.js';
 import { type Env, realEnv } from './env.js';
 
 function restartHint(): string {
@@ -21,6 +22,7 @@ function describe(e: unknown): string {
     return `the server is not running. Start it with: ${restartHint()}`;
   }
   if (e instanceof ApiError) return e.message;
+  if (e instanceof ReportNotQueued) return `${describe(e.unavailable)}\ncronbot: ${e.message}`;
   return e instanceof Error ? e.message : String(e);
 }
 

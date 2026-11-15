@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
-import { applyReport, type Effect, type Run, type RunState } from '@cronbot/core';
-import { type Ctx, errorText, promote, quietClose } from '@cronbot/dispatch';
+import type { RunState } from '@cronbot/core';
+import { type Ctx, drainInbox, handleReport } from '@cronbot/dispatch';
 import {
   ReportSchema,
   type RunResponse,
@@ -9,26 +9,6 @@ import {
 } from '@cronbot/protocol';
 import { HttpError, param, parseBody, readJson, route } from '../http.js';
 import { serializeRun } from '../serialize.js';
-
-/**
- * Show the run, or close its hidden terminal. Scheduled after the reply is
- * built, so an agent's own `report` call returns before anything happens to
- * its terminal.
- */
-function runEffects(run: Run, effects: Effect[], ctx: Ctx): void {
-  if (effects.length === 0) return;
-  setTimeout(() => {
-    for (const effect of effects) {
-      if (effect.kind === 'promote') {
-        promote(run.id, ctx).catch((e: unknown) =>
-          ctx.log(`promote ${run.id} after report failed: ${errorText(e)}`),
-        );
-      } else {
-        quietClose(run, ctx, effect.delayMs);
-      }
-    }
-  }, 0);
-}
 
 function parseStates(raw: string | undefined): RunState[] | undefined {
   if (raw === undefined || raw === '') return undefined;
@@ -68,26 +48,21 @@ export function runRoutes(app: Hono, ctx: Ctx): void {
 
   route(app, '/v1/runs/:id/report', {
     POST: async (c) => {
-      const { hook_raw, session_id, ...report } = parseBody(ReportSchema, await readJson(c));
-      const ref = param(c, 'id');
-      let sessionId = session_id;
-      if (hook_raw !== undefined) {
-        // The agent's own stop / waiting payload, read by the run's adapter.
-        const run = ctx.runs.get(ref);
-        const hook = ctx.agents(run.agent).parseHookInput(hook_raw);
-        if (hook.ignore) {
-          ctx.log(`report on ${run.id} ignored: the hook payload is about another session`);
-          const body: RunResponse = { run: serializeRun(run) };
-          return c.json(body);
-        }
-        sessionId = hook.sessionId ?? sessionId;
+      const report = parseBody(ReportSchema, await readJson(c));
+      if (report.outcome === 'if_unreported') {
+        // A sandboxed agent's own report may still be waiting in the mailbox
+        // when its turn-end signal arrives here. Record it first, or the
+        // signal would show a run that said it had nothing to show.
+        await drainInbox(ctx, { deferEffects: true });
       }
-      const { run, effects } = applyReport(ctx.db, ctx.clock, ref, {
-        ...report,
-        ...(sessionId ? { session_id: sessionId } : {}),
+      // Effects (show the run, or close its hidden terminal) start after the
+      // reply, so an agent's own `report` call returns before anything
+      // happens to its terminal. The mailbox drain applies reports the same way.
+      const { run, runEffects } = handleReport(ctx, param(c, 'id'), report, {
+        deferEffects: true,
       });
       const body: RunResponse = { run: serializeRun(run) };
-      runEffects(run, effects, ctx);
+      void runEffects();
       return c.json(body);
     },
   });

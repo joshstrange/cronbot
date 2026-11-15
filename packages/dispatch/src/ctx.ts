@@ -15,6 +15,7 @@ import {
 import { type AgentAdapter, getAdapter } from '@cronbot/agents';
 import { herdr } from '@cronbot/herdr';
 import { getPlatform, type Platform } from '@cronbot/platform';
+import { ensureInbox } from './inbox.js';
 
 export type Herdr = typeof herdr;
 
@@ -72,6 +73,11 @@ export function makeCtx(overrides: Partial<Ctx> = {}): Ctx {
   const db = overrides.db ?? openDb();
   const jobs =
     overrides.jobs ?? new JobStore(db, clock, config, (agent, cwd) => agents(agent).isTrusted(cwd));
+  try {
+    ensureInbox();
+  } catch {
+    // Launch makes it again, and says so if it can't.
+  }
   return {
     config,
     jobs,
