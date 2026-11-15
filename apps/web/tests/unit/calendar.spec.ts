@@ -1,12 +1,13 @@
+import { ApiError } from '@cronbot/client';
 import type { CalendarResponse, Run } from '@cronbot/protocol';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { QLayout, QPageContainer, Quasar } from 'quasar';
+import { QLayout, QPageContainer, Quasar, Screen } from 'quasar';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { api } from '../../src/api';
-import { OUTCOMES } from '../../src/outcomes';
+import { dayHeading, entryLook } from '../../src/calendarView';
 import MonthGrid from '../../src/components/MonthGrid.vue';
 import CalendarPage from '../../src/pages/CalendarPage.vue';
 import routes from '../../src/router/routes';
@@ -54,21 +55,6 @@ function stubApi(cal: CalendarResponse) {
     warnings: [],
   } as never);
   return calendar;
-}
-
-async function mountPage() {
-  const router = createRouter({ history: createMemoryHistory(), routes });
-  await router.push('/calendar');
-  // QPage must sit inside a QLayout and QPageContainer.
-  const Host = defineComponent({
-    render: () => h(QLayout, null, () => h(QPageContainer, null, () => h(CalendarPage))),
-  });
-  const w = mount(Host, {
-    global: { plugins: [Quasar, router, createPinia()] },
-    attachTo: document.body,
-  });
-  await flushPromises();
-  return { w, router };
 }
 
 beforeEach(() => {
@@ -173,24 +159,131 @@ describe('calendar store order', () => {
   });
 });
 
-describe('CalendarPage', () => {
-  it('the view defaults to Both and remembers Month', async () => {
-    stubApi(response());
-    let { w } = await mountPage();
-    expect(w.findComponent(MonthGrid).exists()).toBe(true);
-    expect(w.find('.q-list').exists()).toBe(true);
-    const month = w.findAll('.q-btn-toggle .q-btn').find((b) => b.text() === 'Month')!;
-    await month.trigger('click');
-    await flushPromises();
-    expect(localStorage.getItem('cronbot.calendar.view')).toBe('month');
-    w.unmount();
-    ({ w } = await mountPage());
-    expect(w.findComponent(MonthGrid).exists()).toBe(true);
-    expect(w.find('.agenda-row').exists()).toBe(false);
-    expect(w.find('.q-list').exists()).toBe(false);
+describe('calendar words', () => {
+  it('names a day Today, Tomorrow, or by its long date', () => {
+    expect(dayHeading('2026-11-15', '2026-11-15')).toBe('Today');
+    expect(dayHeading('2026-11-16', '2026-11-15')).toBe('Tomorrow');
+    expect(dayHeading('2026-11-23', '2026-11-15')).toBe('Monday 23 November');
+    expect(dayHeading('2026-11-14', '2026-11-15')).toBe('Saturday 14 November');
+    expect(dayHeading('2027-01-01', '2026-12-31')).toBe('Tomorrow');
   });
 
-  it('localStorage throwing still renders Both', async () => {
+  it('a past run reads as its status, a planned one as its kind', () => {
+    const e = (kind: string, state?: string) =>
+      ({ at: at(2026, 11, 12), job_id: 'j1', kind, state }) as never;
+    expect(entryLook(e('run', 'nothing'))).toEqual({
+      token: 'quiet',
+      word: 'quiet',
+      planned: false,
+    });
+    expect(entryLook(e('run', 'needs_you'))).toMatchObject({ token: 'attention', planned: false });
+    // A legacy run never takes the attention colour.
+    expect(entryLook(e('run', 'needs_you'), true)).toEqual({
+      token: 'neutral',
+      word: 'imported',
+      planned: false,
+    });
+    expect(entryLook(e('repeat'))).toEqual({ token: 'accent', word: 'repeats', planned: true });
+    expect(entryLook(e('once'))).toEqual({ token: 'accent', word: 'runs once', planned: true });
+    expect(entryLook(e('retry'))).toEqual({ token: 'neutral', word: 'retry', planned: true });
+  });
+});
+
+/** Width comes from Quasar's Screen, set explicitly: jsdom's default width is neither. */
+function setWide(wide: boolean): void {
+  Screen.gt.sm = wide;
+  Screen.lt.md = !wide;
+}
+const initialWide = Screen.gt.sm;
+
+async function mountPage(wide: boolean) {
+  setWide(wide);
+  const router = createRouter({ history: createMemoryHistory(), routes });
+  await router.push('/calendar');
+  // The shell's page area: a QPageContainer inside a QLayout, marked as the scroll root.
+  const Host = defineComponent({
+    render: () =>
+      h(QLayout, null, () => h(QPageContainer, { 'data-scroll-root': '' }, () => h(CalendarPage))),
+  });
+  const pinia = createPinia();
+  // The session store sends a lapsed session to sign-in through the router.
+  pinia.use(() => ({ router: markRaw(router) }));
+  const w = mount(Host, {
+    global: { plugins: [Quasar, router, pinia] },
+    attachTo: document.body,
+  });
+  setWide(wide);
+  await flushPromises();
+  return { w, router };
+}
+
+/** Records which day headers were scrolled into view, and how. */
+function recordScrolls(): Array<{ day: string; block: string | undefined }> {
+  const scrolled: Array<{ day: string; block: string | undefined }> = [];
+  const original = Element.prototype.scrollIntoView;
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+  Element.prototype.scrollIntoView = function (
+    this: Element,
+    arg?: boolean | ScrollIntoViewOptions,
+  ) {
+    scrolled.push({
+      day: this.getAttribute('data-day') ?? '',
+      block: typeof arg === 'object' ? arg.block : undefined,
+    });
+  };
+  return scrolled;
+}
+
+const toggle = (w: ReturnType<typeof mount>, label: string) =>
+  w.findAll('[data-test="view-toggle"] button').find((b) => b.text() === label)!;
+
+const monthTitle = (w: ReturnType<typeof mount>) => w.find('[data-test="month-title"]').text();
+
+afterEach(() => setWide(initialWide));
+
+describe('CalendarPage', () => {
+  it('offers exactly Month and Agenda', async () => {
+    stubApi(response());
+    const { w } = await mountPage(true);
+    expect(w.findAll('[data-test="view-toggle"] button').map((b) => b.text())).toEqual([
+      'Month',
+      'Agenda',
+    ]);
+    expect(w.text()).not.toContain('Both');
+  });
+
+  it('defaults to Agenda on phones and Month on wide screens', async () => {
+    stubApi(response());
+    const phone = await mountPage(false);
+    expect(phone.w.find('[data-test="agenda"]').exists()).toBe(true);
+    expect(phone.w.findComponent(MonthGrid).exists()).toBe(false);
+    expect(toggle(phone.w, 'Agenda').attributes('aria-pressed')).toBe('true');
+    phone.w.unmount();
+
+    const wide = await mountPage(true);
+    expect(wide.w.findComponent(MonthGrid).exists()).toBe(true);
+    expect(wide.w.find('[data-pane="agenda"]').exists()).toBe(false);
+    expect(toggle(wide.w, 'Month').attributes('aria-pressed')).toBe('true');
+  });
+
+  it('remembers the chosen view, and ignores the old Both', async () => {
+    stubApi(response());
+    localStorage.setItem('cronbot.calendar.view', 'both');
+    let { w } = await mountPage(true);
+    expect(w.findComponent(MonthGrid).exists()).toBe(true);
+    await toggle(w, 'Agenda').trigger('click');
+    await flushPromises();
+    expect(localStorage.getItem('cronbot.calendar.view')).toBe('agenda');
+    expect(w.findComponent(MonthGrid).exists()).toBe(false);
+    w.unmount();
+    ({ w } = await mountPage(true));
+    expect(w.findComponent(MonthGrid).exists()).toBe(false);
+    expect(w.find('[data-test="agenda"]').exists()).toBe(true);
+  });
+
+  it('localStorage throwing still renders the default and the toggle works', async () => {
     stubApi(response());
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked');
@@ -198,107 +291,326 @@ describe('CalendarPage', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked');
     });
-    const { w } = await mountPage();
+    const { w } = await mountPage(true);
     expect(w.findComponent(MonthGrid).exists()).toBe(true);
-    expect(w.find('.q-list').exists()).toBe(true);
-    const agenda = w.findAll('.q-btn-toggle .q-btn').find((b) => b.text() === 'Agenda')!;
-    await agenda.trigger('click');
+    await toggle(w, 'Agenda').trigger('click');
     await flushPromises();
     expect(w.findComponent(MonthGrid).exists()).toBe(false);
+    expect(w.find('[data-test="agenda"]').exists()).toBe(true);
   });
 
-  it('tapping a day scrolls the agenda to that day', async () => {
-    stubApi(
-      response({
-        occurrences: [
-          { job_id: 'j1', at: at(2026, 11, 20), kind: 'repeat' },
-          { job_id: 'j1', at: at(2026, 11, 25), kind: 'once' },
-        ],
-      }),
-    );
-    const scrolled: string[] = [];
-    const original = Element.prototype.scrollIntoView;
-    onTestFinished(() => {
-      Element.prototype.scrollIntoView = original;
-    });
-    Element.prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.getAttribute('data-day') ?? '');
-    };
-    const { w } = await mountPage();
-    await w.find('[data-day="2026-11-25"]').trigger('click');
+  it('Today returns to the current month', async () => {
+    const calendar = stubApi(response());
+    const { w } = await mountPage(true);
+    expect(monthTitle(w)).toBe('November 2026');
+    await w.find('[aria-label="Next month"]').trigger('click');
+    await w.find('[aria-label="Next month"]').trigger('click');
     await flushPromises();
-    expect(scrolled).toEqual(['2026-11-25']);
+    expect(monthTitle(w)).toBe('January 2027');
+    await w.find('[data-test="today"]').trigger('click');
+    await flushPromises();
+    expect(monthTitle(w)).toBe('November 2026');
+    expect(calendar).toHaveBeenLastCalledWith('2026-10-26', '2026-12-06');
+    // Today is selected again: its day list sits beside the grid.
+    expect(w.find('[data-day="2026-11-15"]').attributes('aria-pressed')).toBe('true');
+    expect(w.find('[data-pane="day"]').text()).toContain('Today');
   });
 
-  it('stepping to another month shows a loading bar, not the old month', async () => {
+  it('stepping to another month shows loading, not the old month', async () => {
     const calendar = stubApi(
       response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }),
     );
-    const { w } = await mountPage();
-    expect(w.findAll('.pill')).toHaveLength(1);
-    expect(w.find('.q-linear-progress').exists()).toBe(false);
+    const { w } = await mountPage(true);
+    expect(w.findAll('[data-test="day-entry"]')).toHaveLength(1);
+    expect(w.find('[data-test="calendar-loading"]').exists()).toBe(false);
     calendar.mockReturnValue(new Promise(() => undefined));
     await w.find('[aria-label="Next month"]').trigger('click');
     await flushPromises();
-    expect(w.findAll('.pill')).toHaveLength(0);
-    expect(w.find('.q-linear-progress').exists()).toBe(true);
+    expect(w.findAll('[data-test="day-entry"]')).toHaveLength(0);
+    expect(w.find('[data-test="calendar-loading"]').exists()).toBe(true);
+  });
+
+  it('agenda shows loading rows, not the old month, while a month loads', async () => {
+    const calendar = stubApi(
+      response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }),
+    );
+    const { w } = await mountPage(false);
+    expect(w.findAll('.agenda-row')).toHaveLength(1);
+    calendar.mockReturnValue(new Promise(() => undefined));
+    await w.find('[aria-label="Next month"]').trigger('click');
+    await flushPromises();
+    expect(w.findAll('.agenda-row')).toHaveLength(0);
+    expect(w.find('[data-test="calendar-loading"]').exists()).toBe(true);
+    expect(w.text()).not.toContain('Nothing scheduled');
+  });
+
+  it('Month on wide screens lists up to three entries per day as text, then +N more', async () => {
+    stubApi(
+      response({
+        occurrences: Array.from({ length: 5 }, (_, i) => ({
+          job_id: 'j1',
+          at: at(2026, 11, 12, 8 + i),
+          kind: 'repeat' as const,
+        })),
+      }),
+    );
+    const { w } = await mountPage(true);
+    const cell = w.find('[data-day="2026-11-12"]');
+    const entries = cell.findAll('[data-test="day-entry"]');
+    expect(entries).toHaveLength(3);
+    expect(entries[0]!.text()).toContain('8:00am');
+    for (const e of entries) expect(e.text()).toContain('Water plants');
+    expect(cell.find('[data-test="day-more"]').text()).toBe('+2 more');
+    expect(cell.find('[data-test="day-dot"]').exists()).toBe(false);
+  });
+
+  it('selecting a day on a wide screen lists its entries beside the grid', async () => {
+    stubApi(
+      response({
+        occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }],
+        runs: [run({ started_at: at(2026, 11, 10), state: 'needs_you' })],
+      }),
+    );
+    const { w, router } = await mountPage(true);
+    const side = () => w.find('[data-pane="day"]');
+    // Today is selected to begin with.
+    expect(side().text()).toContain('Today');
+    expect(side().text()).toContain('Nothing scheduled on this day');
+    await w.find('[data-day="2026-11-20"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-day="2026-11-20"]').attributes('aria-pressed')).toBe('true');
+    expect(side().text()).toContain('Friday 20 November');
+    expect(side().text()).toContain('Water plants');
+    await w.find('[data-day="2026-11-10"]').trigger('click');
+    await flushPromises();
+    expect(side().find('.status-chip').text()).toBe('needed you');
+    await side().find('.agenda-row').trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+  });
+
+  it('Month on phones shows dots; tapping a day shows its entries below and scrolls to them', async () => {
+    stubApi(
+      response({
+        occurrences: [
+          ...Array.from({ length: 6 }, (_, i) => ({
+            job_id: 'j1',
+            at: at(2026, 11, 25, 8 + i),
+            kind: 'repeat' as const,
+          })),
+        ],
+      }),
+    );
+    localStorage.setItem('cronbot.calendar.view', 'month');
+    const scrolled = recordScrolls();
+    const { w } = await mountPage(false);
+    const cell = w.find('[data-day="2026-11-25"]');
+    expect(cell.findAll('[data-test="day-dot"]')).toHaveLength(4);
+    expect(cell.find('[data-test="day-entry"]').exists()).toBe(false);
+    expect(cell.attributes('aria-label')).toBe('Wednesday 25 November, 6 entries');
+    await cell.trigger('click');
+    await flushPromises();
+    const below = w.find('[data-pane="day"]');
+    expect(below.text()).toContain('Wednesday 25 November');
+    expect(below.findAll('.agenda-row')).toHaveLength(6);
+    expect(scrolled.map((s) => s.day)).toEqual(['2026-11-25']);
+  });
+
+  it('agenda day headers read Today, Tomorrow, then a long date', async () => {
+    stubApi(
+      response({
+        occurrences: [
+          { job_id: 'j1', at: at(2026, 11, 17), kind: 'repeat' },
+          { job_id: 'j1', at: at(2026, 11, 15, 18), kind: 'once' },
+          { job_id: 'j1', at: at(2026, 11, 16), kind: 'retry' },
+        ],
+      }),
+    );
+    const { w } = await mountPage(false);
+    expect(w.findAll('[data-test="agenda-day-heading"]').map((d) => d.text())).toEqual([
+      'Today',
+      'Tomorrow',
+      'Tuesday 17 November',
+    ]);
+    // Each row: the time, the job, and what kind of entry it is in words.
+    const rows = w.findAll('.agenda-row');
+    expect(rows[0]!.text()).toContain('6:00pm');
+    expect(rows[0]!.text()).toContain('Water plants');
+    expect(rows[0]!.text()).toContain('Runs once');
+    expect(rows[1]!.text()).toContain('Retry');
+    expect(rows[2]!.text()).toContain('Repeats');
+  });
+
+  it('agenda opens scrolled to today, or the next day with entries', async () => {
+    stubApi(
+      response({
+        occurrences: [
+          { job_id: 'j1', at: at(2026, 11, 10), kind: 'repeat' },
+          { job_id: 'j1', at: at(2026, 11, 20), kind: 'repeat' },
+        ],
+      }),
+    );
+    const scrolled = recordScrolls();
+    const { w } = await mountPage(false);
+    expect(w.findAll('.agenda-row')).toHaveLength(2);
+    expect(scrolled).toEqual([{ day: '2026-11-20', block: 'start' }]);
+    // A poll does not scroll again.
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    expect(scrolled).toHaveLength(1);
+  });
+
+  it('a past run in the agenda carries its status chip; a legacy one reads imported', async () => {
+    stubApi(
+      response({
+        runs: [
+          run({ id: 'a', started_at: at(2026, 11, 10, 9), state: 'needs_you' }),
+          run({ id: 'b', started_at: at(2026, 11, 11, 9), state: 'needs_you', legacy: true }),
+        ],
+      }),
+    );
+    const { w } = await mountPage(false);
+    const chips = w.findAll('.agenda-row .status-chip');
+    expect(chips.map((c) => c.text())).toEqual(['needed you', 'imported']);
+    expect(chips[1]!.classes()).toContain('status-neutral');
   });
 
   it('opens the job from an agenda row by route name', async () => {
     stubApi(response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }));
-    const { w, router } = await mountPage();
+    const { w, router } = await mountPage(false);
     expect(w.find('.agenda-row').text()).toContain('Water plants');
     await w.find('.agenda-row').trigger('click');
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
     expect(router.currentRoute.value.params.id).toBe('j1');
   });
+
+  it('a failed load says so in a banner with Retry', async () => {
+    const calendar = vi.spyOn(api, 'calendar').mockRejectedValue(new Error('daemon unreachable'));
+    vi.spyOn(api, 'listJobs').mockResolvedValue({ jobs: [], now: '', warnings: [] } as never);
+    const { w } = await mountPage(true);
+    const banner = w.find('[data-test="calendar-error"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain("Couldn't load the calendar");
+    expect(banner.text()).toContain('daemon unreachable');
+    calendar.mockResolvedValue(response());
+    await banner.find('button').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test="calendar-error"]').exists()).toBe(false);
+  });
+
+  it('a lapsed session still goes to sign-in', async () => {
+    vi.spyOn(api, 'calendar').mockRejectedValue(new ApiError(401, 'unauthorized', 'Sign in'));
+    vi.spyOn(api, 'listJobs').mockResolvedValue({ jobs: [], now: '', warnings: [] } as never);
+    const { w, router } = await mountPage(true);
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('signed-out'));
+    expect(w.find('[data-test="calendar-error"]').exists()).toBe(false);
+  });
 });
 
 describe('MonthGrid', () => {
-  const mountGrid = (byDay: Map<string, never[]>) =>
-    mount(MonthGrid, { props: { month: { year: 2026, month: 11 }, byDay: byDay as never } });
-
-  it('a cell with 5 entries shows 3 pills and +2', () => {
-    const entries = Array.from({ length: 5 }, (_, i) => ({
-      at: at(2026, 11, 12, 8 + i),
-      job_id: 'j1',
-      kind: 'repeat',
-    }));
-    const w = mountGrid(new Map([['2026-11-12', entries]]) as never);
-    const cell = w.find('[data-day="2026-11-12"]');
-    expect(cell.findAll('.pill')).toHaveLength(3);
-    expect(cell.find('.more').text()).toBe('+2');
+  const label = () => 'Water plants';
+  const mountGrid = (byDay: Map<string, unknown[]>, props: Record<string, unknown> = {}) =>
+    mount(MonthGrid, {
+      props: { month: { year: 2026, month: 11 }, byDay: byDay as never, label, ...props },
+      global: { plugins: [Quasar] },
+    });
+  const e = (kind: string, state?: string, hour = 9) => ({
+    at: at(2026, 11, 12, hour),
+    job_id: 'j1',
+    kind,
+    state,
   });
 
-  it('past runs colour by state and future occurrences by kind', () => {
-    const e = (kind: string, state?: string) => ({
-      at: at(2026, 11, 12),
-      job_id: 'j1',
-      kind,
-      state,
-    });
+  it('a cell with 5 entries shows 3 and +2 more', () => {
+    const entries = Array.from({ length: 5 }, (_, i) => e('repeat', undefined, 8 + i));
+    const w = mountGrid(new Map([['2026-11-12', entries]]));
+    const cell = w.find('[data-day="2026-11-12"]');
+    expect(cell.findAll('[data-test="day-entry"]')).toHaveLength(3);
+    expect(cell.find('[data-test="day-more"]').text()).toBe('+2 more');
+  });
+
+  it('past runs are tinted by state and future occurrences by kind', () => {
     const w = mountGrid(
       new Map([
         ['2026-11-12', [e('run', 'nothing'), e('run', 'needs_you')]],
         ['2026-11-13', [e('repeat'), e('once'), e('retry')]],
-      ]) as never,
+      ]),
     );
-    const colours = (day: string) =>
+    const looks = (day: string) =>
       w
-        .findAll(`[data-day="${day}"] .pill`)
-        .map((p) => p.classes().find((c) => c.startsWith('bg-')));
-    expect(colours('2026-11-12')).toEqual(['bg-green', 'bg-orange']);
-    expect(colours('2026-11-13')).toEqual(['bg-blue', 'bg-purple', 'bg-grey']);
+        .findAll(`[data-day="${day}"] [data-test="day-entry"]`)
+        .map((p) => [
+          p.classes().find((c) => c.startsWith('status-')),
+          p.classes().includes('is-planned'),
+        ]);
+    expect(looks('2026-11-12')).toEqual([
+      ['status-quiet', false],
+      ['status-attention', false],
+    ]);
+    expect(looks('2026-11-13')).toEqual([
+      ['status-accent', true],
+      ['status-accent', true],
+      ['status-neutral', true],
+    ]);
+    // The status or kind is in words too, not colour alone.
+    const titles = w
+      .findAll('[data-day="2026-11-13"] [data-test="day-entry"]')
+      .map((p) => p.attributes('title'));
+    expect(titles).toEqual([
+      '9:00am Water plants, repeats',
+      '9:00am Water plants, runs once',
+      '9:00am Water plants, retry',
+    ]);
   });
 
-  it('a running run is not the blue of a repeating job', () => {
-    const e = { at: at(2026, 11, 12), job_id: 'j1', kind: 'run', state: 'running' };
-    const w = mountGrid(new Map([['2026-11-12', [e]]]) as never);
-    const colour = w
-      .find('[data-day="2026-11-12"] .pill')
-      .classes()
-      .find((c) => c.startsWith('bg-'));
-    expect(colour).toBe(`bg-${OUTCOMES.running.color}`);
-    expect(colour).not.toBe('bg-blue');
+  it('a running run does not look like a repeating job', () => {
+    const w = mountGrid(
+      new Map([
+        ['2026-11-12', [e('run', 'running')]],
+        ['2026-11-13', [e('repeat')]],
+      ]),
+    );
+    const look = (day: string) => w.find(`[data-day="${day}"] [data-test="day-entry"]`).classes();
+    expect(look('2026-11-12')).not.toContain('is-planned');
+    expect(look('2026-11-13')).toContain('is-planned');
+    expect(look('2026-11-12').sort()).not.toEqual(look('2026-11-13').sort());
+  });
+
+  it('a legacy run never takes the attention colour', () => {
+    const w = mountGrid(new Map([['2026-11-12', [e('run', 'needs_you')]]]), {
+      isLegacy: () => true,
+    });
+    const entry = w.find('[data-day="2026-11-12"] [data-test="day-entry"]');
+    expect(entry.classes()).toContain('status-neutral');
+    expect(entry.attributes('title')).toContain('imported');
+  });
+
+  it('compact cells show up to four dots and say what they hold', () => {
+    const entries = Array.from({ length: 5 }, (_, i) => e('repeat', undefined, 8 + i));
+    const w = mountGrid(
+      new Map([
+        ['2026-11-12', entries],
+        ['2026-11-13', [e('run', 'nothing')]],
+      ]),
+      { compact: true },
+    );
+    expect(w.findAll('[data-day="2026-11-12"] [data-test="day-dot"]')).toHaveLength(4);
+    expect(w.find('[data-day="2026-11-12"]').attributes('aria-label')).toBe(
+      'Thursday 12 November, 5 entries',
+    );
+    expect(w.find('[data-day="2026-11-13"]').attributes('aria-label')).toBe(
+      'Friday 13 November, 1 entry',
+    );
+    expect(w.find('[data-day="2026-11-14"]').attributes('aria-label')).toBe(
+      'Saturday 14 November, nothing scheduled',
+    );
+  });
+
+  it('marks today and the selected day, and emits the day tapped', async () => {
+    const w = mountGrid(new Map(), { selected: '2026-11-20' });
+    expect(w.find('[data-day="2026-11-15"]').attributes('aria-current')).toBe('date');
+    expect(w.find('[data-day="2026-11-20"]').attributes('aria-pressed')).toBe('true');
+    expect(w.find('[data-day="2026-11-21"]').attributes('aria-pressed')).toBe('false');
+    await w.find('[data-day="2026-11-21"]').trigger('click');
+    expect(w.emitted('select')).toEqual([['2026-11-21']]);
   });
 });
