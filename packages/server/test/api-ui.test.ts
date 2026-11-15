@@ -721,7 +721,11 @@ test('doctor returns checks and daemon state', async () => {
   await make(h);
   setDaemonState(
     h.db,
-    { daemon_started_at: '2026-11-14T13:00:00Z', tick_started_at: '2026-11-14T13:59:00Z' },
+    {
+      daemon_started_at: '2026-11-14T13:00:00Z',
+      tick_started_at: '2026-11-14T13:59:00Z',
+      http_error: 'cannot bind 127.0.0.1:7477 (listen EADDRINUSE)',
+    },
     START,
   );
   const r = ok(await call(h, 'GET', '/v1/doctor'), DoctorResponseSchema);
@@ -736,6 +740,7 @@ test('doctor returns checks and daemon state', async () => {
     tick_error: null,
     watchdog_fired_at: null,
     watchdog_reason: null,
+    http_error: 'cannot bind 127.0.0.1:7477 (listen EADDRINUSE)',
   });
 });
 

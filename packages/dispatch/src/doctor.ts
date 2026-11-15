@@ -24,6 +24,8 @@ export interface Check {
 
 /** The daemon's tick heartbeat is stale after this long. */
 export const HEARTBEAT_STALE_SECONDS = 120;
+/** A tick still running after this long is stuck (the watchdog's long-tick limit). */
+export const TICK_RUNNING_LIMIT_SECONDS = 900;
 /** A watchdog firing is worth a warning for this long. */
 export const WATCHDOG_RECENT_HOURS = 24;
 
@@ -141,7 +143,15 @@ export function databaseChecks(d: DoctorDeps): Check[] {
   return out;
 }
 
-/** The daemon's own record of itself: its tick heartbeat and any watchdog firing. */
+/** `45 s` under a minute, else whole minutes: `5 min`. */
+function duration(seconds: number): string {
+  return seconds < 60 ? `${Math.round(seconds)} s` : `${Math.floor(seconds / 60)} min`;
+}
+
+/**
+ * The daemon's own record of itself: its tick heartbeat, any watchdog firing,
+ * and an HTTP server that could not bind.
+ */
 export function daemonChecks(d: DoctorDeps): Check[] {
   if (d.db === null) return [];
   const state = getDaemonState(d.db);
@@ -153,13 +163,33 @@ export function daemonChecks(d: DoctorDeps): Check[] {
     out.push(check('daemon heartbeat', 'warn', 'no tick recorded yet'));
   } else {
     const age = d.now.diff(startedAt, 'seconds').seconds;
-    // A tick stamped slightly ahead of this clock is "just now", never a negative age.
-    const when = age <= 0 ? 'just now' : relative(started, d.now);
-    out.push(
-      age <= HEARTBEAT_STALE_SECONDS
-        ? check('daemon heartbeat', 'ok', `last tick started ${when}`)
-        : check('daemon heartbeat', 'FAIL', `last tick started ${when}`),
-    );
+    const finished = state.tick_finished_at;
+    const finishedAt =
+      finished === undefined ? null : DateTime.fromISO(finished, { setZone: true });
+    // No end recorded since this tick started: it is still running, and a
+    // long tick is not a stale heartbeat until it outruns the watchdog's limit.
+    const inFlight = finishedAt === null || !finishedAt.isValid || finishedAt < startedAt;
+    if (age <= 0) {
+      // A tick stamped slightly ahead of this clock is "just now", never a negative age.
+      out.push(check('daemon heartbeat', 'ok', 'last tick started just now'));
+    } else if (inFlight) {
+      out.push(
+        age <= TICK_RUNNING_LIMIT_SECONDS
+          ? check('daemon heartbeat', 'ok', `tick running for ${duration(age)}`)
+          : check('daemon heartbeat', 'FAIL', `a tick has been running for ${duration(age)}`),
+      );
+    } else {
+      const when = relative(started, d.now);
+      out.push(
+        age <= HEARTBEAT_STALE_SECONDS
+          ? check('daemon heartbeat', 'ok', `last tick started ${when}`)
+          : check('daemon heartbeat', 'FAIL', `last tick started ${when}`),
+      );
+    }
+  }
+
+  if (state.http_error !== undefined) {
+    out.push(check('http server', 'FAIL', state.http_error));
   }
 
   const fired = state.watchdog_fired_at;

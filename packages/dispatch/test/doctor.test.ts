@@ -78,10 +78,52 @@ test('heartbeat ok at 60 s, FAIL at 180 s, warn when absent', () => {
   assert.match(find(daemonChecks(d), 'daemon heartbeat')?.detail ?? '', /no tick recorded yet/);
   setDaemonState(db, { tick_started_at: NOW.minus({ seconds: 60 }).toUTC().toISO() }, NOW);
   assert.equal(find(daemonChecks(d), 'daemon heartbeat')?.level, 'ok');
-  setDaemonState(db, { tick_started_at: NOW.minus({ seconds: 180 }).toUTC().toISO() }, NOW);
+  setDaemonState(
+    db,
+    {
+      tick_started_at: NOW.minus({ seconds: 180 }).toUTC().toISO(),
+      tick_finished_at: NOW.minus({ seconds: 179 }).toUTC().toISO(),
+    },
+    NOW,
+  );
   const stale = find(daemonChecks(d), 'daemon heartbeat');
   assert.equal(stale?.level, 'FAIL');
   assert.match(stale?.detail ?? '', /last tick started/);
+});
+
+test('a tick still running is ok for up to 15 min, then FAIL', () => {
+  const d = deps();
+  const db = d.db!;
+  const at = (seconds: number) => NOW.minus({ seconds }).toUTC().toISO();
+  // The last tick finished before this one started: this one is in flight.
+  setDaemonState(db, { tick_started_at: at(300), tick_finished_at: at(360) }, NOW);
+  let h = find(daemonChecks(d), 'daemon heartbeat');
+  assert.equal(h?.level, 'ok');
+  assert.equal(h?.detail, 'tick running for 5 min');
+  // The first tick ever, not finished yet.
+  setDaemonState(db, { tick_started_at: at(45), tick_finished_at: null }, NOW);
+  h = find(daemonChecks(d), 'daemon heartbeat');
+  assert.equal(h?.level, 'ok');
+  assert.equal(h?.detail, 'tick running for 45 s');
+  setDaemonState(db, { tick_started_at: at(901), tick_finished_at: at(1000) }, NOW);
+  h = find(daemonChecks(d), 'daemon heartbeat');
+  assert.equal(h?.level, 'FAIL');
+  assert.equal(h?.detail, 'a tick has been running for 15 min');
+});
+
+test('an http_error is a FAIL line named http server; none, no line', () => {
+  const d = deps();
+  assert.equal(find(daemonChecks(d), 'http server'), undefined);
+  setDaemonState(
+    d.db!,
+    { http_error: 'cannot bind 127.0.0.1:7477 (listen EADDRINUSE: address already in use)' },
+    NOW,
+  );
+  assert.deepEqual(find(daemonChecks(d), 'http server'), {
+    name: 'http server',
+    level: 'FAIL',
+    detail: 'cannot bind 127.0.0.1:7477 (listen EADDRINUSE: address already in use)',
+  });
 });
 
 test('watchdog warns within 24 h', () => {

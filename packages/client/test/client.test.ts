@@ -222,6 +222,7 @@ test('the web UI methods use their routes', async () => {
           'tick_error',
           'watchdog_fired_at',
           'watchdog_reason',
+          'http_error',
         ].map((k) => [k, null]),
       );
       return json(200, { checks: [{ name: 'db', level: 'ok', detail: 'fine' }], daemon });

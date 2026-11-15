@@ -26,6 +26,7 @@ export function doctorRoutes(app: Hono, ctx: Ctx, doctor: Doctor): void {
           tick_error: state.tick_error ?? null,
           watchdog_fired_at: state.watchdog_fired_at ?? null,
           watchdog_reason: state.watchdog_reason ?? null,
+          http_error: state.http_error ?? null,
         },
       };
       return c.json(body);

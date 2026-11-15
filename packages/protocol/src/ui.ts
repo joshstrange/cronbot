@@ -17,6 +17,8 @@ export const DoctorResponseSchema = z.object({
     tick_error: z.string().nullable(),
     watchdog_fired_at: z.string().nullable(),
     watchdog_reason: z.string().nullable(),
+    /** Why the HTTP server could not bind on its last attempt; null once it has. */
+    http_error: z.string().nullable(),
   }),
 });
 export type DoctorResponse = z.infer<typeof DoctorResponseSchema>;
