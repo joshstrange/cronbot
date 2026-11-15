@@ -2,6 +2,7 @@ import { readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { DateTime } from 'luxon';
+import { nextSeriesDue, occurrences, seriesLimit } from './calendar.js';
 import { AGENTS, type AgentName, type Config, isAtLeastAsStrict } from './config.js';
 import { all, type Db, exec, first, transaction } from './db.js';
 import { Claimed, Invalid } from './errors.js';
@@ -17,7 +18,9 @@ import {
   naive,
   parseAt,
   parseDuration,
+  type Preset,
   resolve,
+  resolvePreset,
 } from './time.js';
 
 export const MIN_EVERY_SECONDS = 3600;
@@ -26,7 +29,6 @@ export const DONE_RETENTION_DAYS = 90;
 export const BRIEF_RETENTION_DAYS = 30;
 /** Deferred dispatches (Herdr unreachable) before a job is degraded instead. */
 export const MAX_DEFERRALS = 30;
-const MAX_ADVANCE_STEPS = 10_000;
 
 /** What a dispatch did: an agent is running, or it was skipped, degraded or deferred. */
 export type DispatchOutcome = 'running' | 'skipped' | 'degraded' | 'defer';
@@ -69,6 +71,8 @@ export interface CreateJob {
   text: string;
   at?: string;
   in?: string;
+  /** A named first run, resolved in the job's zone. */
+  preset?: Preset;
   cwd: string;
   /** IANA zone the wall clock is written in. Defaults to this host's zone. */
   tz?: string | null;
@@ -87,6 +91,7 @@ export type EditJob = Partial<{
   text: string;
   at: string;
   in: string;
+  preset: Preset;
   tz: string | null;
   cwd: string;
   workspace: string | null;
@@ -107,6 +112,18 @@ export interface EditResult {
 
 /** Whether `agent` has trusted `cwd` (read-only; wired to the agent adapters by the caller). */
 export type TrustCheck = (agent: AgentName, cwd: string) => boolean;
+
+/** A create, validated and resolved: everything but the id and the label. */
+type DraftJob = Omit<Job, 'id' | 'label'>;
+
+/** An edit patch's row-independent checks, done once before the row is read. */
+interface CheckedEdit {
+  changed: string[];
+  cwd: string | undefined;
+  agent: AgentName | null | undefined;
+}
+
+const ONLY_ONE_START = 'pass only one of --at, --in or a preset';
 
 const AGENT_TITLES: Record<AgentName, string> = { claude: 'Claude Code', codex: 'Codex' };
 
@@ -252,51 +269,22 @@ export class JobStore {
 
   create(input: CreateJob): { job: Job; warnings: Warning[] } {
     // Everything that can fail, fails before the transaction.
-    if (!input.text || !input.text.trim()) throw new Invalid('text is required');
-    if (Boolean(input.at) === Boolean(input.in)) {
-      throw new Invalid('pass exactly one of --at or --in');
-    }
     const now = this.clock();
-    const zone = input.tz || localTzName();
-    checkZone(zone);
-    const due = input.at
-      ? parseAt(input.at, { now, zone })
-      : advance(now, input.in as string).setZone(zone);
-    if (input.every) checkEvery(input.every);
-    if (input.until) parseAt(input.until, { now, zone });
-    const cwd = checkCwd(input.cwd);
-    const agent = checkAgent(input.agent);
-    const permissionMode = input.permission_mode || null;
-    if (permissionMode !== null) this.checkPermissionMode(agent, permissionMode);
-
+    const draft = this.draft(input, now);
     const job = transaction(this.db, () => {
       const id = newJobId((candidate) => this.exists(candidate), now);
-      const label = uniqueSlug(this.takenLabels(), input.label || slugify(input.text), id);
-      const job: Job = {
-        id,
-        text: input.text,
-        context: input.context || null,
-        label,
-        due: naive(due),
-        tz: zone,
-        every: input.every || null,
-        until: input.until || null,
-        cwd,
-        workspace: input.workspace || this.config.default_workspace,
-        agent,
-        permission_mode: permissionMode,
-        status: 'pending',
-        origin: input.origin ?? null,
-        created_at: isoSeconds(now),
-        claim_pid: null,
-        claim_at: null,
-        deferrals: 0,
-        retry_due: null,
-        deleted_at: null,
-      };
+      const job: Job = { id, label: this.newLabel(input, id), ...draft };
       exec(this.db, this.db.insertInto('jobs').values(jobToRow(job)));
       return job;
     });
+    return { job, warnings: this.trustWarnings(job) };
+  }
+
+  /** What `create` would make, validated exactly as `create` does, without inserting it. */
+  previewCreate(input: CreateJob): { job: Job; warnings: Warning[] } {
+    const draft = this.draft(input, this.clock());
+    const id = 'preview';
+    const job: Job = { id, label: this.newLabel(input, id), ...draft };
     return { job, warnings: this.trustWarnings(job) };
   }
 
@@ -307,39 +295,7 @@ export class JobStore {
    */
   edit(ref: string, patch: EditJob, { force = false }: { force?: boolean } = {}): EditResult {
     // Everything that can be checked without the row fails before the transaction.
-    if (patch.at && patch.in) throw new Invalid('pass at most one of --at or --in');
-    if (patch.every) checkEvery(patch.every);
-    if (patch.tz) checkZone(patch.tz);
-    const cwd = patch.cwd === undefined ? undefined : checkCwd(patch.cwd);
-    if (patch.text !== undefined && (typeof patch.text !== 'string' || !patch.text.trim())) {
-      throw new Invalid('text must be a non-empty string');
-    }
-    const agent = patch.agent === undefined ? undefined : checkAgent(patch.agent);
-
-    const changed = (
-      [
-        ['text', patch.text !== undefined],
-        ['due', Boolean(patch.at || patch.in)],
-        ['tz', patch.tz !== undefined],
-        ['cwd', patch.cwd !== undefined],
-        ['workspace', patch.workspace !== undefined],
-        ['label', patch.label !== undefined],
-        ['every', patch.every !== undefined],
-        ['until', patch.until !== undefined],
-        ['context', patch.context !== undefined],
-        ['agent', patch.agent !== undefined],
-        ['permission_mode', patch.permission_mode !== undefined],
-      ] as const
-    )
-      .filter(([, given]) => given)
-      .map(([name]) => name as string);
-    if (changed.length === 0) {
-      throw new Invalid(
-        'nothing to edit; pass at least one of --text/--at/--in/--tz/--cwd/--workspace/' +
-          '--label/--every/--until/--context/--agent/--permission-mode',
-      );
-    }
-
+    const checked = this.checkEdit(patch);
     const now = this.clock();
     let rephased: string | null = null;
     const job = transaction(this.db, () => {
@@ -351,60 +307,19 @@ export class JobStore {
             'Retry in a minute, or pass --force.',
         );
       }
-
-      // The job's own zone, not this host's: an edit from another timezone must
-      // not silently re-zone a wall clock chosen on purpose. `tz` moves it.
-      const zone = patch.tz || job.tz || localTzName();
-
-      if (patch.text !== undefined) job.text = patch.text;
-      if (patch.every !== undefined) {
-        job.every = patch.every || null;
-        job.retry_due = null;
-        if (!job.every && job.until) {
-          // `until` is a stopping rule for a repeat that no longer exists.
-          job.until = null;
-          if (!changed.includes('until')) changed.push('until');
-        }
-      }
-      if (patch.at || patch.in) {
-        const due = patch.in
-          ? advance(now, patch.in).setZone(zone)
-          : parseAt(patch.at as string, { now, zone });
-        job.due = naive(due);
-        job.deferrals = 0;
-        job.retry_due = null;
-        // Redating into the future revives a finished job, but never approves one.
-        if ((job.status === 'done' || job.status === 'failed') && due > now) {
-          job.status = 'pending';
-        }
-        if (job.every) rephased = `every ${job.every} now runs from ${job.due.slice(11, 16)}`;
-      }
-      if (patch.tz !== undefined) {
-        job.tz = zone;
-        job.retry_due = null;
-      }
-      if (patch.context !== undefined) job.context = patch.context || null;
-      if (cwd !== undefined) job.cwd = cwd;
-      if (patch.workspace !== undefined) {
-        job.workspace = patch.workspace || this.config.default_workspace;
-      }
-      if (patch.until !== undefined) {
-        if (patch.until) parseAt(patch.until, { now, zone });
-        job.until = patch.until || null;
-      }
-      if (patch.label !== undefined) {
-        job.label = uniqueSlug(this.takenLabels(job.id), patch.label || slugify(job.text), job.id);
-      }
-      if (agent !== undefined) job.agent = agent;
-      if (patch.permission_mode !== undefined) job.permission_mode = patch.permission_mode || null;
-      if ((agent !== undefined || patch.permission_mode !== undefined) && job.permission_mode) {
-        this.checkPermissionMode(job.agent, job.permission_mode);
-      }
-
+      rephased = this.applyEdit(job, patch, checked, now);
       this.save(job);
       return job;
     });
-    return { job, changed, rephased, warnings: this.trustWarnings(job) };
+    return { job, changed: checked.changed, rephased, warnings: this.trustWarnings(job) };
+  }
+
+  /** What `edit` would make of the job, without the claim check and without saving. */
+  previewEdit(ref: string, patch: EditJob): EditResult {
+    const checked = this.checkEdit(patch);
+    const job = this.get(ref);
+    const rephased = this.applyEdit(job, patch, checked, this.clock());
+    return { job, changed: checked.changed, rephased, warnings: this.trustWarnings(job) };
   }
 
   // --- lifecycle --------------------------------------------------------------
@@ -426,6 +341,71 @@ export class JobStore {
       this.save(job);
       return job;
     });
+  }
+
+  /**
+   * Move only a pending job's next run to the instant `until`. A one-off's due
+   * moves. A series skips its next occurrence and runs once at the new time as
+   * a retry, keeping its time of day; a pending retry that comes before a
+   * not-yet-due series run is the next run, so it is the one replaced. An
+   * overdue series due fires now, so it is the run skipped, and the series
+   * resumes at its first run after now. When the skipped occurrence was the
+   * series' last before the job's own `until`, the job instead runs once at
+   * the new time and ends. Warns when series runs come before the new time.
+   */
+  snoozeOccurrence(ref: string, until: DateTime): { job: Job; warnings: Warning[] } {
+    const now = this.clock();
+    if (until <= now) throw new Invalid('snooze time must be in the future');
+    const job = transaction(this.db, () => {
+      this.clearStaleClaims();
+      const job = this.get(ref);
+      if (job.status !== 'pending') {
+        throw new Invalid("only a scheduled job's next run can be snoozed");
+      }
+      if (job.claim_pid !== null) {
+        throw new Claimed(
+          `${job.id} is being dispatched right now (pid ${job.claim_pid}, since ${job.claim_at}). ` +
+            'Retry in a minute.',
+        );
+      }
+      const wall = naive(until.setZone(job.tz));
+      job.deferrals = 0;
+      if (job.every === null) {
+        job.due = wall;
+        job.retry_due = null;
+      } else if (
+        job.retry_due !== null &&
+        resolve(job.retry_due, job.tz) < resolve(job.due, job.tz) &&
+        resolve(job.due, job.tz) > now
+      ) {
+        job.retry_due = wall;
+      } else {
+        // The run after the skipped one, as the dispatcher would arm it: after
+        // now when the skipped run is overdue.
+        const stepped = nextSeriesDue(job, job.due, now);
+        const end = seriesLimit(job, now);
+        if (stepped === null || (end !== null && resolve(stepped, job.tz) > end)) {
+          job.due = wall;
+          job.retry_due = null;
+        } else {
+          job.due = stepped;
+          job.retry_due = wall;
+        }
+      }
+      this.save(job);
+      return job;
+    });
+    const skipped = occurrences(job, now, until, now).filter((o) => o.kind === 'repeat').length;
+    const warnings: Warning[] =
+      skipped > 0
+        ? [
+            {
+              code: 'warning',
+              message: `${skipped} scheduled run(s) of this series come before the snoozed one`,
+            },
+          ]
+        : [];
+    return { job, warnings };
   }
 
   done(ref: string): Job {
@@ -625,30 +605,173 @@ export class JobStore {
 
   /** Move a recurring job's passed series due to its first occurrence after now (in place). */
   private advanceSeries(job: Job, now: DateTime): void {
-    let next = resolve(job.due, job.tz);
-    if (next > now) return;
-    for (let i = 0; next <= now; i++) {
-      if (i >= MAX_ADVANCE_STEPS) {
-        job.status = 'failed';
-        log(`${job.id}: could not advance past now, marking failed`);
-        return;
-      }
-      next = advance(next, job.every as string);
+    if (resolve(job.due, job.tz) > now) return;
+    const next = nextSeriesDue(job, job.due, now);
+    if (next === null) {
+      job.status = 'failed';
+      log(`${job.id}: could not advance past now, marking failed`);
+      return;
     }
-    if (job.until) {
-      let limit: DateTime | null = null;
-      try {
-        limit = parseAt(job.until, { now, zone: job.tz });
-      } catch {
-        // An unparseable until never stops the series (as in Python).
-      }
-      if (limit !== null && next > limit) {
-        job.status = 'done';
-        return;
-      }
+    const limit = seriesLimit(job, now);
+    if (limit !== null && resolve(next, job.tz) > limit) {
+      job.status = 'done';
+      return;
     }
-    job.due = naive(next);
+    job.due = next;
     log(`${job.id} re-armed for ${job.due}`);
+  }
+
+  /**
+   * Validate and resolve a create: the fields of the job it makes, except the
+   * id and label, which need the table. Shared by `create` and `previewCreate`.
+   */
+  private draft(input: CreateJob, now: DateTime): DraftJob {
+    if (!input.text || !input.text.trim()) throw new Invalid('text is required');
+    if (input.preset) {
+      if (input.at || input.in) throw new Invalid(ONLY_ONE_START);
+    } else if (Boolean(input.at) === Boolean(input.in)) {
+      throw new Invalid('pass exactly one of --at or --in');
+    }
+    const zone = input.tz || localTzName();
+    checkZone(zone);
+    const due = input.preset
+      ? resolvePreset(input.preset, now, zone)
+      : input.at
+        ? parseAt(input.at, { now, zone })
+        : advance(now, input.in as string).setZone(zone);
+    if (input.every) checkEvery(input.every);
+    if (input.until) parseAt(input.until, { now, zone });
+    const cwd = checkCwd(input.cwd);
+    const agent = checkAgent(input.agent);
+    const permissionMode = input.permission_mode || null;
+    if (permissionMode !== null) this.checkPermissionMode(agent, permissionMode);
+    return {
+      text: input.text,
+      context: input.context || null,
+      due: naive(due),
+      tz: zone,
+      every: input.every || null,
+      until: input.until || null,
+      cwd,
+      workspace: input.workspace || this.config.default_workspace,
+      agent,
+      permission_mode: permissionMode,
+      status: 'pending',
+      origin: input.origin ?? null,
+      created_at: isoSeconds(now),
+      claim_pid: null,
+      claim_at: null,
+      deferrals: 0,
+      retry_due: null,
+      deleted_at: null,
+    };
+  }
+
+  private newLabel(input: CreateJob, id: string): string {
+    return uniqueSlug(this.takenLabels(), input.label || slugify(input.text), id);
+  }
+
+  /** The checks on an edit patch that need no row, and the fields it changes. */
+  private checkEdit(patch: EditJob): CheckedEdit {
+    if (patch.preset) {
+      if (patch.at || patch.in) throw new Invalid(ONLY_ONE_START);
+    } else if (patch.at && patch.in) {
+      throw new Invalid('pass at most one of --at or --in');
+    }
+    if (patch.every) checkEvery(patch.every);
+    if (patch.tz) checkZone(patch.tz);
+    const cwd = patch.cwd === undefined ? undefined : checkCwd(patch.cwd);
+    if (patch.text !== undefined && (typeof patch.text !== 'string' || !patch.text.trim())) {
+      throw new Invalid('text must be a non-empty string');
+    }
+    const agent = patch.agent === undefined ? undefined : checkAgent(patch.agent);
+
+    const changed = (
+      [
+        ['text', patch.text !== undefined],
+        ['due', Boolean(patch.at || patch.in || patch.preset)],
+        ['tz', patch.tz !== undefined],
+        ['cwd', patch.cwd !== undefined],
+        ['workspace', patch.workspace !== undefined],
+        ['label', patch.label !== undefined],
+        ['every', patch.every !== undefined],
+        ['until', patch.until !== undefined],
+        ['context', patch.context !== undefined],
+        ['agent', patch.agent !== undefined],
+        ['permission_mode', patch.permission_mode !== undefined],
+      ] as const
+    )
+      .filter(([, given]) => given)
+      .map(([name]) => name as string);
+    if (changed.length === 0) {
+      throw new Invalid(
+        'nothing to edit; pass at least one of --text/--at/--in/--tz/--cwd/--workspace/' +
+          '--label/--every/--until/--context/--agent/--permission-mode',
+      );
+    }
+    return { changed, cwd, agent };
+  }
+
+  /**
+   * Apply a checked patch to `job` in place, without saving. Returns the
+   * rephase note when a series' first run moved. May add `until` to
+   * `checked.changed` when dropping `every` drops it too.
+   */
+  private applyEdit(job: Job, patch: EditJob, checked: CheckedEdit, now: DateTime): string | null {
+    const { changed, cwd, agent } = checked;
+    let rephased: string | null = null;
+
+    // The job's own zone, not this host's: an edit from another timezone must
+    // not silently re-zone a wall clock chosen on purpose. `tz` moves it.
+    const zone = patch.tz || job.tz || localTzName();
+
+    if (patch.text !== undefined) job.text = patch.text;
+    if (patch.every !== undefined) {
+      job.every = patch.every || null;
+      job.retry_due = null;
+      if (!job.every && job.until) {
+        // `until` is a stopping rule for a repeat that no longer exists.
+        job.until = null;
+        if (!changed.includes('until')) changed.push('until');
+      }
+    }
+    if (patch.at || patch.in || patch.preset) {
+      const due = patch.preset
+        ? resolvePreset(patch.preset, now, zone)
+        : patch.in
+          ? advance(now, patch.in).setZone(zone)
+          : parseAt(patch.at as string, { now, zone });
+      job.due = naive(due);
+      job.deferrals = 0;
+      job.retry_due = null;
+      // Redating into the future revives a finished job, but never approves one.
+      if ((job.status === 'done' || job.status === 'failed') && due > now) {
+        job.status = 'pending';
+      }
+      if (job.every) rephased = `every ${job.every} now runs from ${job.due.slice(11, 16)}`;
+    }
+    if (patch.tz !== undefined) {
+      job.tz = zone;
+      job.retry_due = null;
+    }
+    if (patch.context !== undefined) job.context = patch.context || null;
+    if (cwd !== undefined) job.cwd = cwd;
+    if (patch.workspace !== undefined) {
+      job.workspace = patch.workspace || this.config.default_workspace;
+    }
+    if (patch.until !== undefined) {
+      if (patch.until) parseAt(patch.until, { now, zone });
+      job.until = patch.until || null;
+    }
+    if (patch.label !== undefined) {
+      job.label = uniqueSlug(this.takenLabels(job.id), patch.label || slugify(job.text), job.id);
+    }
+    if (agent !== undefined) job.agent = agent;
+    if (patch.permission_mode !== undefined) job.permission_mode = patch.permission_mode || null;
+    if ((agent !== undefined || patch.permission_mode !== undefined) && job.permission_mode) {
+      this.checkPermissionMode(job.agent, job.permission_mode);
+    }
+    return rephased;
   }
 
   private exists(id: string): boolean {

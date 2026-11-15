@@ -9,3 +9,4 @@ export * from './runs.js';
 export * from './log.js';
 export * from './sessions.js';
 export * from './daemon-state.js';
+export * from './calendar.js';
