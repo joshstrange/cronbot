@@ -7,6 +7,8 @@ naming the file and the key, so a typo never silently does nothing.
 State (database, token, log, briefs) lives in
 `${XDG_STATE_HOME:-~/.local/state}/cronbot/`. `CRONBOT_CONFIG_DIR` and
 `CRONBOT_STATE_DIR` override both locations.
+Set `CRONBOT_NOTIFY=off` to silence desktop notifications (the test suite
+does this).
 
 `cronbot install` pins the two directories it resolved: it writes them as
 `CRONBOT_STATE_DIR` and `CRONBOT_CONFIG_DIR` into the services' environment and

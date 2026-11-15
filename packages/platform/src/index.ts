@@ -30,12 +30,19 @@ export function getPlatform(
   deps: Partial<PlatformDeps> = {},
 ): Platform {
   const d = { ...realDeps, ...deps };
+  let platform: Platform;
   switch (os) {
     case 'darwin':
-      return darwinPlatform(d);
+      platform = darwinPlatform(d);
+      break;
     case 'linux':
-      return linuxPlatform(d);
+      platform = linuxPlatform(d);
+      break;
     default:
       throw new Error(`unsupported platform: ${os}`);
   }
+  // CRONBOT_NOTIFY=off silences desktop notifications. The test kit sets it, so
+  // a test run (and every CLI it spawns) never pops real notifications.
+  if (process.env.CRONBOT_NOTIFY === 'off') return { ...platform, notify: async () => {} };
+  return platform;
 }

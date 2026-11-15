@@ -294,3 +294,18 @@ test('linux notify uses notify-send', async () => {
 test('golden dir exists', () => {
   assert.ok(existsSync(golden));
 });
+
+test('CRONBOT_NOTIFY=off makes notify a no-op on both platforms', async () => {
+  const saved = process.env.CRONBOT_NOTIFY;
+  process.env.CRONBOT_NOTIFY = 'off';
+  try {
+    for (const os of ['darwin', 'linux']) {
+      const { calls, deps } = stubs(['/opt/homebrew/bin/terminal-notifier']);
+      await getPlatform(os, deps).notify({ title: 'T', message: 'M', focusArgv: ['x'] });
+      assert.deepEqual(calls, [], os);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.CRONBOT_NOTIFY;
+    else process.env.CRONBOT_NOTIFY = saved;
+  }
+});

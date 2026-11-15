@@ -19,5 +19,7 @@ process.env.CRONBOT_STATE_DIR = testStateDir;
 delete process.env.XDG_CONFIG_HOME;
 delete process.env.XDG_STATE_HOME;
 delete process.env.CRONBOT_RUN;
+// Tests exercise degrade/promote paths that notify; never show those on the desktop.
+process.env.CRONBOT_NOTIFY = 'off';
 
 process.on('exit', () => rmSync(testRoot, { recursive: true, force: true }));
