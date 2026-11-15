@@ -1,0 +1,125 @@
+import type { DoctorResponse, Options, UiSession } from '@cronbot/protocol';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { Dialog, Notify, Quasar } from 'quasar';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { markRaw } from 'vue';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import routes from '../../src/router/routes';
+
+const api = {
+  sessions: vi.fn(),
+  revokeSession: vi.fn(),
+  doctor: vi.fn(),
+  options: vi.fn(),
+};
+vi.mock('../../src/api', () => ({ api: new Proxy({}, { get: (_t, k) => (api as never)[k] }) }));
+
+import SettingsPage from '../../src/pages/SettingsPage.vue';
+
+const sessions: UiSession[] = [
+  { id: 'aaaa', label: 'Phone', created_at: '2026-11-01T10:00:00Z', last_seen_at: '2026-11-15T10:00:00Z', current: false },
+  { id: 'bbbb', label: 'Laptop', created_at: '2026-11-02T10:00:00Z', last_seen_at: '2026-11-15T11:00:00Z', current: true },
+];
+const doctor: DoctorResponse = {
+  checks: [
+    { name: 'herdr', level: 'ok', detail: 'reachable' },
+    { name: 'claude', level: 'warn', detail: 'old version' },
+    { name: 'database', level: 'FAIL', detail: 'locked' },
+  ],
+  daemon: {
+    started_at: '2026-11-15T08:00:00Z',
+    tick_started_at: '2026-11-15T11:59:00Z',
+    tick_finished_at: '2026-11-15T11:59:01Z',
+    tick_error: null,
+    watchdog_fired_at: null,
+    watchdog_reason: null,
+  },
+};
+const options = {
+  cwds: {
+    claude: [{ path: '/work/app', name: 'app', parent: '/work', last_used_ms: null, display: 'app' }],
+    codex: [],
+  },
+  workspaces: [],
+  workspaces_status: 'ok',
+  defaults: { workspace: 'main', agent: 'claude', cwd: null, hour: 9 },
+  permission_modes: { claude: ['plan', 'auto'], codex: ['manual'] },
+  default_permission_mode: { claude: 'auto', codex: 'manual' },
+  host_tz: 'America/New_York',
+} as unknown as Options;
+
+async function mountPage() {
+  const router = createRouter({ history: createMemoryHistory(), routes });
+  const pinia = createPinia();
+  pinia.use(() => ({ router: markRaw(router) }));
+  setActivePinia(pinia);
+  await router.push('/settings');
+  const w = mount(SettingsPage, {
+    global: { plugins: [[Quasar, { plugins: { Notify, Dialog } }], pinia, router], stubs: { QPage: { template: '<div><slot /></div>' } } },
+  });
+  await flushPromises();
+  return { w, router };
+}
+
+/** Presses OK in the confirm dialog Quasar renders into the document body. */
+async function confirmDialog() {
+  await vi.waitFor(() => expect(document.querySelector('.q-dialog')).not.toBeNull());
+  const ok = [...document.querySelectorAll<HTMLButtonElement>('.q-dialog button')].find(
+    (b) => b.textContent?.trim() === 'OK',
+  );
+  ok?.click();
+  await flushPromises();
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  document.body.innerHTML = '';
+  api.sessions.mockResolvedValue(sessions);
+  api.doctor.mockResolvedValue(doctor);
+  api.options.mockResolvedValue(options);
+  api.revokeSession.mockResolvedValue(1);
+});
+
+describe('Settings', () => {
+  it('devices mark the current session', async () => {
+    const { w } = await mountPage();
+    const rows = w.findAll('[data-test="device"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.find('[data-test="current"]').exists()).toBe(false);
+    expect(rows[1]?.find('[data-test="current"]').exists()).toBe(true);
+    expect(rows[1]?.text()).toContain('Laptop');
+  });
+
+  it('revoking the current session goes to /signed-out', async () => {
+    const { w, router } = await mountPage();
+    await w.findAll('[data-test="revoke"]')[1]?.trigger('click');
+    await confirmDialog();
+    expect(api.revokeSession).toHaveBeenCalledWith('bbbb');
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/signed-out'));
+  });
+
+  it('revoking another session confirms, revokes and stays', async () => {
+    const { w, router } = await mountPage();
+    await w.findAll('[data-test="revoke"]')[0]?.trigger('click');
+    await confirmDialog();
+    expect(api.revokeSession).toHaveBeenCalledWith('aaaa');
+    expect(router.currentRoute.value.path).toBe('/settings');
+  });
+
+  it('doctor FAIL rows show the FAIL icon', async () => {
+    const { w } = await mountPage();
+    const icons = w.findAll('[data-test="check-icon"]');
+    expect(icons.map((i) => i.attributes('data-level'))).toEqual(['ok', 'warn', 'FAIL']);
+    expect(icons[2]?.classes()).toContain('text-negative');
+    expect(icons[2]?.text()).toBe('error');
+    expect(w.find('[data-test="daemon"]').text()).toContain('Last tick');
+  });
+
+  it('shows agents, folders and the read-only config', async () => {
+    const { w } = await mountPage();
+    expect(w.find('[data-test="agent-claude"]').text()).toContain('app');
+    expect(w.find('[data-test="config"]').text()).toContain('America/New_York');
+    expect(w.find('[data-test="config"]').text()).toContain('config.toml');
+  });
+});
