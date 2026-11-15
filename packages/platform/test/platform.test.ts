@@ -54,30 +54,26 @@ describe('darwin service files', () => {
   const p = getPlatform('darwin', stubs().deps);
   const files = p.serviceFiles(opts);
 
-  test('match golden files at the LaunchAgents paths', () => {
+  test('one daemon plist at the LaunchAgents path, matching golden', () => {
     assert.deepEqual(
       files.map((f) => f.path),
-      [
-        '/home/test/Library/LaunchAgents/com.cronbot.serve.plist',
-        '/home/test/Library/LaunchAgents/com.cronbot.tick.plist',
-      ],
+      ['/home/test/Library/LaunchAgents/com.cronbot.daemon.plist'],
     );
     checkGolden('darwin', files);
   });
 
-  test('serve is KeepAlive+RunAtLoad, tick is StartInterval 60+RunAtLoad', () => {
-    const [serve, tick] = files.map((f) => f.contents);
-    assert.match(serve!, /<key>KeepAlive<\/key>\s*<true\/>/);
-    assert.match(serve!, /<key>RunAtLoad<\/key>\s*<true\/>/);
-    assert.match(tick!, /<key>StartInterval<\/key>\s*<integer>60<\/integer>/);
-    assert.match(tick!, /<key>RunAtLoad<\/key>\s*<true\/>/);
+  test('daemon is KeepAlive+RunAtLoad with a 10s throttle', () => {
+    const c = files[0]!.contents;
+    assert.match(c, /<key>KeepAlive<\/key>\s*<true\/>/);
+    assert.match(c, /<key>RunAtLoad<\/key>\s*<true\/>/);
+    assert.match(c, /<key>ThrottleInterval<\/key>\s*<integer>10<\/integer>/);
     assert.match(
-      serve!,
-      /<string>\/opt\/test\/node<\/string>\s*<string>\/opt\/test\/cronbot\/cli.js<\/string>\s*<string>serve<\/string>/,
+      c,
+      /<string>\/opt\/test\/node<\/string>\s*<string>\/opt\/test\/cronbot\/cli.js<\/string>\s*<string>daemon<\/string>/,
     );
-    assert.match(tick!, /<string>tick<\/string>/);
-    assert.match(serve!, /launchd-serve\.log/);
-    assert.match(tick!, /launchd-tick\.log/);
+    assert.match(c, /<key>StandardOutPath<\/key>\s*<string>[^<]*launchd-daemon\.log<\/string>/);
+    assert.match(c, /<key>StandardErrorPath<\/key>\s*<string>[^<]*launchd-daemon\.log<\/string>/);
+    assert.doesNotMatch(c, /StartInterval/);
   });
 
   test('escapes XML in values', () => {
@@ -85,18 +81,34 @@ describe('darwin service files', () => {
     assert.match(f[0]!.contents, /a&amp;b&lt;c&gt;/);
   });
 
-  test('install and uninstall commands', () => {
+  test('install, uninstall and restart hint', () => {
     assert.deepEqual(p.installCommands(files), [
-      ['launchctl', 'bootout', 'gui/501/com.cronbot.serve'],
+      ['launchctl', 'bootout', 'gui/501/com.cronbot.daemon'],
       ['launchctl', 'bootstrap', 'gui/501', files[0]!.path],
-      ['launchctl', 'bootout', 'gui/501/com.cronbot.tick'],
-      ['launchctl', 'bootstrap', 'gui/501', files[1]!.path],
     ]);
-    assert.deepEqual(p.uninstallCommands(), [
+    assert.deepEqual(p.uninstallCommands(), [['launchctl', 'bootout', 'gui/501/com.cronbot.daemon']]);
+    assert.equal(p.restartHint(), 'launchctl kickstart -k gui/501/com.cronbot.daemon');
+  });
+
+  test('legacy paths and commands match the piece-1 services', () => {
+    assert.deepEqual(p.legacyServicePaths(), [
+      '/home/test/Library/LaunchAgents/com.cronbot.serve.plist',
+      '/home/test/Library/LaunchAgents/com.cronbot.tick.plist',
+    ]);
+    assert.deepEqual(p.legacyUninstallCommands(), [
       ['launchctl', 'bootout', 'gui/501/com.cronbot.serve'],
       ['launchctl', 'bootout', 'gui/501/com.cronbot.tick'],
     ]);
-    assert.match(p.restartHint(), /launchctl kickstart/);
+  });
+
+  test('serviceLoaded is true on exit 0 and false otherwise', async () => {
+    const { calls, deps } = stubs();
+    assert.equal(await getPlatform('darwin', deps).serviceLoaded(), true);
+    assert.deepEqual(calls, [
+      { file: 'launchctl', args: ['print', 'gui/501/com.cronbot.daemon'] },
+    ]);
+    const failing = stubs([], true);
+    assert.equal(await getPlatform('darwin', failing.deps).serviceLoaded(), false);
   });
 });
 
@@ -104,26 +116,20 @@ describe('linux service files', () => {
   const p = getPlatform('linux', stubs().deps);
   const files = p.serviceFiles(opts);
 
-  test('match golden files at the systemd user paths', () => {
+  test('one service unit at the systemd user path, matching golden', () => {
     assert.deepEqual(
       files.map((f) => f.path),
-      [
-        '/home/test/.config/systemd/user/cronbot-serve.service',
-        '/home/test/.config/systemd/user/cronbot-tick.service',
-        '/home/test/.config/systemd/user/cronbot-tick.timer',
-      ],
+      ['/home/test/.config/systemd/user/cronbot.service'],
     );
     checkGolden('linux', files);
   });
 
   test('required directives', () => {
-    const [serve, tickSvc, timer] = files.map((f) => f.contents);
-    assert.match(serve!, /^Restart=always$/m);
-    assert.match(serve!, /^ExecStart=\/opt\/test\/node \/opt\/test\/cronbot\/cli\.js serve$/m);
-    assert.match(tickSvc!, /^Type=oneshot$/m);
-    assert.match(timer!, /^OnBootSec=60$/m);
-    assert.match(timer!, /^OnUnitActiveSec=60$/m);
-    assert.match(timer!, /^Persistent=true$/m);
+    const c = files[0]!.contents;
+    assert.match(c, /^Restart=always$/m);
+    assert.match(c, /^RestartSec=10$/m);
+    assert.match(c, /^ExecStart=\/opt\/test\/node \/opt\/test\/cronbot\/cli\.js daemon$/m);
+    assert.match(c, /^WantedBy=default\.target$/m);
   });
 
   test('quotes paths with spaces', () => {
@@ -131,13 +137,38 @@ describe('linux service files', () => {
     assert.match(f[0]!.contents, /^ExecStart="\/opt\/my node\/node" /m);
   });
 
-  test('install and uninstall commands', () => {
+  test('install, uninstall and restart hint', () => {
     assert.deepEqual(p.installCommands(files), [
       ['systemctl', '--user', 'daemon-reload'],
-      ['systemctl', '--user', 'enable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
+      ['systemctl', '--user', 'enable', '--now', 'cronbot.service'],
     ]);
-    assert.deepEqual(p.uninstallCommands()[0]?.slice(0, 3), ['systemctl', '--user', 'disable']);
-    assert.match(p.restartHint(), /systemctl --user restart/);
+    assert.deepEqual(p.uninstallCommands(), [
+      ['systemctl', '--user', 'disable', '--now', 'cronbot.service'],
+      ['systemctl', '--user', 'daemon-reload'],
+    ]);
+    assert.equal(p.restartHint(), 'systemctl --user restart cronbot.service');
+  });
+
+  test('legacy paths and commands match the piece-1 services', () => {
+    assert.deepEqual(p.legacyServicePaths(), [
+      '/home/test/.config/systemd/user/cronbot-serve.service',
+      '/home/test/.config/systemd/user/cronbot-tick.service',
+      '/home/test/.config/systemd/user/cronbot-tick.timer',
+    ]);
+    assert.deepEqual(p.legacyUninstallCommands(), [
+      ['systemctl', '--user', 'disable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
+      ['systemctl', '--user', 'daemon-reload'],
+    ]);
+  });
+
+  test('serviceLoaded is true on exit 0 and false otherwise', async () => {
+    const { calls, deps } = stubs();
+    assert.equal(await getPlatform('linux', deps).serviceLoaded(), true);
+    assert.deepEqual(calls, [
+      { file: 'systemctl', args: ['--user', 'is-active', '--quiet', 'cronbot.service'] },
+    ]);
+    const failing = stubs([], true);
+    assert.equal(await getPlatform('linux', failing.deps).serviceLoaded(), false);
   });
 });
 

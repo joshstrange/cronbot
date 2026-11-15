@@ -24,6 +24,12 @@ export interface Platform {
   serviceFiles(o: ServiceOptions): ServiceFile[];
   installCommands(files: ServiceFile[]): string[][];
   uninstallCommands(): string[][];
+  /** Service definition files written by the piece-1 serve and tick services. */
+  legacyServicePaths(): string[];
+  /** Stops and disables the piece-1 services. Failures are expected when they are absent. */
+  legacyUninstallCommands(): string[][];
+  /** True when the daemon service is loaded (darwin) or active (linux). */
+  serviceLoaded(): Promise<boolean>;
   /** Shown by the CLI when the server is down. */
   restartHint(): string;
   /** Best effort; rejects only when no delivery mechanism worked. */

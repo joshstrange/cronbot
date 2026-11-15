@@ -1,8 +1,0 @@
-[Unit]
-Description=cronbot tick
-
-[Service]
-Type=oneshot
-ExecStart=/opt/test/node /opt/test/cronbot/cli.js tick
-Environment=PATH=/usr/bin:/bin
-Environment=HOME=/home/test

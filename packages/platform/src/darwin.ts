@@ -7,8 +7,8 @@ import type {
   ServiceOptions,
 } from './types.js';
 
-const SERVE_LABEL = 'com.cronbot.serve';
-const TICK_LABEL = 'com.cronbot.tick';
+const DAEMON_LABEL = 'com.cronbot.daemon';
+const LEGACY_LABELS = ['com.cronbot.serve', 'com.cronbot.tick'];
 export const TERMINAL_NOTIFIERS = [
   '/opt/homebrew/bin/terminal-notifier',
   '/usr/local/bin/terminal-notifier',
@@ -67,40 +67,19 @@ export function darwinPlatform(deps: PlatformDeps): Platform {
     serviceFiles(o: ServiceOptions): ServiceFile[] {
       return [
         {
-          path: join(agentsDir(), `${SERVE_LABEL}.plist`),
+          path: join(agentsDir(), `${DAEMON_LABEL}.plist`),
           contents: plist({
-            label: SERVE_LABEL,
-            args: [o.nodePath, o.cliPath, 'serve'],
-            log: join(o.stateDir, 'launchd-serve.log'),
+            label: DAEMON_LABEL,
+            args: [o.nodePath, o.cliPath, 'daemon'],
+            log: join(o.stateDir, 'launchd-daemon.log'),
             env: o.env,
-            // Resident server: restart on any exit, at most once per 10s.
+            // Resident daemon: restart on any exit, at most once per 10s.
             extra: [
               '    <key>RunAtLoad</key>',
               '    <true/>',
               '    <key>KeepAlive</key>',
               '    <true/>',
               '    <key>ThrottleInterval</key>',
-              '    <integer>10</integer>',
-            ],
-          }),
-        },
-        {
-          path: join(agentsDir(), `${TICK_LABEL}.plist`),
-          contents: plist({
-            label: TICK_LABEL,
-            args: [o.nodePath, o.cliPath, 'tick'],
-            log: join(o.stateDir, 'launchd-tick.log'),
-            env: o.env,
-            extra: [
-              '    <key>StartInterval</key>',
-              '    <integer>60</integer>',
-              '    <key>RunAtLoad</key>',
-              '    <true/>',
-              '    <key>ProcessType</key>',
-              '    <string>Background</string>',
-              '    <key>LowPriorityIO</key>',
-              '    <true/>',
-              '    <key>Nice</key>',
               '    <integer>10</integer>',
             ],
           }),
@@ -121,11 +100,28 @@ export function darwinPlatform(deps: PlatformDeps): Platform {
     },
 
     uninstallCommands(): string[][] {
-      return [SERVE_LABEL, TICK_LABEL].map((l) => ['launchctl', 'bootout', `${domain()}/${l}`]);
+      return [['launchctl', 'bootout', `${domain()}/${DAEMON_LABEL}`]];
+    },
+
+    legacyServicePaths(): string[] {
+      return LEGACY_LABELS.map((l) => join(agentsDir(), `${l}.plist`));
+    },
+
+    legacyUninstallCommands(): string[][] {
+      return LEGACY_LABELS.map((l) => ['launchctl', 'bootout', `${domain()}/${l}`]);
+    },
+
+    async serviceLoaded(): Promise<boolean> {
+      try {
+        await deps.execFile('launchctl', ['print', `${domain()}/${DAEMON_LABEL}`]);
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     restartHint(): string {
-      return `launchctl kickstart -k ${domain()}/${SERVE_LABEL}`;
+      return `launchctl kickstart -k ${domain()}/${DAEMON_LABEL}`;
     },
 
     async notify(o: NotifyOptions): Promise<void> {
