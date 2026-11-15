@@ -74,7 +74,9 @@ function trustClaude(dirs: string[], extra: Record<string, unknown> = {}): void 
   writeFileSync(join(testHome, '.claude.json'), JSON.stringify({ projects }));
 }
 
-function harness(opts: { cronbotBin?: string; spawn?: boolean } = {}): Harness {
+function harness(
+  opts: { cronbotBin?: string; spawn?: boolean; webDir?: string | null } = {},
+): Harness {
   count += 1;
   const stubs = useStubs();
   const dir = mkdtempSync(join(testRoot, `server-${count}-`));
@@ -102,11 +104,10 @@ function harness(opts: { cronbotBin?: string; spawn?: boolean } = {}): Harness {
   const cwd = mkdtempSync(join(testHome, 'cwd-'));
   trustClaude([cwd], { lastStartTime: 1_756_000_000_000 });
   rmSync(join(testHome, '.codex'), { recursive: true, force: true });
-  const app = createApp(
-    ctx,
-    TOKEN,
-    opts.spawn === false ? {} : { spawnDetached: (command) => spawned.push(command) },
-  );
+  const app = createApp(ctx, TOKEN, {
+    webDir: opts.webDir ?? null,
+    ...(opts.spawn === false ? {} : { spawnDetached: (command: string) => spawned.push(command) }),
+  });
   return {
     app,
     ctx,
@@ -222,10 +223,18 @@ test('a wrong token is 401', async () => {
   fails(await call(h, 'GET', '/v1/jobs', { token: 'short' }), 401, 'unauthorized');
 });
 
-test('an Origin header is 403 even with a good token', async () => {
+test('a bearer request with a foreign Origin is 403', async () => {
   const h = harness();
   const r = await call(h, 'GET', '/v1/jobs', { headers: { Origin: 'https://evil.test' } });
   fails(r, 403, 'forbidden');
+});
+
+test('a bearer request with its own Origin is accepted', async () => {
+  const h = harness();
+  const r = await call(h, 'GET', 'http://127.0.0.1:7477/v1/jobs', {
+    headers: { Origin: 'http://127.0.0.1:7477' },
+  });
+  ok(r, JobsResponseSchema);
 });
 
 test('an empty server token refuses every request', async () => {

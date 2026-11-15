@@ -1,17 +1,21 @@
 import { Hono } from 'hono';
-import { CronbotError } from '@cronbot/core';
+import { CronbotError, SessionStore } from '@cronbot/core';
 import { type Ctx, errorText } from '@cronbot/dispatch';
 import type { ErrorResponse, Health } from '@cronbot/protocol';
-import { requireToken } from './auth.js';
+import { authenticate } from './auth.js';
 import { HttpError, route } from './http.js';
 import { mountCompat } from './routes/compat.js';
 import { jobRoutes, type SpawnDetached, spawnDetachedShell } from './routes/jobs.js';
 import { optionsRoutes } from './routes/options.js';
 import { runRoutes } from './routes/runs.js';
+import { uiRoutes } from './routes/ui.js';
+import { staticRoutes } from './static.js';
 
 export interface AppOptions {
   /** How `POST /v1/jobs/{ref}/fire` starts `cronbot fire` (tests record it instead). */
   spawnDetached?: SpawnDetached;
+  /** The built web UI served at `/ui/*`; none serves a page saying how to build it. */
+  webDir?: string | null;
 }
 
 const RETRY_AFTER = { 'Retry-After': '2' };
@@ -35,8 +39,9 @@ function toHttpError(e: unknown): HttpError | null {
 }
 
 /**
- * The HTTP API (spec §7): `/v1/health` open, everything else behind the
- * bearer token. Every error is `{ error: { code, message } }` with the
+ * The HTTP API (spec §7) and the web UI: `/v1/health` and the UI's pages
+ * open, everything else behind the bearer token or a session cookie (see
+ * `authenticate`). Every error is `{ error: { code, message } }` with the
  * status its CronbotError carries, and each request is logged on one line.
  */
 export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Hono {
@@ -47,7 +52,8 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
     await next();
     ctx.log(`${c.req.method} ${c.req.path} -> ${c.res.status} (${Date.now() - started}ms)`);
   });
-  app.use('*', requireToken(token));
+  const sessions = new SessionStore(ctx.db, ctx.clock);
+  app.use('*', authenticate(token, sessions));
 
   route(app, '/v1/health', {
     GET: (c) => {
@@ -65,6 +71,9 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   jobRoutes(app, ctx, options.spawnDetached ?? spawnDetachedShell(ctx.log));
   runRoutes(app, ctx);
   if (ctx.config.compat.claude_reminders_api) mountCompat(app, ctx);
+  uiRoutes(app, sessions);
+  // Last: it answers every /ui/* path the routes above did not.
+  staticRoutes(app, options.webDir);
 
   app.notFound((c) => {
     const body: ErrorResponse = { error: { code: 'not_found', message: 'no such route' } };

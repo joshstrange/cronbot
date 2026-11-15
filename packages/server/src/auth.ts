@@ -2,7 +2,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { MiddlewareHandler } from 'hono';
-import { paths } from '@cronbot/core';
+import { getCookie } from 'hono/cookie';
+import { paths, type Session, type SessionStore } from '@cronbot/core';
+import { UI_HEADER } from '@cronbot/protocol';
 import { HttpError } from './http.js';
 
 /**
@@ -32,23 +34,74 @@ function sameSecret(presented: string, expected: string): boolean {
   return timingSafeEqual(digest(presented), digest(expected));
 }
 
+/** The cookie a browser signed in by `cronbot ui` carries; its value is the session secret. */
+export const SESSION_COOKIE = 'cronbot_session';
+
+/** Who a request is: the bearer-token holder (CLI, API clients) or a signed-in browser. */
+export type Auth = { kind: 'bearer' } | { kind: 'session'; session: Session };
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    auth: Auth;
+  }
+}
+
+/** Requests that need no credentials: GET of the health check, GET/HEAD of the web UI (its pages hold no data). */
+function isOpen(method: string, path: string): boolean {
+  if (method === 'GET' && path === '/v1/health') return true;
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  return path === '/' || path === '/ui' || path.startsWith('/ui/');
+}
+
+function forbidden(message: string): HttpError {
+  return new HttpError(403, 'forbidden', message);
+}
+
 /**
- * Every route but `GET /v1/health` needs `Authorization: Bearer <token>`.
+ * The request rule (spec §5). Open paths aside, a request needs either the
+ * bearer token or a session cookie, and an `Origin` it carries must be the
+ * request's own scheme://host:port.
  *
- * A page in a browser on this machine can POST to loopback cross-origin. It
- * cannot set Authorization, so the token already stops it; refusing any
- * request with an `Origin` header is a free second lock.
+ * - Bearer: the token must match (401). Browsers on other sites cannot send
+ *   it, and a foreign `Origin` is refused anyway (403).
+ * - Cookie: the session must be live (401). The cookie is `SameSite=Strict`;
+ *   on top of that an `Origin` is required except on a plain GET or HEAD, and
+ *   any other method must send `X-Cronbot-UI: 1`, which a cross-site form
+ *   cannot set (403).
+ *
+ * Sets the `auth` variable for the routes.
  */
-export function requireToken(token: string): MiddlewareHandler {
+export function authenticate(token: string, sessions: SessionStore): MiddlewareHandler {
   return async (c, next) => {
-    if (c.req.method === 'GET' && c.req.path === '/v1/health') return next();
-    if (c.req.header('Origin')) {
-      throw new HttpError(403, 'forbidden', 'cross-origin requests are not accepted');
+    const method = c.req.method;
+    if (isOpen(method, c.req.path)) return next();
+    const origin = c.req.header('Origin');
+    const ownOrigin = new URL(c.req.url).origin;
+    const authorization = c.req.header('Authorization');
+    if (authorization !== undefined) {
+      if (!token || !sameSecret(authorization, `Bearer ${token}`)) {
+        throw new HttpError(401, 'unauthorized', 'a bearer token is required');
+      }
+      if (origin !== undefined && origin !== ownOrigin) {
+        throw forbidden('cross-origin requests are not accepted');
+      }
+      c.set('auth', { kind: 'bearer' });
+      return next();
     }
-    const presented = c.req.header('Authorization') ?? '';
-    if (!token || !sameSecret(presented, `Bearer ${token}`)) {
-      throw new HttpError(401, 'unauthorized', 'a bearer token is required');
+    const secret = getCookie(c, SESSION_COOKIE);
+    const session = secret ? sessions.authenticate(secret) : null;
+    if (session === null) {
+      throw new HttpError(401, 'unauthorized', 'a bearer token or a signed-in session is required');
     }
+    const read = method === 'GET' || method === 'HEAD';
+    if (origin === undefined && !read) throw forbidden('an Origin header is required');
+    if (origin !== undefined && origin !== ownOrigin) {
+      throw forbidden('cross-origin requests are not accepted');
+    }
+    if (!read && c.req.header(UI_HEADER) !== '1') {
+      throw forbidden(`${UI_HEADER}: 1 is required`);
+    }
+    c.set('auth', { kind: 'session', session });
     return next();
   };
 }
