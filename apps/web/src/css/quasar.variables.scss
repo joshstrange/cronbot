@@ -1,0 +1,18 @@
+// Quasar's Sass variables, read when it compiles its own styles. The brand colours are the light
+// theme's tokens from app.scss; app.scss points Quasar's --q-* custom properties at the --cb-*
+// tokens, so the dark theme follows at run time.
+
+$primary: #2b54d6;
+$secondary: #5d6776;
+$accent: #2b54d6;
+
+$dark: #171c23;
+$dark-page: #0f1318;
+
+$positive: #2f7d55;
+$negative: #be3a2b;
+$info: #2b54d6;
+$warning: #b86e00;
+
+$typography-font-family: 'Public Sans Variable', system-ui, sans-serif;
+$body-font-size: 15px;

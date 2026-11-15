@@ -15,6 +15,7 @@
   "dependencies": {
     "@cronbot/client": "*",
     "@cronbot/protocol": "*",
+    "@fontsource-variable/public-sans": "^5.3.0",
     "@quasar/extras": "^2.1.0",
     "pinia": "^3.0.4",
     "quasar": "^2.35.4",

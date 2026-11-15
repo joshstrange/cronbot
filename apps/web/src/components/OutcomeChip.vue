@@ -1,14 +1,11 @@
 <template>
-  <q-chip v-if="look" dense square :color="look.color" text-color="white" :label="look.label" />
+  <!-- Kept until every page renders StatusChip itself. -->
+  <StatusChip :state="state" />
 </template>
 
 <script setup lang="ts">
 import type { RunState } from '@cronbot/protocol';
-import { computed } from 'vue';
-import { OUTCOMES } from '../outcomes';
+import StatusChip from './ui/StatusChip.vue';
 
-const props = defineProps<{ state: RunState | null }>();
-
-// No run yet: no chip.
-const look = computed(() => (props.state ? OUTCOMES[props.state] : null));
+defineProps<{ state: RunState | null }>();
 </script>

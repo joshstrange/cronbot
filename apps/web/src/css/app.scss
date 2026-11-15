@@ -1,0 +1,261 @@
+// cronbot's design foundation: colour tokens, the type scale, and the few global rules that make
+// Quasar's components sit in the same system. Every colour on screen comes from a --cb-* token.
+
+// ── Tokens ───────────────────────────────────────────────────────────────────────────────────
+
+:root {
+  --cb-bg: #f5f6f8;
+  --cb-surface: #ffffff;
+  --cb-raised: #eef0f3;
+  --cb-line: #dfe2e7;
+  --cb-text: #18202b;
+  --cb-muted: #5d6776;
+  --cb-accent: #2b54d6;
+  --cb-attention: #b86e00;
+  --cb-quiet: #2f7d55;
+  --cb-danger: #be3a2b;
+  --cb-neutral: #6b7584;
+
+  /* Text and icons on a filled accent: the surface in light, the page in dark. */
+  --cb-on-accent: var(--cb-surface);
+
+  --cb-radius-sheet: 10px;
+  --cb-radius-control: 8px;
+  --cb-shadow-float: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.12);
+
+  /* Shell metrics, for anything that must clear the sticky header or the phone's bottom bar. */
+  --cb-rail-w: 232px;
+  --cb-bottom-bar-h: 60px;
+  --cb-page-header-h: 60px;
+}
+
+body.body--dark {
+  --cb-bg: #0f1318;
+  --cb-surface: #171c23;
+  --cb-raised: #1f2630;
+  --cb-line: #2a323d;
+  --cb-text: #e7eaef;
+  --cb-muted: #97a1af;
+  --cb-accent: #86a2ff;
+  --cb-attention: #f0b444;
+  --cb-quiet: #6cc79a;
+  --cb-danger: #f07a6a;
+  --cb-neutral: #8d97a5;
+
+  --cb-on-accent: var(--cb-bg);
+  --cb-shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+// Derived values resolve where they are declared, so they are declared again on body, where the
+// dark set lives: the tints follow the theme.
+:root,
+body {
+  --cb-accent-tint: color-mix(in srgb, var(--cb-accent) 12%, var(--cb-surface));
+  --cb-attention-tint: color-mix(in srgb, var(--cb-attention) 12%, var(--cb-surface));
+  --cb-quiet-tint: color-mix(in srgb, var(--cb-quiet) 12%, var(--cb-surface));
+  --cb-danger-tint: color-mix(in srgb, var(--cb-danger) 12%, var(--cb-surface));
+  --cb-neutral-tint: color-mix(in srgb, var(--cb-neutral) 12%, var(--cb-surface));
+
+  // Quasar's brand colours follow the theme too.
+  --q-primary: var(--cb-accent);
+  --q-negative: var(--cb-danger);
+  --q-warning: var(--cb-attention);
+  --q-positive: var(--cb-quiet);
+  --q-dark: var(--cb-surface);
+  --q-dark-page: var(--cb-bg);
+}
+
+// A status class names its colour family once; StatusChip, StatusDot and anything else tinted by
+// a run's status read --cb-status and --cb-status-tint.
+@each $name in attention, quiet, danger, neutral, accent {
+  .status-#{$name} {
+    --cb-status: var(--cb-#{$name});
+    --cb-status-tint: var(--cb-#{$name}-tint);
+  }
+}
+
+// ── Base ─────────────────────────────────────────────────────────────────────────────────────
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  background: var(--cb-bg);
+  color: var(--cb-text);
+  font-family: 'Public Sans Variable', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+}
+
+a {
+  color: var(--cb-accent);
+}
+
+::selection {
+  background: var(--cb-accent-tint);
+}
+
+:focus-visible {
+  outline: 2px solid var(--cb-accent);
+  outline-offset: 2px;
+}
+
+time,
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+code,
+kbd {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.875em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--cb-raised);
+}
+
+// ── Type scale ───────────────────────────────────────────────────────────────────────────────
+
+.cb-title {
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.cb-section {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.cb-time {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
+}
+
+.cb-row-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 550;
+}
+
+.cb-caption {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--cb-muted);
+}
+
+// ── Quasar, in the same system ───────────────────────────────────────────────────────────────
+
+// Buttons and inputs: 8 px corners, sentence case.
+.q-btn {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 560;
+}
+.q-btn--rectangle,
+.q-btn--rounded:not(.q-btn--round) {
+  border-radius: var(--cb-radius-control);
+}
+.q-btn--outline::before {
+  border-color: var(--cb-line);
+}
+.q-btn--outline {
+  color: var(--cb-text);
+}
+// A filled accent button keeps legible text on the lighter dark-theme accent.
+.q-btn.bg-primary.text-white {
+  color: var(--cb-on-accent) !important;
+}
+.q-field--outlined .q-field__control {
+  border-radius: var(--cb-radius-control);
+}
+.q-field--outlined .q-field__control::before {
+  border-color: var(--cb-line);
+}
+.q-field--outlined:hover .q-field__control::before {
+  border-color: var(--cb-muted);
+}
+
+// Chips: pills.
+.q-chip {
+  border-radius: 999px;
+}
+
+// Floating things: surface, hairline, the one shadow.
+.q-menu {
+  background: var(--cb-surface);
+  color: var(--cb-text);
+  border: 1px solid var(--cb-line);
+  border-radius: var(--cb-radius-control);
+  box-shadow: var(--cb-shadow-float);
+}
+.q-dialog .q-card {
+  background: var(--cb-surface);
+  color: var(--cb-text);
+  border-radius: var(--cb-radius-sheet);
+  box-shadow: var(--cb-shadow-float);
+}
+.q-dialog__backdrop {
+  background: rgb(10 14 20 / 0.45);
+}
+.q-tooltip {
+  background: var(--cb-text);
+  color: var(--cb-surface);
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+// Toasts: bottom-right on wide screens, above the bottom bar on phones (positions set by the shell).
+.q-notification {
+  border-radius: var(--cb-radius-sheet);
+  box-shadow: var(--cb-shadow-float);
+  font-size: 14px;
+}
+// Quasar's filled toasts (positive, negative) keep legible text on the lighter dark-theme colours.
+.q-notification.text-white {
+  color: var(--cb-on-accent) !important;
+}
+@media (max-width: 1023.98px) {
+  .q-notifications__list--bottom {
+    padding-bottom: calc(var(--cb-bottom-bar-h) + env(safe-area-inset-bottom));
+  }
+}
+
+// Lists and separators use hairlines.
+.q-separator {
+  background: var(--cb-line);
+}
+.q-item {
+  color: inherit;
+}
+
+// Skeletons on the raised colour, not a grey of their own.
+.q-skeleton {
+  background: var(--cb-raised);
+}
+
+// ── Motion ───────────────────────────────────────────────────────────────────────────────────
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -5,8 +5,9 @@ import { defineConfig } from '#q-app/wrappers';
 const DAEMON = 'http://127.0.0.1:7477';
 
 export default defineConfig(() => ({
-  boot: [],
-  css: [],
+  // The bundled Public Sans, then the design tokens and type scale (src/css/app.scss).
+  boot: ['fonts'],
+  css: ['app.scss'],
   extras: ['material-icons'],
 
   build: {
