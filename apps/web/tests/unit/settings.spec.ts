@@ -109,6 +109,44 @@ describe('Settings', () => {
     expect(rows[1]?.text()).toContain('Laptop');
   });
 
+  it('has the sections Daemon, Devices, Agents and folders, Config in that order', async () => {
+    const { w } = await mountPage();
+    expect(w.find('h1').text()).toBe('Settings');
+    expect(w.findAll('[data-test="section-title"]').map((h) => h.text())).toEqual([
+      'Daemon',
+      'Devices',
+      'Agents and folders',
+      'Config',
+    ]);
+  });
+
+  it('keeps Config collapsed until it is opened', async () => {
+    const { w } = await mountPage();
+    const config = w.find('details[data-test="config"]');
+    expect(config.exists()).toBe(true);
+    expect(config.attributes('open')).toBeUndefined();
+    await config.find('summary').trigger('click');
+    (config.element as HTMLDetailsElement).open = true;
+    expect(config.text()).toContain('Host timezone');
+  });
+
+  it('each doctor check has a labelled icon and its message', async () => {
+    const { w } = await mountPage();
+    const rows = w.findAll('[data-test="check"]');
+    expect(rows.map((r) => r.find('[data-test="check-icon"]').attributes('aria-label'))).toEqual([
+      'Pass',
+      'Warning',
+      'Fail',
+    ]);
+    expect(rows[1]?.text()).toContain('old version');
+    expect(rows[2]?.text()).toContain('locked');
+  });
+
+  it('marks this device in words', async () => {
+    const { w } = await mountPage();
+    expect(w.find('[data-test="current"]').text()).toBe('This device');
+  });
+
   it('revoking the current session goes to /signed-out', async () => {
     const { w, router } = await mountPage();
     await w.findAll('[data-test="revoke"]')[1]?.trigger('click');
@@ -129,7 +167,7 @@ describe('Settings', () => {
     const { w } = await mountPage();
     const icons = w.findAll('[data-test="check-icon"]');
     expect(icons.map((i) => i.attributes('data-level'))).toEqual(['ok', 'warn', 'FAIL']);
-    expect(icons[2]?.classes()).toContain('text-negative');
+    expect(icons[2]?.classes()).toContain('status-danger');
     expect(icons[2]?.text()).toBe('error');
     expect(w.find('[data-test="daemon"]').text()).toContain('Last tick');
   });
