@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import routes from '../../src/router/routes';
+import { describeRun } from '../../src/runs';
 
 const runsPage = vi.fn();
 const dismissRun = vi.fn();
@@ -109,10 +110,16 @@ describe('Activity', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.text()).toContain('Water plants');
     expect(rows[0]?.text()).toContain('reason w1');
+    expect(rows[0]?.text()).toContain(describeRun(waitingRuns[0] as Run).title);
+    // The job label is plain text in the text colour, not a link.
+    const label = rows[0]?.find('[data-test="waiting-job"]');
+    expect(label?.text()).toBe('Water plants');
+    expect(label?.element.tagName).not.toBe('A');
+    expect(rows[0]?.find('a').exists()).toBe(false);
     expect(rows[0]?.find('[data-test="dismiss"]').text()).toBe('Dismiss');
     // Pinned: Waiting on you comes before the feed.
     const text = w.text();
-    expect(text.indexOf('Waiting on you')).toBeLessThan(text.indexOf('Feed'));
+    expect(text.indexOf('Waiting on you')).toBeLessThan(text.indexOf('History'));
   });
 
   it('Dismiss removes the run at once and calls dismissRun', async () => {
@@ -265,5 +272,42 @@ describe('Activity', () => {
     const w = await mountPage();
     expect(w.text()).toContain('Nothing is waiting on you.');
     expect(w.find('[data-test="waiting-row"]').exists()).toBe(false);
+  });
+
+  it('the outcome filter is a set of toggle chips that reload the feed', async () => {
+    const w = await mountPage();
+    runsPage.mockClear();
+    const chip = w.find('[data-test="state-filter"] [data-state="needs_you"]');
+    expect(chip.attributes('aria-pressed')).toBe('false');
+    await chip.trigger('click');
+    await flushPromises();
+    expect(runsPage).toHaveBeenCalledWith({ state: 'needs_you', limit: 50 });
+    expect(chip.attributes('aria-pressed')).toBe('true');
+    runsPage.mockClear();
+    await chip.trigger('click');
+    await flushPromises();
+    expect(runsPage).toHaveBeenCalledWith({ limit: 50 });
+    w.unmount();
+  });
+
+  it('feed rows are RunRows with a job label linking to activity-job', async () => {
+    const w = await mountPage();
+    const row = w.find('[data-test="feed-row"]');
+    expect(row.classes()).toContain('run-row');
+    const link = row.find('a.run-row__job');
+    expect(link.text()).toBe('Water plants');
+    expect(link.attributes('href')).toBe('/activity/jobs/j1');
+    w.unmount();
+  });
+
+  it('shows no raw key=value reason outside technical details', async () => {
+    waitingRuns = [run('w1', { reason: 'space=sp4 tab=tb8 terminal=t12h' })];
+    feedAll = [
+      run('f1', { waiting: false, state: 'degraded', reason: 'space=sp4 tab=tb8 terminal=t12h' }),
+    ];
+    const w = await mountPage();
+    const outside = w.html().replace(/<details[\s\S]*?<\/details>/g, '');
+    expect(outside).not.toContain('space=');
+    w.unmount();
   });
 });
