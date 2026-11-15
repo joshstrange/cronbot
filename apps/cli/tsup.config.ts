@@ -5,7 +5,8 @@ import { defineConfig } from 'tsup';
 // package's `dependencies`. The private @cronbot/* workspace packages are
 // bundled in. Never minify: core's errors read `new.target.name`.
 export default defineConfig({
-  entry: ['src/main.ts'],
+  // The tick worker is its own entry: the daemon starts it as dist/tick-worker.js.
+  entry: { main: 'src/main.ts', 'tick-worker': 'src/daemon/tick-worker.ts' },
   format: ['esm'],
   platform: 'node',
   target: 'node24',

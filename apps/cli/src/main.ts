@@ -12,7 +12,7 @@ function restartHint(): string {
   try {
     return getPlatform().restartHint();
   } catch {
-    return 'cronbot serve';
+    return 'cronbot daemon';
   }
 }
 
@@ -62,6 +62,6 @@ function isEntry(): boolean {
 }
 
 if (isEntry()) {
-  // exitCode rather than exit(): `serve` must stay alive on its open sockets.
+  // exitCode rather than exit(): `daemon` must stay alive on its open sockets.
   process.exitCode = await main(process.argv.slice(2));
 }

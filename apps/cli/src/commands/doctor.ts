@@ -2,23 +2,30 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DateTime } from 'luxon';
 import {
-  AGENTS,
+  type AgentName,
   type Config,
+  type Db,
   loadConfig,
-  openDb,
+  openDbReadOnly,
   paths,
-  resolve as resolveDue,
 } from '@cronbot/core';
 import { getAdapter } from '@cronbot/agents';
-import { callJson, herdr } from '@cronbot/herdr';
-import { findOnPath, getPlatform, setupPath } from '@cronbot/platform';
+import {
+  agentChecks,
+  type Check,
+  databaseChecks,
+  daemonChecks,
+  type DoctorDeps,
+  herdrChecks,
+  serviceChecks,
+} from '@cronbot/dispatch';
+import { herdr } from '@cronbot/herdr';
+import { getPlatform, setupPath } from '@cronbot/platform';
 import type { Env } from '../env.js';
-import { cliEntry, shimPath } from './service.js';
+import { cliEntry, serviceOptions, shimPath } from './service.js';
 import type { Register } from './types.js';
 
 type Level = 'ok' | 'warn' | 'FAIL';
-
-const STUCK_MINUTES = 30;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -26,6 +33,19 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 function shimNode(contents: string): string | null {
   const m = /^exec "((?:\\.|[^"\\])*)"/m.exec(contents);
   return m?.[1] ? m[1].replace(/\\(.)/g, '$1') : null;
+}
+
+/** Run one group of shared checks; a group that throws is one FAIL line, not a crash. */
+async function group(
+  name: string,
+  line: Line,
+  run: () => Check[] | Promise<Check[]>,
+): Promise<void> {
+  try {
+    for (const c of await run()) line(c.level, c.name, c.detail);
+  } catch (e) {
+    line('FAIL', name, message(e));
+  }
 }
 
 export const doctor: Register = (program, env) => {
@@ -50,105 +70,39 @@ export const doctor: Register = (program, env) => {
       }
       const cfg = config ?? loadConfig(join(paths().configDir, '.cronbot-no-such-config'));
 
-      checkDb(cfg, line);
-      await checkServer(env, cfg, line);
-      checkServices(line);
-      checkShim(line);
-      await checkHerdr(line);
-      checkAgents(cfg, line);
+      // Read-only: doctor looks at the store and never creates or migrates it.
+      let db: Db | null = null;
+      try {
+        db = openDbReadOnly();
+      } catch (e) {
+        line('FAIL', 'database', message(e));
+      }
+      try {
+        const deps: DoctorDeps = {
+          config: cfg,
+          db,
+          agents: (n: AgentName) => getAdapter(n, cfg),
+          herdr,
+          platform: getPlatform(),
+          now: DateTime.now(),
+          serviceOptions: serviceOptions(),
+        };
+        await group('database', line, () => databaseChecks(deps));
+        await checkServer(env, cfg, line);
+        await group('services installed', line, () => serviceChecks(deps));
+        await group('daemon heartbeat', line, () => daemonChecks(deps));
+        checkShim(line);
+        await group('hc server status', line, () => herdrChecks(deps));
+        await group('agent binaries', line, () => agentChecks(deps));
+      } finally {
+        await db?.destroy().catch(() => {});
+      }
 
       if (failed) process.exitCode = 1;
     });
 };
 
 type Line = (level: Level, name: string, detail?: string) => void;
-
-function checkDb(cfg: Config, line: Line): void {
-  let db;
-  try {
-    db = openDb();
-  } catch (e) {
-    line('FAIL', 'database', message(e));
-    return;
-  }
-  try {
-    const rows = db.raw.pragma('integrity_check') as { integrity_check: string }[];
-    const verdict = rows.map((r) => r.integrity_check).join('; ');
-    line(
-      verdict === 'ok' ? 'ok' : 'FAIL',
-      'database integrity',
-      verdict === 'ok' ? paths().db : verdict,
-    );
-
-    const jobs = db.raw.prepare(`select * from jobs where deleted_at is null`).all() as {
-      id: string;
-      label: string;
-      due: string;
-      retry_due: string | null;
-      tz: string;
-      cwd: string;
-      agent: string | null;
-      status: string;
-    }[];
-
-    // An unresolvable zone makes every tick throw; it is the worst failure there is.
-    const badTz: string[] = [];
-    for (const j of jobs) {
-      for (const due of [j.due, j.retry_due]) {
-        if (due === null) continue;
-        try {
-          if (!resolveDue(due, j.tz).isValid) throw new Error('invalid');
-        } catch {
-          badTz.push(`${j.label || j.id} (${j.tz})`);
-          break;
-        }
-      }
-    }
-    line(
-      'ok',
-      'jobs',
-      `${jobs.filter((j) => j.status === 'pending').length} pending, ${jobs.length} total`,
-    );
-    line(
-      badTz.length ? 'FAIL' : 'ok',
-      'timezones',
-      badTz.length ? badTz.join(', ') : `${jobs.length} checked`,
-    );
-
-    for (const agent of AGENTS) {
-      const adapter = getAdapter(agent, cfg);
-      const bad = jobs
-        .filter((j) => j.status === 'pending' && (j.agent ?? cfg.default_agent) === agent)
-        .filter((j) => !adapter.isTrusted(j.cwd))
-        .map((j) => j.label || j.id);
-      if (bad.length) {
-        line(
-          'warn',
-          `${agent} trusted cwds`,
-          `${bad.length} pending job(s) will hit a trust prompt: ${bad.join(', ')}`,
-        );
-      } else {
-        line('ok', `${agent} trusted cwds`);
-      }
-    }
-
-    const cutoff = DateTime.utc()
-      .minus({ minutes: STUCK_MINUTES })
-      .toFormat("yyyy-MM-dd'T'HH:mm:ss'Z'");
-    const stuck = db.raw
-      .prepare(`select id from runs where state = 'running' and started_at < ?`)
-      .all(cutoff) as { id: string }[];
-    line(
-      stuck.length ? 'warn' : 'ok',
-      'stuck runs',
-      stuck.length
-        ? `${stuck.length} running for over ${STUCK_MINUTES} min: ${stuck.map((r) => r.id).join(', ')}`
-        : 'none',
-    );
-  } finally {
-    db.destroy().catch(() => {});
-  }
-}
 
 async function checkServer(env: Env, cfg: Config, line: Line): Promise<void> {
   const base = `http://127.0.0.1:${cfg.serve.port}`;
@@ -161,22 +115,6 @@ async function checkServer(env: Env, cfg: Config, line: Line): Promise<void> {
     );
   } catch (e) {
     line('FAIL', 'server', `${base}: ${message(e)}`);
-  }
-}
-
-function checkServices(line: Line): void {
-  try {
-    const files = getPlatform().serviceFiles({ nodePath: '', cliPath: '', stateDir: '', env: {} });
-    const missing = files.filter((f) => !existsSync(f.path));
-    line(
-      missing.length ? 'FAIL' : 'ok',
-      'services installed',
-      missing.length
-        ? `missing ${missing.map((f) => f.path).join(', ')}; run: cronbot install`
-        : files.map((f) => f.path).join(', '),
-    );
-  } catch (e) {
-    line('FAIL', 'services installed', message(e));
   }
 }
 
@@ -202,37 +140,5 @@ function checkShim(line: Line): void {
     );
   } else {
     line('ok', 'shim', `${shim} -> ${node}`);
-  }
-}
-
-async function checkHerdr(line: Line): Promise<void> {
-  const hc = process.env['CRONBOT_HC_BIN'] || 'hc';
-  try {
-    const st = await callJson(hc, ['server', 'status', '--json'], 20_000);
-    const version = typeof st['version'] === 'string' ? st['version'] : '?';
-    line('ok', 'hc server status', `core ${version}`);
-  } catch (e) {
-    line('FAIL', 'hc server status', message(e));
-  }
-  try {
-    const spaces = await herdr.spaces();
-    line('ok', 'herdr-app', `${spaces.length} space(s)`);
-  } catch (e) {
-    line('warn', 'herdr-app', `not reachable (due jobs wait for the window): ${message(e)}`);
-  }
-}
-
-function checkAgents(cfg: Config, line: Line): void {
-  for (const agent of AGENTS) {
-    // The very resolution the dispatcher does before handing argv to hc.
-    const command = cfg.agents[agent].command;
-    const found = findOnPath(command);
-    if (found) line('ok', `${agent} binary`, found);
-    else
-      line(
-        agent === cfg.default_agent ? 'FAIL' : 'warn',
-        `${agent} binary`,
-        `"${command}" not found on PATH`,
-      );
   }
 }

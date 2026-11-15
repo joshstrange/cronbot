@@ -2,6 +2,7 @@ import { testConfigDir, testHome, testStateDir } from '@cronbot/testkit/env';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, openDb, paths } from '@cronbot/core';
@@ -84,6 +85,14 @@ before(async () => {
   );
   cwd = join(testHome, 'proj');
   mkdirSync(cwd);
+  // Doctor asks the service manager whether the daemon is loaded. These stand
+  // in for it on the PATH every CLI widens (`~/bin`), so no test asks the real one.
+  const bin = join(testHome, 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const name of ['launchctl', 'systemctl']) {
+    writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(bin, name), 0o755);
+  }
   ctx = makeCtx({ config: loadConfig(), db: openDb() });
 });
 
@@ -152,7 +161,7 @@ test('install --alias never repoints a symlink to another tool, but replaces a d
   assert.equal(readlinkSync(link), shim());
 });
 
-test('doctor passes once everything is in place, one line per check', async () => {
+test('doctor prints every check, in order, and passes once everything is in place', async () => {
   await cli(['install']);
   listening = await listenAll(createApp(ctx, ensureToken()), ['127.0.0.1'], port, {
     log: () => {},
@@ -161,25 +170,42 @@ test('doctor passes once everything is in place, one line per check', async () =
   assert.equal(r.code, 0, r.stdout + r.stderr);
   const lines = r.stdout.trimEnd().split('\n');
   for (const l of lines) assert.match(l, /^(ok {2}|warn|FAIL) {2}/, l);
-  for (const name of [
+  const names = [
     'config',
     'database integrity',
+    'jobs',
     'timezones',
+    'claude trusted cwds',
+    'codex trusted cwds',
+    'stuck runs',
     'server',
     'services installed',
+    'daemon loaded',
+    'daemon heartbeat',
+    'watchdog',
     'shim',
     'hc server status',
     'herdr-app',
     'claude binary',
     'codex binary',
-    'stuck runs',
-  ]) {
-    assert.ok(
-      lines.some((l) => l.slice(6).startsWith(name)),
-      `has a ${name} line`,
-    );
-  }
+  ];
+  const seen = lines.map((l) =>
+    l
+      .slice(6)
+      .replace(/ {2,}.*$/, '')
+      .trimEnd(),
+  );
+  assert.deepEqual(seen, names, r.stdout);
   assert.ok(!lines.some((l) => l.startsWith('FAIL')), r.stdout);
+});
+
+test('doctor does not create a missing database', async () => {
+  const state = join(testHome, 'fresh-state');
+  mkdirSync(state, { recursive: true });
+  const db = join(state, basename(paths().db));
+  const r = await cli(['doctor'], { CRONBOT_STATE_DIR: state });
+  assert.equal(existsSync(db), false, `doctor created ${db}`);
+  assert.match(r.stdout, /^warn {2}database\s+no database yet/m);
 });
 
 test('doctor warns on an nvm node path in the shim and on untrusted cwds and stuck runs', async () => {
@@ -219,6 +245,67 @@ test('doctor FAILs when the server is down', async () => {
   const r = await cli(['doctor']);
   assert.equal(r.code, 1);
   assert.match(r.stdout, /FAIL {2}server\s/);
+});
+
+const legacyPaths = () => getPlatform().legacyServicePaths();
+function plantLegacy(): void {
+  for (const p of legacyPaths()) {
+    mkdirSync(join(p, '..'), { recursive: true });
+    writeFileSync(p, 'old\n');
+  }
+}
+
+test('install migrates the old services', async () => {
+  plantLegacy();
+  const r = await cli(['install']);
+  assert.equal(r.code, 0, r.stderr);
+  for (const c of getPlatform().legacyUninstallCommands()) {
+    assert.ok(r.stdout.includes(`$ ${c.join(' ')}\n`), `${c.join(' ')} in ${r.stdout}`);
+  }
+  for (const p of legacyPaths()) assert.equal(existsSync(p), false, p);
+  assert.match(r.stdout, /^removed the old serve and tick services$/m);
+  // The old ones go before the new one is written.
+  assert.ok(
+    r.stdout.indexOf('removed the old serve and tick services') <
+      r.stdout.indexOf(`wrote ${serviceFiles()[0]!.path}`),
+    r.stdout,
+  );
+
+  const again = await cli(['install']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /old serve and tick/, 'nothing left to migrate');
+});
+
+test('install writes only the daemon service', async () => {
+  const r = await cli(['install']);
+  assert.equal(r.code, 0, r.stderr);
+  const files = serviceFiles();
+  assert.equal(files.length, 1);
+  assert.match(files[0]!.path, /(com\.cronbot\.daemon\.plist|cronbot\.service)$/);
+  assert.match(readFileSync(files[0]!.path, 'utf8'), /daemon/);
+  const wrote = r.stdout.split('\n').filter((l) => l.startsWith('wrote '));
+  assert.deepEqual(wrote, [`wrote ${shim()}`, `wrote ${files[0]!.path}`]);
+  for (const p of legacyPaths()) assert.equal(existsSync(p), false, p);
+});
+
+test('uninstall removes both the daemon service and the old services', async () => {
+  await cli(['install']);
+  plantLegacy();
+  const r = await cli(['uninstall']);
+  assert.equal(r.code, 0, r.stderr);
+  for (const c of [
+    ...getPlatform().legacyUninstallCommands(),
+    ...getPlatform().uninstallCommands(),
+  ]) {
+    assert.ok(r.stdout.includes(`$ ${c.join(' ')}\n`), `${c.join(' ')} in ${r.stdout}`);
+  }
+  for (const p of [...legacyPaths(), ...serviceFiles().map((f) => f.path)]) {
+    assert.equal(existsSync(p), false, p);
+  }
+  assert.match(r.stdout, /^removed the old serve and tick services$/m);
+  // Put back what the next test expects.
+  const back = await cli(['install', '--alias', 'remind']);
+  assert.equal(back.code, 0, back.stderr);
 });
 
 test('uninstall removes the service files and the shim but keeps the database and config', async () => {

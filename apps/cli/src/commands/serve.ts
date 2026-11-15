@@ -1,15 +1,13 @@
-import { makeCtx } from '@cronbot/dispatch';
-import { setupPath } from '@cronbot/platform';
-import { serve as startServer } from '@cronbot/server';
+import { startDaemon } from './daemon.js';
 import type { Register } from './types.js';
 
+/** Deprecated for one release (spec §4.1): the daemon now serves and ticks. */
 export const serve: Register = (program) => {
   program
     .command('serve')
-    .description('run the HTTP server (the service entry point)')
+    .description('deprecated: runs cronbot daemon')
     .action(async () => {
-      setupPath();
-      // Resolves once listening; the open servers keep the process alive.
-      await startServer(makeCtx());
+      process.stderr.write('cronbot serve is deprecated; running cronbot daemon\n');
+      await startDaemon('daemon');
     });
 };

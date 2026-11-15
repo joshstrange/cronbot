@@ -1,16 +1,17 @@
 import { rmSync } from 'node:fs';
 import { getPlatform } from '@cronbot/platform';
-import { aliasPath, linkState, runCommands, shimPath } from './service.js';
+import { aliasPath, linkState, removeLegacyServices, runCommands, shimPath } from './service.js';
 import type { Register } from './types.js';
 
 export const uninstall: Register = (program, env) => {
   program
     .command('uninstall')
     .description(
-      'stop the services and remove the service files, shim and remind alias (keeps the database and config)',
+      'stop the daemon (and any old serve and tick services), remove the service files, shim and remind alias (keeps the database and config)',
     )
     .action(() => {
       const platform = getPlatform();
+      removeLegacyServices(env, platform);
       // The service file paths do not depend on the options.
       const files = platform.serviceFiles({ nodePath: '', cliPath: '', stateDir: '', env: {} });
       runCommands(env, platform.uninstallCommands(), () => true);

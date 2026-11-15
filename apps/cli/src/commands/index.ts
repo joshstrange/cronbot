@@ -1,4 +1,5 @@
 import { add } from './add.js';
+import { daemon } from './daemon.js';
 import { done } from './done.js';
 import { doctor } from './doctor.js';
 import { edit } from './edit.js';
@@ -36,4 +37,5 @@ export const commands: Register[] = [
   uninstall,
   doctor,
   importCmd,
+  daemon,
 ];
