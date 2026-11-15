@@ -102,7 +102,14 @@ async function workspaces(ctx: Ctx): Promise<{ rows: WorkspaceOption[]; status: 
 function allowedModes(ctx: Ctx, agent: AgentName): PermissionMode[] {
   const order: readonly PermissionMode[] = PERMISSION_ORDER[agent];
   const configured: PermissionMode = ctx.config.agents[agent].permission_mode;
-  return order.slice(0, order.indexOf(configured) + 1);
+  const at = order.indexOf(configured);
+  if (at < 0) {
+    // Config validation rules this out. Were it to happen, how strict the mode
+    // is cannot be told, so offer only the mode the job would get anyway.
+    ctx.log(`options: ${agent} permission_mode "${configured}" is not in PERMISSION_ORDER`);
+    return [configured];
+  }
+  return order.slice(0, at + 1);
 }
 
 async function build(ctx: Ctx): Promise<Options> {

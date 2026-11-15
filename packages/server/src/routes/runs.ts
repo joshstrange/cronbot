@@ -1,5 +1,5 @@
-import type { Hono } from 'hono';
-import type { RunState } from '@cronbot/core';
+import type { Context, Hono } from 'hono';
+import { type Job, NotFound, type Run, type RunState } from '@cronbot/core';
 import { type Ctx, drainInbox, handleReport } from '@cronbot/dispatch';
 import {
   ReportSchema,
@@ -28,20 +28,97 @@ function parseStates(raw: string | undefined): RunState[] | undefined {
   return states as RunState[];
 }
 
-export function runRoutes(app: Hono, ctx: Ctx): void {
+/** A page of `/v1/runs` holds at most this many runs, and this many by default. */
+export const RUNS_MAX_LIMIT = 200;
+export const RUNS_DEFAULT_LIMIT = 100;
+
+/** The shell command that resumes a run's agent session, or null when there is none. */
+export type ResumeCommand = (job: Job, run: Run, ctx: Ctx) => string | null;
+
+function parseLimit(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return RUNS_DEFAULT_LIMIT;
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!(n >= 1 && n <= RUNS_MAX_LIMIT)) {
+    throw new HttpError(
+      400,
+      'bad_request',
+      `limit must be a whole number from 1 to ${RUNS_MAX_LIMIT}`,
+    );
+  }
+  return n;
+}
+
+/** `waiting=1|true` is true; `0`, `false` or absent is false (the client sends `0`). */
+function parseWaiting(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '' || raw === '0' || raw === 'false') return false;
+  if (raw === '1' || raw === 'true') return true;
+  throw new HttpError(400, 'bad_request', `waiting must be 1, true, 0 or false; got "${raw}"`);
+}
+
+function query(c: Context, name: string): string | undefined {
+  return c.req.query(name) || undefined;
+}
+
+function jobOf(ctx: Ctx, id: string): Job | null {
+  try {
+    return ctx.jobs.get(id);
+  } catch (e) {
+    // A removed job's runs are still shown; there is just no job to resume into.
+    if (e instanceof NotFound) return null;
+    throw e;
+  }
+}
+
+export function runRoutes(app: Hono, ctx: Ctx, resumeCommand: ResumeCommand): void {
   route(app, '/v1/runs', {
     GET: (c) => {
+      if (parseWaiting(c.req.query('waiting'))) {
+        // Waiting on you is one short list; the other filters do not apply to it.
+        const body: RunsResponse = {
+          runs: ctx.runs.waiting().map(serializeRun),
+          next_before: null,
+        };
+        return c.json(body);
+      }
       const state = parseStates(c.req.query('state'));
-      const since = c.req.query('since') || undefined;
-      const runs = ctx.runs.list({ ...(state ? { state } : {}), ...(since ? { since } : {}) });
-      const body: RunsResponse = { runs: runs.map(serializeRun) };
+      const since = query(c, 'since');
+      const until = query(c, 'until');
+      const jobRef = query(c, 'job');
+      const before = query(c, 'before');
+      const limit = parseLimit(c.req.query('limit'));
+      const runs = ctx.runs.list({
+        ...(state ? { state } : {}),
+        ...(since ? { since } : {}),
+        ...(until ? { until } : {}),
+        ...(jobRef ? { job: ctx.jobs.get(jobRef).id } : {}),
+        ...(before ? { before } : {}),
+        limit,
+      });
+      const body: RunsResponse = {
+        runs: runs.map(serializeRun),
+        next_before: runs.length === limit ? (runs.at(-1)?.id ?? null) : null,
+      };
       return c.json(body);
     },
   });
 
   route(app, '/v1/runs/:id', {
     GET: (c) => {
-      const body: RunResponse = { run: serializeRun(ctx.runs.get(param(c, 'id'))) };
+      const run = ctx.runs.get(param(c, 'id'));
+      const job = jobOf(ctx, run.job_id);
+      const body: RunResponse = {
+        run: serializeRun(run),
+        resume_command: job === null ? null : resumeCommand(job, run, ctx),
+      };
+      return c.json(body);
+    },
+  });
+
+  // Takes the run off "Waiting on you". Idempotent: the first dismissal is kept.
+  route(app, '/v1/runs/:id/dismiss', {
+    POST: (c) => {
+      const run = ctx.runs.acknowledge(ctx.runs.get(param(c, 'id')).id);
+      const body: RunResponse = { run: serializeRun(run) };
       return c.json(body);
     },
   });

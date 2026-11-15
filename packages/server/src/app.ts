@@ -4,15 +4,25 @@ import { type Ctx, errorText } from '@cronbot/dispatch';
 import type { ErrorResponse, Health } from '@cronbot/protocol';
 import { requireToken } from './auth.js';
 import { HttpError, route } from './http.js';
+import { calendarRoutes } from './routes/calendar.js';
 import { mountCompat } from './routes/compat.js';
+import { type Doctor, doctorRoutes } from './routes/doctor.js';
 import { jobRoutes, type SpawnDetached, spawnDetachedShell } from './routes/jobs.js';
 import { optionsRoutes } from './routes/options.js';
-import { runRoutes } from './routes/runs.js';
+import { type ResumeCommand, runRoutes } from './routes/runs.js';
 
 export interface AppOptions {
   /** How `POST /v1/jobs/{ref}/fire` starts `cronbot fire` (tests record it instead). */
   spawnDetached?: SpawnDetached;
+  /** The checks `GET /v1/doctor` returns. Given the daemon's open store; must never close it. */
+  doctor?: Doctor;
+  /** The `resume_command` of `GET /v1/runs/{id}`. */
+  resumeCommand?: ResumeCommand;
 }
+
+// Placeholders until dispatch's runDoctor and resumeCommand are wired in as the defaults.
+const noChecks: Doctor = async () => [];
+const noResume: ResumeCommand = () => null;
 
 const RETRY_AFTER = { 'Retry-After': '2' };
 
@@ -63,7 +73,9 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   });
   optionsRoutes(app, ctx);
   jobRoutes(app, ctx, options.spawnDetached ?? spawnDetachedShell(ctx.log));
-  runRoutes(app, ctx);
+  runRoutes(app, ctx, options.resumeCommand ?? noResume);
+  calendarRoutes(app, ctx);
+  doctorRoutes(app, ctx, options.doctor ?? noChecks);
   if (ctx.config.compat.claude_reminders_api) mountCompat(app, ctx);
 
   app.notFound((c) => {
