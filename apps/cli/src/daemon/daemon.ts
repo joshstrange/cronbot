@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { setDaemonState } from '@cronbot/core';
 import { type Ctx, errorText, runDoctor } from '@cronbot/dispatch';
 import {
+  BIND_RETRY_MS,
   checkedToken,
   createApp,
   drainInboxEvery,
@@ -12,7 +13,7 @@ import {
   parseHosts,
 } from '@cronbot/server';
 import { serviceOptions } from '../service-paths.js';
-import type { TickMessage } from './tick-worker.js';
+import type { TickControl, TickMessage } from './tick-worker.js';
 import { type TickTimes, WATCHDOG_CHECK_MS, watchdogVerdict } from './watchdog.js';
 
 /** What the daemon needs of its tick worker; tests pass a fake. */
@@ -20,6 +21,7 @@ export interface WorkerLike {
   // `any`, as node's Worker types its listeners: each event has its own payload.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   on(ev: 'message' | 'error' | 'exit', fn: (x: any) => void): void;
+  postMessage(m: TickControl): void;
   terminate(): Promise<number>;
 }
 
@@ -49,18 +51,31 @@ export interface DaemonOptions {
   /** The monotonic clock in ms. Default `performance.now`. */
   now?: () => number;
   exit?: (code: number) => never;
+  /** How often a failed bind is tried again. Default BIND_RETRY_MS. */
+  bindRetryMs?: number;
 }
 
 const SIGNALS = ['SIGTERM', 'SIGINT'] as const;
-/** After a signal, how long a clean shutdown may take before the process is ended anyway. */
+/**
+ * On stop, how long a tick in flight may take to finish before the worker is
+ * ended anyway. Cutting a tick off between launching a job and recording it
+ * can dispatch that job twice. launchd's default ExitTimeOut is also 20 s.
+ */
+export const TICK_STOP_GRACE_MS = 20_000;
+/** After a signal and the tick's grace, how long the rest of shutdown may take. */
 const STOP_GRACE_MS = 5_000;
 
 /**
- * `cronbot daemon` (spec §4): the HTTP API and web UI on every
- * `serve.hosts` address, the report mailbox drained every 2 s, and the tick
- * loop in a worker thread, watched from here. A watchdog verdict that fails,
- * or a worker that errors or exits, ends the process with 1 so the service
- * manager restarts it. Resolves once listening.
+ * `cronbot daemon` (spec §4): the tick loop in a worker thread, watched from
+ * here, the report mailbox drained every 2 s, and the HTTP API and web UI on
+ * every `serve.hosts` address. A watchdog verdict that fails, or a worker
+ * that errors or exits, ends the process with 1 so the service manager
+ * restarts it.
+ *
+ * Scheduling never depends on HTTP: the worker starts before the servers bind,
+ * and a bind that fails (the port taken, a host that does not resolve) is
+ * logged, recorded as `http_error` for doctor, and tried again every
+ * `bindRetryMs` while ticks go on. Resolves after the first bind attempt.
  */
 export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<void> }> {
   const { ctx, log } = o;
@@ -83,17 +98,8 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
         serviceOptions: options,
       }),
   });
-  let listening: Listening;
-  try {
-    listening = await listenAll(app, parseHosts(ctx.config.serve.hosts), ctx.config.serve.port, {
-      log,
-    });
-  } catch (e) {
-    log(errorText(e));
-    return exit(1);
-  }
-  const drain = drainInboxEvery(ctx, INBOX_DRAIN_MS, log);
-  setDaemonState(ctx.db, { daemon_started_at: stamp(ctx) }, ctx.clock());
+  // A stale http_error from an earlier run is not this one's.
+  setDaemonState(ctx.db, { daemon_started_at: stamp(ctx), http_error: null }, ctx.clock());
 
   let stopping = false;
   let failed = false;
@@ -119,22 +125,34 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
     exit(1);
   };
 
-  const times: TickTimes = { lastStartMono: now(), inFlightSinceMono: null };
+  const times: TickTimes = { lastSeenMono: now(), inFlightSinceMono: null };
   let ticksSeen = 0;
+  let workerStopped: () => void = () => {};
+  const workerIdle = new Promise<void>((resolve) => (workerStopped = resolve));
   const worker = (o.spawnWorker ?? spawnTickWorker)();
   worker.on('message', (m: TickMessage) => {
     if (m.type === 'start') {
-      times.lastStartMono = now();
-      times.inFlightSinceMono = times.lastStartMono;
+      times.lastSeenMono = now();
+      times.inFlightSinceMono = times.lastSeenMono;
     } else if (m.type === 'end') {
+      times.lastSeenMono = now();
       times.inFlightSinceMono = null;
       ticksSeen += 1;
       if (m.error !== undefined) log(`tick failed: ${m.error}`);
       else if (ticksSeen === 1) log('first tick finished');
+    } else if (m.type === 'stopped') {
+      workerStopped();
     }
   });
-  worker.on('error', (e: unknown) => fail(`the tick worker failed: ${errorText(e)}`));
-  worker.on('exit', (code: number) => fail(`the tick worker exited (code ${String(code)})`));
+  // A worker that errored or exited has no tick left to wait for.
+  worker.on('error', (e: unknown) => {
+    workerStopped();
+    fail(`the tick worker failed: ${errorText(e)}`);
+  });
+  worker.on('exit', (code: number) => {
+    workerStopped();
+    fail(`the tick worker exited (code ${String(code)})`);
+  });
 
   const watchdog = setInterval(() => {
     const verdict = watchdogVerdict(times, now());
@@ -142,26 +160,89 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
       fail(`watchdog: ${verdict.reason}; exiting so the service restarts`, verdict.reason);
   }, WATCHDOG_CHECK_MS);
 
+  const drain = drainInboxEvery(ctx, INBOX_DRAIN_MS, log);
+
+  // HTTP, bound after scheduling is under way and retried until it binds.
+  const hosts = parseHosts(ctx.config.serve.hosts);
+  const retryMs = o.bindRetryMs ?? BIND_RETRY_MS;
+  let listening: Listening | null = null;
+  let retry: NodeJS.Timeout | undefined;
+  let lastError: string | null = null;
+  const bind = async (): Promise<void> => {
+    let bound: Listening;
+    try {
+      bound = await listenAll(app, hosts, ctx.config.serve.port, { log });
+    } catch (e) {
+      const why = errorText(e);
+      // Logged when it changes, not every attempt; doctor reads the latest.
+      if (why !== lastError) {
+        log(`${why}; ticks go on, and binding is retried every ${seconds(retryMs)} s`);
+        lastError = why;
+      }
+      try {
+        setDaemonState(ctx.db, { http_error: why }, ctx.clock());
+      } catch (err) {
+        log(`recording the bind failure failed: ${errorText(err)}`);
+      }
+      if (!stopping) retry = setTimeout(() => void bind(), retryMs);
+      return;
+    }
+    if (stopping) {
+      await bound.close();
+      return;
+    }
+    listening = bound;
+    if (lastError !== null) log('the HTTP server is up');
+    try {
+      setDaemonState(ctx.db, { http_error: null }, ctx.clock());
+    } catch (err) {
+      log(`clearing the bind failure failed: ${errorText(err)}`);
+    }
+  };
+  await bind();
+
   let stopped: Promise<void> | undefined;
   const stop = (): Promise<void> =>
     (stopped ??= (async () => {
       stopping = true;
       clearInterval(watchdog);
+      clearTimeout(retry);
       for (const s of SIGNALS) process.off(s, onSignal);
       drain.stop();
-      await worker.terminate().catch(() => 0);
-      await listening.close();
+      await stopWorker();
+      await listening?.close();
     })());
+  /** No new ticks; a tick in flight gets TICK_STOP_GRACE_MS to finish. */
+  async function stopWorker(): Promise<void> {
+    let grace: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      grace = setTimeout(() => resolve(true), TICK_STOP_GRACE_MS);
+    });
+    try {
+      worker.postMessage({ type: 'stop' });
+    } catch {
+      // A worker that is already gone has nothing in flight.
+      workerStopped();
+    }
+    const late = await Promise.race([workerIdle.then(() => false), timedOut]);
+    clearTimeout(grace);
+    if (late) {
+      log(`a tick is still running after ${seconds(TICK_STOP_GRACE_MS)} s; ending it`);
+    }
+    await worker.terminate().catch(() => 0);
+  }
   function onSignal(signal: NodeJS.Signals): void {
     log(`${signal}: stopping`);
     // Whatever is still holding the loop open after this gets a grace period.
-    setTimeout(() => exit(0), STOP_GRACE_MS).unref();
+    setTimeout(() => exit(0), TICK_STOP_GRACE_MS + STOP_GRACE_MS).unref();
     void stop();
   }
   for (const s of SIGNALS) process.on(s, onSignal);
 
   return { stop };
 }
+
+const seconds = (ms: number): number => Math.round(ms / 1000);
 
 function stamp(ctx: Ctx): string {
   return ctx

@@ -9,7 +9,9 @@ export type DaemonKey =
   | 'tick_finished_at'
   | 'tick_error'
   | 'watchdog_fired_at'
-  | 'watchdog_reason';
+  | 'watchdog_reason'
+  /** Why the HTTP server could not bind; cleared once it has. */
+  | 'http_error';
 
 /** Set the keys in `patch` (a `null` deletes its key), stamping them with `now`. */
 export function setDaemonState(

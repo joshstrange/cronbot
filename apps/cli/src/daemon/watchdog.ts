@@ -12,8 +12,12 @@ export const LONG_TICK_LIMIT_MS = 900_000;
  * no gap here and never trips the watchdog; no wall-clock comparison is needed.
  */
 export interface TickTimes {
-  /** When the last tick started, or when the daemon started before any did. */
-  lastStartMono: number;
+  /**
+   * When the loop last showed it was alive: the later of the last tick's start
+   * and its end, or when the daemon started before any tick did. Measured from
+   * the end too, so a long tick that just finished is not taken for a stall.
+   */
+  lastSeenMono: number;
   /** When the tick now running started; null between ticks. */
   inFlightSinceMono: number | null;
 }
@@ -22,7 +26,8 @@ const seconds = (ms: number): number => Math.round(ms / 1000);
 
 /**
  * Whether the tick loop is healthy at `nowMono`. While a tick runs only its
- * own length counts: a legitimately long tick is not a stopped loop.
+ * own length counts: a legitimately long tick is not a stopped loop. Between
+ * ticks, the next must start within NO_START_LIMIT_MS of the last one ending.
  */
 export function watchdogVerdict(
   t: TickTimes,
@@ -35,7 +40,7 @@ export function watchdogVerdict(
     }
     return { ok: true };
   }
-  const idle = nowMono - t.lastStartMono;
+  const idle = nowMono - t.lastSeenMono;
   if (idle > NO_START_LIMIT_MS) {
     return { ok: false, reason: `no tick has started for ${seconds(idle)} s` };
   }

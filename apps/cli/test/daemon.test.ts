@@ -66,13 +66,13 @@ before(async () => {
 
 test('watchdogVerdict is ok at 179 s without a start', () => {
   assert.equal(NO_START_LIMIT_MS, 180_000);
-  assert.deepEqual(watchdogVerdict({ lastStartMono: 0, inFlightSinceMono: null }, 179_000), {
+  assert.deepEqual(watchdogVerdict({ lastSeenMono: 0, inFlightSinceMono: null }, 179_000), {
     ok: true,
   });
 });
 
 test('watchdogVerdict fails at 181 s', () => {
-  assert.deepEqual(watchdogVerdict({ lastStartMono: 0, inFlightSinceMono: null }, 181_000), {
+  assert.deepEqual(watchdogVerdict({ lastSeenMono: 0, inFlightSinceMono: null }, 181_000), {
     ok: false,
     reason: 'no tick has started for 181 s',
   });
@@ -80,10 +80,10 @@ test('watchdogVerdict fails at 181 s', () => {
 
 test('watchdogVerdict fails when one tick runs 901 s', () => {
   assert.equal(LONG_TICK_LIMIT_MS, 900_000);
-  assert.deepEqual(watchdogVerdict({ lastStartMono: 0, inFlightSinceMono: 0 }, 899_000), {
+  assert.deepEqual(watchdogVerdict({ lastSeenMono: 0, inFlightSinceMono: 0 }, 899_000), {
     ok: true,
   });
-  assert.deepEqual(watchdogVerdict({ lastStartMono: 0, inFlightSinceMono: 0 }, 901_000), {
+  assert.deepEqual(watchdogVerdict({ lastSeenMono: 0, inFlightSinceMono: 0 }, 901_000), {
     ok: false,
     reason: 'a tick has been running for 901 s',
   });
@@ -98,22 +98,42 @@ test('watchdogVerdict: a long wall-clock jump with little monotonic time is ok',
   const monoAfter = monoBefore + 40_000;
   assert.ok(wallAfter - wallBefore > NO_START_LIMIT_MS);
   assert.deepEqual(
-    watchdogVerdict({ lastStartMono: monoBefore, inFlightSinceMono: null }, monoAfter),
+    watchdogVerdict({ lastSeenMono: monoBefore, inFlightSinceMono: null }, monoAfter),
     { ok: true },
   );
   assert.deepEqual(
-    watchdogVerdict({ lastStartMono: monoBefore, inFlightSinceMono: monoBefore }, monoAfter),
+    watchdogVerdict({ lastSeenMono: monoBefore, inFlightSinceMono: monoBefore }, monoAfter),
     { ok: true },
   );
 });
 
 // --- runDaemon with a fake worker -----------------------------------------
 
+/**
+ * Plays the tick worker's side of the protocol: `start`/`end` around a tick,
+ * and `stopped` once asked to stop and no tick is running.
+ */
 class FakeWorker extends EventEmitter implements WorkerLike {
   terminated = false;
+  ticking = false;
+  stopAsked = false;
   async terminate(): Promise<number> {
     this.terminated = true;
     return 0;
+  }
+  postMessage(m: { type: string }): void {
+    if (m.type !== 'stop') return;
+    this.stopAsked = true;
+    if (!this.ticking) queueMicrotask(() => this.emit('message', { type: 'stopped' }));
+  }
+  startTick(): void {
+    this.ticking = true;
+    this.emit('message', { type: 'start' });
+  }
+  endTick(): void {
+    this.ticking = false;
+    this.emit('message', { type: 'end' });
+    if (this.stopAsked) this.emit('message', { type: 'stopped' });
   }
 }
 
@@ -185,6 +205,99 @@ test('runDaemon stays up while the worker ticks, and a started tick resets the c
   assert.deepEqual(h.exits, [], 'the worker exiting on stop is not a failure');
 });
 
+test('runDaemon does not fire right after a long tick ends', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const h = harness();
+  const daemon = await runDaemon(h.options);
+  try {
+    // A 200 s tick: the watchdog checks during it, and it is fine.
+    h.worker.startTick();
+    for (let i = 0; i < 6; i++) {
+      h.advance(WATCHDOG_CHECK_MS);
+      t.mock.timers.tick(WATCHDOG_CHECK_MS);
+    }
+    h.advance(20_000);
+    h.worker.endTick();
+    // The next check, and the next tick starting a minute later, are fine too.
+    h.advance(WATCHDOG_CHECK_MS);
+    t.mock.timers.tick(WATCHDOG_CHECK_MS);
+    h.advance(WATCHDOG_CHECK_MS);
+    t.mock.timers.tick(WATCHDOG_CHECK_MS);
+    assert.deepEqual(h.exits, [], h.logs.join('\n'));
+    h.worker.startTick();
+    h.advance(1_000);
+    h.worker.endTick();
+    // Idle for over 180 s after that tick ended still fires.
+    h.advance(181_000);
+    t.mock.timers.tick(WATCHDOG_CHECK_MS);
+    assert.deepEqual(h.exits, [1]);
+    assert.ok(
+      h.logs.some((l) => l.includes('no tick has started for 181 s')),
+      h.logs.join('\n'),
+    );
+  } finally {
+    await daemon.stop();
+  }
+});
+
+test('runDaemon exits 1 when one tick runs past 900 s', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const h = harness();
+  const daemon = await runDaemon(h.options);
+  try {
+    h.worker.startTick();
+    h.advance(899_000);
+    t.mock.timers.tick(WATCHDOG_CHECK_MS);
+    assert.deepEqual(h.exits, []);
+    h.advance(2_000);
+    t.mock.timers.tick(WATCHDOG_CHECK_MS);
+    assert.deepEqual(h.exits, [1]);
+    assert.ok(
+      h.logs.some((l) => l.includes('a tick has been running for 901 s')),
+      h.logs.join('\n'),
+    );
+  } finally {
+    h.worker.endTick();
+    await daemon.stop();
+  }
+});
+
+/** Let pending promise callbacks and I/O run. */
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('stop asks the worker to stop and waits for its tick to end before terminating', async () => {
+  const h = harness();
+  const daemon = await runDaemon(h.options);
+  h.worker.startTick();
+  const stopped = daemon.stop();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.ok(h.worker.stopAsked, 'the worker is told to schedule no more ticks');
+  assert.equal(h.worker.terminated, false, 'a tick in flight is not cut off');
+  h.worker.endTick();
+  await stopped;
+  assert.ok(h.worker.terminated);
+  assert.deepEqual(h.exits, []);
+});
+
+test('stop terminates a tick still running after 20 s', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness();
+  const daemon = await runDaemon(h.options);
+  h.worker.startTick();
+  const stopped = daemon.stop();
+  for (let i = 0; i < 5; i++) await settle();
+  t.mock.timers.tick(19_000);
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(h.worker.terminated, false);
+  t.mock.timers.tick(1_000);
+  await stopped;
+  assert.ok(h.worker.terminated);
+  assert.ok(
+    h.logs.some((l) => l.includes('still running after 20 s')),
+    h.logs.join('\n'),
+  );
+});
+
 test('runDaemon exits 1 when the worker errors', async () => {
   const h = harness();
   const daemon = await runDaemon(h.options);
@@ -207,6 +320,59 @@ test('runDaemon exits 1 when the worker exits on its own', async () => {
     h.worker.emit('exit', 3);
     assert.deepEqual(h.exits, [1]);
   } finally {
+    await daemon.stop();
+  }
+});
+
+test('a port already taken does not stop the ticks; the server binds once it is free', async () => {
+  forgetDaemonState();
+  // Something else holds the daemon's port.
+  const squatter = createServer();
+  await new Promise<void>((r) => squatter.listen(port, '127.0.0.1', () => r()));
+  let squatting = true;
+  const exits: number[] = [];
+  const logs: string[] = [];
+  // The real tick worker, so a real tick runs.
+  const daemon = await runDaemon({
+    ctx,
+    webDir: null,
+    log: (m) => void logs.push(m),
+    bindRetryMs: 100,
+    exit: ((code: number) => {
+      exits.push(code);
+    }) as (code: number) => never,
+  });
+  try {
+    assert.deepEqual(exits, [], logs.join('\n'));
+    const error = getDaemonState(ctx.db).http_error;
+    assert.match(error ?? '', /cannot bind 127\.0\.0\.1:\d+ .*EADDRINUSE/);
+    assert.ok(
+      logs.some((l) => l.includes('EADDRINUSE') && l.includes('ticks go on')),
+      logs.join('\n'),
+    );
+    await until(
+      'a tick to start while HTTP is down',
+      10_000,
+      async () => getDaemonState(ctx.db).tick_started_at,
+    );
+
+    await new Promise<void>((r) => squatter.close(() => r()));
+    squatting = false;
+    await until('the server to bind', 10_000, async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/health`);
+      return res.ok ? true : undefined;
+    });
+    await until('http_error to clear', 5_000, async () =>
+      getDaemonState(ctx.db).http_error === undefined ? true : undefined,
+    );
+    assert.deepEqual(exits, [], logs.join('\n'));
+    assert.equal(
+      logs.filter((l) => l.includes('EADDRINUSE')).length,
+      1,
+      `the same bind error is logged once, not per attempt:\n${logs.join('\n')}`,
+    );
+  } finally {
+    if (squatting) squatter.close();
     await daemon.stop();
   }
 });

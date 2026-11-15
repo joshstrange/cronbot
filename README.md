@@ -111,6 +111,8 @@ permission mode each agent runs with.
   the exception: it is queued in a mailbox in the state directory and applied by
   the next `daemon` or `tick`. The scheduler runs in its own thread, so a busy
   web request never delays a job, and a stalled scheduler restarts the daemon.
+  If the port is taken, jobs still fire: the daemon keeps trying to bind every
+  10 s, and `cronbot doctor` shows why under `http server`.
 - **A job may only tighten permissions**, never loosen them past the agent's
   configured mode. Asking for something looser is refused.
 - **Folder trust.** An agent in a directory it has never trusted stops at a
