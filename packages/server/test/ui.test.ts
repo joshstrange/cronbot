@@ -117,12 +117,58 @@ async function loginCode(h: Harness): Promise<string> {
   return LoginLinkResponseSchema.parse(await json(res)).code;
 }
 
-/** Redeem a fresh login link; the `Cookie` header value it sets. */
+/** `GET /ui/login?code=`: the confirm page, which never redeems the code. */
+function confirmPage(
+  h: Harness,
+  code: string,
+  base = LOOPBACK,
+  method: 'GET' | 'HEAD' = 'GET',
+): Promise<Response> {
+  return req(h, method, `${base}/ui/login?code=${encodeURIComponent(code)}`);
+}
+
+/** `POST /ui/login`, as the confirm page's form submits it; `origin: null` sends none. */
+function submitLogin(
+  h: Harness,
+  code: string,
+  opts: { base?: string; origin?: string | null; userAgent?: string } = {},
+): Promise<Response> {
+  const base = opts.base ?? LOOPBACK;
+  const origin = opts.origin === undefined ? base : opts.origin;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (origin !== null) headers.Origin = origin;
+  if (opts.userAgent) headers['User-Agent'] = opts.userAgent;
+  return Promise.resolve(
+    h.app.request(`${base}/ui/login`, {
+      method: 'POST',
+      headers,
+      body: new URLSearchParams({ code }).toString(),
+      redirect: 'manual',
+    }),
+  );
+}
+
+async function assertBadLink(res: Response): Promise<void> {
+  assert.equal(res.status, 400);
+  assert.match(res.headers.get('Content-Type') ?? '', /^text\/html/);
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  assert.ok(
+    (await res.text()).includes(
+      'This sign-in link is invalid, used or expired. Run <code>cronbot ui</code> for a new one.',
+    ),
+  );
+}
+
+/** Sign in with a fresh login link (confirm page, then the form); the `Cookie` header value it sets. */
 async function signIn(h: Harness, base = LOOPBACK, userAgent?: string): Promise<string> {
   const code = await loginCode(h);
-  const headers: Record<string, string> = userAgent ? { 'User-Agent': userAgent } : {};
-  const res = await req(h, 'GET', `${base}/ui/login?code=${code}`, headers);
-  assert.equal(res.status, 302);
+  const page = await confirmPage(h, code, base);
+  assert.equal(page.status, 200);
+  await page.text();
+  const res = await submitLogin(h, code, { base, userAgent });
+  assert.equal(res.status, 302, await res.clone().text());
   const set = res.headers.get('Set-Cookie') ?? '';
   return set.split(';')[0] as string;
 }
@@ -136,7 +182,11 @@ function ui(cookie: string, origin?: string): Record<string, string> {
 test('login link → cookie → GET /v1/jobs', async () => {
   const h = harness();
   const code = await loginCode(h);
-  const res = await req(h, 'GET', `${LOOPBACK}/ui/login?code=${code}`);
+  const page = await confirmPage(h, code);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('Set-Cookie'), null);
+  await page.text();
+  const res = await submitLogin(h, code);
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('Location'), '/ui/');
   const set = res.headers.get('Set-Cookie') ?? '';
@@ -152,31 +202,95 @@ test('login link → cookie → GET /v1/jobs', async () => {
   JobsResponseSchema.parse(await json(jobs));
 });
 
+test('GET /ui/login shows a confirm page and does not consume the code', async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  for (let i = 0; i < 2; i += 1) {
+    const page = await confirmPage(h, code);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('Content-Type') ?? '', /^text\/html/);
+    assert.equal(page.headers.get('Set-Cookie'), null);
+    assert.equal(page.headers.get('Cache-Control'), 'no-store');
+    const html = await page.text();
+    assert.ok(html.includes('Sign in to cronbot on this device?'), html);
+    assert.match(html, /<form method="post" action="\/ui\/login">/);
+    assert.ok(html.includes(`<input type="hidden" name="code" value="${code}">`), html);
+    assert.match(html, /<button type="submit">Sign in on this device<\/button>/);
+  }
+  // The code still works.
+  assert.equal((await submitLogin(h, code)).status, 302);
+});
+
+test('the confirm page escapes the code', async () => {
+  const h = harness();
+  const page = await confirmPage(h, '"><script>alert(1)</script>');
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(!html.includes('<script>'), html);
+  assert.ok(html.includes('value="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"'), html);
+});
+
+test('HEAD /ui/login does not consume the code', async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  const head = await confirmPage(h, code, LOOPBACK, 'HEAD');
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Set-Cookie'), null);
+  assert.equal((await submitLogin(h, code)).status, 302);
+});
+
+test('POST /ui/login with a foreign Origin is 403 and does not consume', async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  for (const origin of ['http://evil.example', 'http://127.0.0.1:1', 'null']) {
+    const res = await submitLogin(h, code, { origin });
+    assert.equal(res.headers.get('Set-Cookie'), null);
+    await fails(res, 403, 'forbidden');
+  }
+  assert.equal((await submitLogin(h, code)).status, 302);
+});
+
+test('POST /ui/login without Origin is 403', async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  const res = await submitLogin(h, code, { origin: null });
+  assert.equal(res.headers.get('Set-Cookie'), null);
+  await fails(res, 403, 'forbidden');
+  assert.equal((await submitLogin(h, code)).status, 302);
+});
+
+test('POST /ui/login twice: second is 400', async () => {
+  const h = harness();
+  const code = await loginCode(h);
+  assert.equal((await submitLogin(h, code)).status, 302);
+  await assertBadLink(await submitLogin(h, code));
+});
+
 test('a login link works once', async () => {
   const h = harness();
   const code = await loginCode(h);
-  assert.equal((await req(h, 'GET', `${LOOPBACK}/ui/login?code=${code}`)).status, 302);
-  const again = await req(h, 'GET', `${LOOPBACK}/ui/login?code=${code}`);
-  assert.equal(again.status, 400);
-  assert.match(again.headers.get('Content-Type') ?? '', /^text\/html/);
-  assert.equal(again.headers.get('Set-Cookie'), null);
-  assert.ok(
-    (await again.text()).includes(
-      'This sign-in link is invalid, used or expired. Run <code>cronbot ui</code> for a new one.',
-    ),
-  );
+  assert.equal((await submitLogin(h, code)).status, 302);
+  // The confirm page doesn't check the code (no oracle); the form is refused.
+  const page = await confirmPage(h, code);
+  assert.equal(page.status, 200);
+  await page.text();
+  await assertBadLink(await submitLogin(h, code));
 });
 
 test('a login link expires after 600 s, and a missing code is refused', async () => {
   const h = harness();
   const code = await loginCode(h);
   h.clock.now = START.plus({ seconds: 601 });
-  const late = await req(h, 'GET', `${LOOPBACK}/ui/login?code=${code}`);
-  assert.equal(late.status, 400);
-  assert.match(await late.text(), /invalid, used or expired/);
-  const none = await req(h, 'GET', `${LOOPBACK}/ui/login`);
-  assert.equal(none.status, 400);
-  assert.match(await none.text(), /invalid, used or expired/);
+  await assertBadLink(await submitLogin(h, code));
+  await assertBadLink(await req(h, 'GET', `${LOOPBACK}/ui/login`));
+  await assertBadLink(await req(h, 'GET', `${LOOPBACK}/ui/login?code=`));
+  await assertBadLink(await submitLogin(h, ''));
+  const noField = await h.app.request(`${LOOPBACK}/ui/login`, {
+    method: 'POST',
+    headers: { Origin: LOOPBACK, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: '',
+  });
+  await assertBadLink(noField);
 });
 
 test('login-links needs the bearer token', async () => {
@@ -444,6 +558,19 @@ test('traversal is 404', async () => {
     const text = await res.text();
     assert.equal(res.status, 404, `${path}: ${text}`);
     assert.ok(!text.includes(SECRET), path);
+  }
+});
+
+test('dot segments in the URL never reach outside the web dir', async () => {
+  const h = harness();
+  // URL parsing folds these to /secret.txt, which is outside /ui and needs auth.
+  for (const path of ['/ui/../secret.txt', '/ui/%2e%2e/secret.txt', '/ui/assets/../../secret']) {
+    for (const headers of [{}, BEARER]) {
+      const res = await req(h, 'GET', `${LOOPBACK}${path}`, headers);
+      const text = await res.text();
+      assert.notEqual(res.status, 200, `${path}: ${text}`);
+      assert.ok(!text.includes(SECRET), path);
+    }
   }
 });
 

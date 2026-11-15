@@ -46,6 +46,9 @@ declare module 'hono' {
   }
 }
 
+/** Where the sign-in page's form posts its one-time code. */
+export const LOGIN_PATH = '/ui/login';
+
 /** Requests that need no credentials: GET of the health check, GET/HEAD of the web UI (its pages hold no data). */
 function isOpen(method: string, path: string): boolean {
   if (method === 'GET' && path === '/v1/health') return true;
@@ -69,7 +72,12 @@ function forbidden(message: string): HttpError {
  *   any other method must send `X-Cronbot-UI: 1`, which a cross-site form
  *   cannot set (403).
  *
- * Sets the `auth` variable for the routes.
+ * `POST /ui/login` is the one write without credentials: the one-time code in
+ * its body is the credential. It must come from this server's own sign-in page,
+ * so its `Origin` must be the request's own (403); it can't send
+ * `X-Cronbot-UI`, being a plain HTML form.
+ *
+ * Sets the `auth` variable for the routes (not on open paths).
  */
 export function authenticate(token: string, sessions: SessionStore): MiddlewareHandler {
   return async (c, next) => {
@@ -77,6 +85,10 @@ export function authenticate(token: string, sessions: SessionStore): MiddlewareH
     if (isOpen(method, c.req.path)) return next();
     const origin = c.req.header('Origin');
     const ownOrigin = new URL(c.req.url).origin;
+    if (method === 'POST' && c.req.path === LOGIN_PATH) {
+      if (origin !== ownOrigin) throw forbidden("sign in from this server's own sign-in page");
+      return next();
+    }
     const authorization = c.req.header('Authorization');
     if (authorization !== undefined) {
       if (!token || !sameSecret(authorization, `Bearer ${token}`)) {
