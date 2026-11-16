@@ -276,6 +276,48 @@ test('--verify-with refuses on a mismatch and writes nothing', { skip: !HAS_PYTH
   assert.equal(count(db, 'runs'), 0);
 });
 
+// A verify child that never answered once left the cronbot shadow stuck for 12
+// hours: spawnSync waits forever unless it is given a limit.
+test('--verify-with gives up on a Python that never answers', { skip: !HAS_PYTHON }, () => {
+  const { db, ctx, dir } = setup();
+  const hung = join(dir, 'remind-hung');
+  writeFileSync(hung, ['import time', 'def resolve(r):', '    time.sleep(3600)', ''].join('\n'));
+  const started = Date.now();
+  assert.throws(
+    () => importLegacy(FIXTURE, ctx, { verifyWith: hung, verifyTimeoutMs: 500 }),
+    /--verify-with .*remind-hung timed out after 500 ms/,
+  );
+  assert.ok(Date.now() - started < 10_000);
+  assert.equal(count(db, 'jobs'), 0);
+});
+
+// Streaming the records into Python's stdin over node's socketpair loses a
+// "writable" wakeup about once in 1,500 runs on macOS: node waits in kevent,
+// Python waits in read(), and neither moves until the timeout. Handing the
+// records over as a file never streams them, so there is nothing to lose.
+test(
+  '--verify-with gives Python its records as a file, not a stream',
+  { skip: !HAS_PYTHON },
+  () => {
+    const { ctx, dir } = setup();
+    const strict = join(dir, 'remind-file-only');
+    writeFileSync(
+      strict,
+      [
+        'import datetime, os, stat',
+        'from zoneinfo import ZoneInfo',
+        'def resolve(r):',
+        '    if not stat.S_ISREG(os.fstat(0).st_mode):',
+        '        raise RuntimeError("stdin is not a regular file")',
+        '    return datetime.datetime.fromisoformat(r["due"]).replace(tzinfo=ZoneInfo(r["tz"]))',
+        '',
+      ].join('\n'),
+    );
+    const res = importLegacy(FIXTURE, ctx, { verifyWith: strict });
+    assert.deepEqual(res.mismatches, []);
+  },
+);
+
 // --- the command -------------------------------------------------------------
 
 function fakeEnv(): Env & { stdout: string; stderr: string } {

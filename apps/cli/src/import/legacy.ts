@@ -2,7 +2,9 @@
 // store, where the JSON wins. It writes through core's store directly (not the
 // HTTP API) so one transaction covers the whole file.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DateTime } from 'luxon';
 import {
   type Db,
@@ -27,7 +29,11 @@ export interface ImportOptions {
   verifyWith?: string;
   /** Work out the counts, then roll back. */
   dryRun?: boolean;
+  /** How long `verifyWith`'s Python may take before the import fails (default 30 s). */
+  verifyTimeoutMs?: number;
 }
+
+const VERIFY_TIMEOUT_MS = 30_000;
 
 export interface ImportResult {
   /** Jobs inserted or overwritten from the JSON (every record in it). */
@@ -248,12 +254,34 @@ function readLegacy(file: string): Parsed[] {
  * Compare every job's due instant (epoch seconds) between claude-reminders'
  * own `resolve()` and core's. One line per job that differs.
  */
-function verify(remindBin: string, parsed: Parsed[]): string[] {
-  const py = spawnSync('python3', ['-c', PY_RESOLVE, remindBin], {
-    input: JSON.stringify(parsed.map((p) => p.record)),
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
+function verify(remindBin: string, parsed: Parsed[], timeoutMs: number): string[] {
+  // The records go to Python as a file on its stdin, never streamed. spawnSync's
+  // `input` writes over a socketpair, and a payload bigger than its buffer
+  // (every real store is) needs a "writable" wakeup that macOS loses about once
+  // in 1,500 runs: node waits in kevent, Python in read(), forever. That is how
+  // the cronbot shadow once sat for 12 hours.
+  const dir = mkdtempSync(join(tmpdir(), 'cronbot-verify-'));
+  let fd: number | null = null;
+  let py;
+  try {
+    const file = join(dir, 'records.json');
+    writeFileSync(file, JSON.stringify(parsed.map((p) => p.record)));
+    fd = openSync(file, 'r');
+    // The limit stays as a backstop for a remind that hangs on its own.
+    py = spawnSync('python3', ['-c', PY_RESOLVE, remindBin], {
+      stdio: [fd, 'pipe', 'pipe'],
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+    });
+  } finally {
+    if (fd !== null) closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+  if ((py.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+    throw new Error(`--verify-with ${remindBin} timed out after ${timeoutMs} ms`);
+  }
   if (py.error) throw new Error(`--verify-with needs python3: ${py.error.message}`);
   if (py.status !== 0) {
     throw new Error(
@@ -386,11 +414,11 @@ function apply(db: Db, parsed: Parsed[], now: DateTime): Omit<ImportResult, 'mis
 export function importLegacy(
   file: string,
   ctx: ImportCtx,
-  { verifyWith, dryRun = false }: ImportOptions = {},
+  { verifyWith, dryRun = false, verifyTimeoutMs = VERIFY_TIMEOUT_MS }: ImportOptions = {},
 ): ImportResult {
   const parsed = readLegacy(file);
   if (verifyWith) {
-    const mismatches = verify(verifyWith, parsed);
+    const mismatches = verify(verifyWith, parsed, verifyTimeoutMs);
     if (mismatches.length > 0) return { upserted: 0, tombstoned: 0, runs: 0, mismatches };
   }
 
