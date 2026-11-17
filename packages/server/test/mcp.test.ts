@@ -133,7 +133,10 @@ test('tools/call add_job validation is a tool error, not a JSON-RPC error', asyn
 test('an unknown tool is a JSON-RPC error', async () => {
   const h = harness();
   const { json } = await post(h, rpc('tools/call', { name: 'nope', arguments: {} }));
-  assert.ok('error' in json);
+  const err = json.error as { code: number; message: string };
+  assert.equal(err.code, -32602);
+  assert.equal(err.message.split('unknown tool nope').length - 1, 1);
+  assert.ok(!err.message.includes('MCP error'));
 });
 
 test('no token is 401', async () => {
@@ -157,7 +160,9 @@ test('a signed-in session cookie is 401', async () => {
     [UI_HEADER]: '1',
   });
   assert.equal(res.status, 401);
-  assert.deepEqual(json, { error: { code: 'unauthorized', message: 'a bearer token is required' } });
+  assert.deepEqual(json, {
+    error: { code: 'unauthorized', message: 'a bearer token is required' },
+  });
 });
 
 test('a foreign Origin is 403', async () => {

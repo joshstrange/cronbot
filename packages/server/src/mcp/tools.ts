@@ -1,6 +1,7 @@
 // The two MCP tools, as plain functions over the job store. The transport
 // (routes/mcp.ts) maps JSON-RPC onto these; nothing here knows about HTTP
 // framing. `add_job` validates through the same `parseCreate` as POST /v1/jobs.
+import { isAbsolute } from 'node:path';
 import { CronbotError } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
 import { HttpError, isBusy } from '../http.js';
@@ -95,8 +96,8 @@ export const toolDefinitions: readonly McpToolDef[] = [
 ];
 
 const ADD_KEYS = ['text', 'cwd', 'context', 'in', 'at', 'every'];
-const AT_FULL = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?$/;
-const AT_CLOCK = /^\d{2}:\d{2}$/;
+const AT_FULL = /^\d{4}-\d{1,2}-\d{1,2}([T ]\d{1,2}:\d{1,2}(:\d{1,2})?)?$/;
+const AT_CLOCK = /^\d{1,2}:\d{1,2}$/;
 /** How many directories a listing names before summarising the rest. */
 const MAX_CWDS = 12;
 
@@ -156,7 +157,15 @@ export function addJob(ctx: Ctx, args: Record<string, unknown>): ToolResult {
       `Unknown field \`${unknown}\`; add_job takes text, cwd, context, in, at and every.`,
     );
   }
-  const { in: dur, at, every } = args;
+  // A model that fills every field sends "" for the ones it does not use, and
+  // null is "not given" too; /v1 drops both the same way (filter(Boolean)).
+  const given = (v: unknown): unknown =>
+    v === null || v === undefined || v === '' || (typeof v === 'string' && v.trim() === '')
+      ? undefined
+      : v;
+  const dur = given(args.in);
+  const at = given(args.at);
+  const every = given(args.every);
   if (dur !== undefined && at !== undefined) return fail('Pass either `in` or `at`, not both.');
   if (dur === undefined && at === undefined) {
     return fail(
@@ -166,6 +175,11 @@ export function addJob(ctx: Ctx, args: Record<string, unknown>): ToolResult {
   if (at !== undefined && !(typeof at === 'string' && (AT_FULL.test(at) || AT_CLOCK.test(at)))) {
     return fail(
       `\`at\` must be YYYY-MM-DD, 'YYYY-MM-DD HH:MM' or HH:MM; got "${String(at)}". Relative times go in \`in\`.`,
+    );
+  }
+  if (!isAbsolute(String(args.cwd))) {
+    return fail(
+      `\`cwd\` must be an absolute path; got "${String(args.cwd)}". Call list_jobs to see the directories in use.`,
     );
   }
   try {
@@ -188,11 +202,12 @@ export function addJob(ctx: Ctx, args: Record<string, unknown>): ToolResult {
     lines.push('Tell the user the resolved date and time, so a misread surfaces now.');
     return { text: lines.join('\n'), isError: false };
   } catch (e) {
-    if (isBusy(e) || (e instanceof CronbotError && e.status === 423)) return fail('The job store is busy; retry in a moment.');
+    if (isBusy(e) || (e instanceof CronbotError && e.status === 423))
+      return fail('The job store is busy; retry in a moment.');
     if (e instanceof HttpError || e instanceof CronbotError) {
       return fail(
         e.message +
-          (e.message.includes('is not a directory') ? ' Pick a directory from list_jobs.' : ''),
+          (e.message.includes('is not a directory') ? '. Pick a directory from list_jobs.' : ''),
       );
     }
     throw e;

@@ -92,6 +92,22 @@ grep -Eq 'first tick finished|tick failed:' "$tmp/daemon.log" ||
   fail "the bundled tick worker did not finish a tick within 20 s"
 echo "ok: the bundled tick worker ticked"
 
+# /mcp in the bundle: the inlined SDK answers initialize and tools/list for the
+# bearer token, and both tools are listed.
+token="$(tr -d '\n' <"$tmp/state/serve.token")"
+mcp_post() {
+  curl -sS -o "$tmp/mcp.out" -w '%{http_code}' -X POST "$base/mcp" \
+    -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' -d "$1"
+}
+code="$(mcp_post '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"bundle-check","version":"0"}}}')"
+[ "$code" = 200 ] || fail "POST /mcp initialize answered $code"
+code="$(mcp_post '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
+[ "$code" = 200 ] || fail "POST /mcp tools/list answered $code"
+grep -q '"list_jobs"' "$tmp/mcp.out" && grep -q '"add_job"' "$tmp/mcp.out" ||
+  fail "POST /mcp tools/list did not name list_jobs and add_job"
+echo "ok: /mcp initialize and tools/list in the bundle"
+
 kill "$pid"
 wait "$pid" 2>/dev/null || true
 pid=""

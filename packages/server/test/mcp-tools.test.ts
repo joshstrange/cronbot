@@ -92,12 +92,45 @@ test('add_job refuses a phrase in at', () => {
   assert.ok(r.text.includes('Relative times go in `in`'));
 });
 
+test('add_job treats a blank or null in/at/every as absent', () => {
+  const h = harness();
+  assert.equal(addJob(h.ctx, { ...base(h.cwd), in: '3d', at: '' }).isError, false);
+  assert.equal(addJob(h.ctx, { ...base(h.cwd), in: '', at: '2026-12-01' }).isError, false);
+  const r = addJob(h.ctx, { ...base(h.cwd), in: '3d', every: '' });
+  assert.equal(r.isError, false);
+  assert.ok(!r.text.includes('Repeats'));
+  assert.equal(addJob(h.ctx, { ...base(h.cwd), in: '3d', at: null, every: null }).isError, false);
+  const none = addJob(h.ctx, { ...base(h.cwd), in: '  ', at: '' });
+  assert.equal(none.isError, true);
+  assert.ok(none.text.includes('Pass one of `in`'));
+});
+
+test('add_job accepts one-digit hours in at', () => {
+  const h = harness();
+  for (const at of ['9:30', '2026-11-20 9:30', '2026-11-20T9:30']) {
+    const r = addJob(h.ctx, { ...base(h.cwd), at });
+    assert.equal(r.isError, false, `${at}: ${r.text}`);
+  }
+  assert.equal(addJob(h.ctx, { ...base(h.cwd), at: 'next tuesday' }).isError, true);
+});
+
+test('add_job refuses a relative cwd', () => {
+  const h = harness();
+  const r = addJob(h.ctx, { ...base('relative/dir'), in: '3d' });
+  assert.equal(r.isError, true);
+  assert.ok(
+    r.text.includes(
+      '`cwd` must be an absolute path; got "relative/dir". Call list_jobs to see the directories in use.',
+    ),
+  );
+});
+
 test('add_job refuses a missing cwd directory', () => {
   const h = harness();
   const r = addJob(h.ctx, { ...base('/nonexistent/cronbot-dir'), in: '3d' });
   assert.equal(r.isError, true);
   assert.ok(r.text.includes('is not a directory'));
-  assert.ok(r.text.includes('Pick a directory from list_jobs'));
+  assert.ok(r.text.includes('is not a directory. Pick a directory from list_jobs.'));
 });
 
 test('add_job creates in an untrusted cwd with a warning', () => {

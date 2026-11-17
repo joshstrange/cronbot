@@ -9,7 +9,6 @@ import {
   CallToolRequestSchema,
   ErrorCode,
   ListToolsRequestSchema,
-  McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Ctx } from '@cronbot/dispatch';
 import { HttpError, route } from '../http.js';
@@ -31,7 +30,11 @@ function buildServer(ctx: Ctx, version: string): Server {
   server.setRequestHandler(CallToolRequestSchema, (request) => {
     const { name, arguments: args } = request.params;
     const result = callTool(ctx, name, args ?? {});
-    if (result === null) throw new McpError(ErrorCode.InvalidParams, `unknown tool ${name}`);
+    if (result === null) {
+      // A plain error carrying the code: McpError would put "MCP error -32602:"
+      // in the wire message, and the client's own McpError adds it again.
+      throw Object.assign(new Error(`unknown tool ${name}`), { code: ErrorCode.InvalidParams });
+    }
     return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError };
   });
   return server;
