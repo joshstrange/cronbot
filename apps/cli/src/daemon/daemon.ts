@@ -53,6 +53,8 @@ export interface DaemonOptions {
   exit?: (code: number) => never;
   /** How often a failed bind is tried again. Default BIND_RETRY_MS. */
   bindRetryMs?: number;
+  /** The version `initialize` reports over MCP. */
+  version?: string;
 }
 
 const SIGNALS = ['SIGTERM', 'SIGINT'] as const;
@@ -87,6 +89,7 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
   const options = serviceOptions();
   const app = createApp(ctx, token, {
     webDir: o.webDir,
+    ...(o.version !== undefined && { version: o.version }),
     doctor: (c) =>
       runDoctor({
         config: c.config,

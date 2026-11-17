@@ -164,3 +164,13 @@ test('callTool unknown name returns null', () => {
   const h = harness();
   assert.equal(callTool(h.ctx, 'nope', {}), null);
 });
+
+test('add_job reports a busy store as a retryable tool error', () => {
+  const h = harness();
+  const busy = Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+  h.ctx.jobs.create = () => {
+    throw busy;
+  };
+  const r = addJob(h.ctx, { ...base(h.cwd), in: '3d' });
+  assert.deepEqual(r, { text: 'The job store is busy; retry in a moment.', isError: true });
+});

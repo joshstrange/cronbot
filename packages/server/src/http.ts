@@ -9,6 +9,13 @@ import { RUN_HEADER } from '@cronbot/protocol';
 /** Request bodies larger than this are refused with 413. */
 export const MAX_BODY = 256 * 1024;
 
+/** SQLite gave up waiting for the write lock (after the busy timeout). */
+export function isBusy(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const code = (e as { code?: unknown }).code;
+  return typeof code === 'string' && /^SQLITE_(BUSY|LOCKED)/.test(code);
+}
+
 export class HttpError extends Error {
   constructor(
     readonly status: ContentfulStatusCode,

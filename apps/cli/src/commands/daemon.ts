@@ -2,6 +2,7 @@ import { type Ctx, makeCtx } from '@cronbot/dispatch';
 import { setupPath } from '@cronbot/platform';
 import { runDaemon } from '../daemon/daemon.js';
 import { webDir } from '../daemon/web-dir.js';
+import { VERSION } from '../version.js';
 import type { Register } from './types.js';
 
 /** Start the daemon. Resolves once listening; its servers and worker keep the process alive. */
@@ -12,7 +13,7 @@ export async function startDaemon(name: string): Promise<void> {
     ctx.log(message);
     process.stderr.write(`cronbot ${name}: ${message}\n`);
   };
-  await runDaemon({ ctx, webDir: webDir(), log });
+  await runDaemon({ ctx, webDir: webDir(), log, version: VERSION });
 }
 
 export const daemon: Register = (program) => {

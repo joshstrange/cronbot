@@ -3,7 +3,7 @@
 // framing. `add_job` validates through the same `parseCreate` as POST /v1/jobs.
 import { CronbotError } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
-import { HttpError } from '../http.js';
+import { HttpError, isBusy } from '../http.js';
 import { parseCreate } from '../routes/jobs.js';
 import { jobCwds } from '../routes/options.js';
 import { decorateJob, type JobJson } from '../serialize.js';
@@ -139,11 +139,6 @@ function blank(v: unknown): boolean {
   return typeof v !== 'string' || v.trim() === '';
 }
 
-function isBusy(e: unknown): boolean {
-  const err = e as { status?: unknown; code?: unknown };
-  return err.status === 423 || (typeof err.code === 'string' && err.code.startsWith('SQLITE_BUSY'));
-}
-
 export function addJob(ctx: Ctx, args: Record<string, unknown>): ToolResult {
   for (const field of ['text', 'cwd', 'context']) {
     if (blank(args[field])) {
@@ -193,7 +188,7 @@ export function addJob(ctx: Ctx, args: Record<string, unknown>): ToolResult {
     lines.push('Tell the user the resolved date and time, so a misread surfaces now.');
     return { text: lines.join('\n'), isError: false };
   } catch (e) {
-    if (isBusy(e)) return fail('The job store is busy; retry in a moment.');
+    if (isBusy(e) || (e instanceof CronbotError && e.status === 423)) return fail('The job store is busy; retry in a moment.');
     if (e instanceof HttpError || e instanceof CronbotError) {
       return fail(
         e.message +
