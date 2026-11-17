@@ -34,7 +34,6 @@ const ALLOWED: Record<string, readonly string[]> = {
   'apps/cli': ['core', 'protocol', 'client', 'herdr', 'agents', 'platform', 'dispatch', 'server'],
   // Later pieces. Their rules exist before their code; skipped until the dir exists.
   'apps/web': ['client', 'protocol'],
-  'packages/mcp': ['client', 'protocol'],
   'packages/auth': ['core'],
 };
 

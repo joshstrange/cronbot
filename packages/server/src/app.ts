@@ -3,11 +3,12 @@ import { CronbotError, SessionStore } from '@cronbot/core';
 import { type Ctx, errorText, resumeCommand } from '@cronbot/dispatch';
 import type { ErrorResponse, Health } from '@cronbot/protocol';
 import { authenticate } from './auth.js';
-import { HttpError, route } from './http.js';
+import { HttpError, isBusy, route } from './http.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { mountCompat } from './routes/compat.js';
 import { type Doctor, doctorRoutes } from './routes/doctor.js';
 import { jobRoutes, type SpawnDetached, spawnDetachedShell } from './routes/jobs.js';
+import { mcpRoutes } from './routes/mcp.js';
 import { optionsRoutes } from './routes/options.js';
 import { type ResumeCommand, runRoutes } from './routes/runs.js';
 import { uiRoutes } from './routes/ui.js';
@@ -25,18 +26,14 @@ export interface AppOptions {
   doctor?: Doctor;
   /** The `resume_command` of `GET /v1/runs/{id}`; default: dispatch's `resumeCommand`. */
   resumeCommand?: ResumeCommand;
+  /** The version `initialize` reports over MCP; default `0.0.0`. */
+  version?: string;
 }
 
 // Without the daemon's service paths there is nothing honest to check.
 const noChecks: Doctor = async () => [];
 
 const RETRY_AFTER = { 'Retry-After': '2' };
-
-/** SQLite gave up waiting for the write lock (after the busy timeout). */
-function isBusy(e: unknown): boolean {
-  const code = (e as { code?: unknown }).code;
-  return typeof code === 'string' && /^SQLITE_(BUSY|LOCKED)/.test(code);
-}
 
 function toHttpError(e: unknown): HttpError | null {
   if (e instanceof HttpError) return e;
@@ -81,6 +78,7 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   });
   optionsRoutes(app, ctx);
   jobRoutes(app, ctx, options.spawnDetached ?? spawnDetachedShell(ctx.log));
+  mcpRoutes(app, ctx, options.version ?? '0.0.0');
   runRoutes(app, ctx, options.resumeCommand ?? resumeCommand);
   calendarRoutes(app, ctx);
   doctorRoutes(app, ctx, options.doctor ?? noChecks);

@@ -57,8 +57,7 @@ const INSTANT_RE =
   /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?(?:(Z)|([+-])(\d{2}):?(\d{2}))$/i;
 
 /** A create body, validated as `POST /v1/jobs` validates it. Preview shares it. */
-async function readCreate(c: Context): Promise<CreateJob & { cwd: string }> {
-  const body = await readJson(c);
+export function parseCreate(body: Record<string, unknown>): CreateJob & { cwd: string } {
   rejectDerived(body);
   const input = parseBody(CreateJobSchema, body);
   if (!input.text.trim()) throw new HttpError(400, 'bad_request', 'text is required');
@@ -74,6 +73,11 @@ async function readCreate(c: Context): Promise<CreateJob & { cwd: string }> {
     throw new HttpError(400, 'bad_request', 'cwd is required; choose one from GET /v1/options');
   }
   return { ...input, cwd: input.cwd };
+}
+
+/** A create body read from a request, then validated by `parseCreate`. */
+async function readCreate(c: Context): Promise<CreateJob & { cwd: string }> {
+  return parseCreate(await readJson(c));
 }
 
 /** An edit patch, validated as `PATCH /v1/jobs/{ref}` validates it. Preview shares it. */

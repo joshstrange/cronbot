@@ -7,6 +7,7 @@ import { getPlatform } from '@cronbot/platform';
 import { commands } from './commands/index.js';
 import { ReportNotQueued } from './commands/report.js';
 import { type Env, realEnv } from './env.js';
+import { VERSION } from './version.js';
 
 function restartHint(): string {
   try {
@@ -29,6 +30,7 @@ function describe(e: unknown): string {
 export function buildProgram(env: Env): Command {
   const program = new Command('cronbot')
     .description('Schedule AI coding agents to run later, in Herdr.')
+    .version(VERSION)
     .exitOverride()
     .showHelpAfterError(false);
   for (const register of commands) register(program, env);

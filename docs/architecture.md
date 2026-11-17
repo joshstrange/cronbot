@@ -69,7 +69,6 @@ Enforced by `test/boundaries.test.ts`, which reads every workspace's
 | testkit | core |
 | apps/cli | everything above |
 | apps/web | client, protocol |
-| packages/mcp (planned) | client, protocol |
 | packages/auth (planned) | core |
 
 `dispatch` depends on `protocol` for one reason: the report mailbox checks
@@ -82,12 +81,14 @@ package's single public entry is `src/index.ts`, through `exports`.
 
 ## Where later pieces slot in
 
-These are not built yet. Their dependency rows exist now so the rule exists
-before the code. (The web UI, `apps/web`, is built: see [web-ui.md](web-ui.md).)
+Some of these are built and some are not; each bullet says which. Their
+dependency rows exist so the rule holds before the code does. (The web UI,
+`apps/web`, is built: see [web-ui.md](web-ui.md).)
 
-- **`packages/mcp`**: MCP tools defined over `@cronbot/client`, mounted by
-  `server` at `/mcp` and runnable over stdio as `cronbot mcp`.
-- **`packages/auth`**: OAuth for remote MCP access. Jobs created over a remote
+- **The MCP server** is built, and lives in `packages/server`
+  (`src/mcp/tools.ts` and `src/routes/mcp.ts`), mounted at `/mcp`: see
+  [mcp.md](mcp.md). The stdio `cronbot mcp` command is not built.
+- **`packages/auth`** (not built): OAuth for remote MCP access. Jobs created over a remote
   channel will start in an `awaiting_approval` status and never run until the
   user approves them locally. The status value is reserved, and each job records
   its `origin`, but nothing acts on it yet. The "remote" decision must be derived
