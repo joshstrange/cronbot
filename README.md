@@ -83,6 +83,12 @@ and a QR code; `--open` opens it here). To use it from a phone over Tailscale,
 add the machine's tailnet address to `serve.hosts`. It is plain HTTP, so keep it
 on a private network. Details in [docs/web-ui.md](docs/web-ui.md).
 
+## MCP server
+
+The daemon also answers MCP at `POST /mcp`, so a chat client can list what you
+have scheduled and add a follow-up. It takes the bearer token only. Details in
+[docs/mcp.md](docs/mcp.md).
+
 ## How runs end
 
 A run starts **hidden**: no tab, no notification. It ends when the agent calls
