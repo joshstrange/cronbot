@@ -67,6 +67,11 @@ function trustedCwds(ctx: Ctx, agent: AgentName): CwdOption[] {
   }
 }
 
+/** The directories a job can open in: the default agent's trusted ones. */
+export function jobCwds(ctx: Ctx): CwdOption[] {
+  return trustedCwds(ctx, ctx.config.default_agent);
+}
+
 /**
  * Herdr spaces on this machine. A closed window is still a 200 with the
  * default workspace: dispatch makes any space it cannot find, and its answer
