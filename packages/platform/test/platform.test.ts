@@ -67,6 +67,7 @@ describe('darwin service files', () => {
     assert.match(c, /<key>KeepAlive<\/key>\s*<true\/>/);
     assert.match(c, /<key>RunAtLoad<\/key>\s*<true\/>/);
     assert.match(c, /<key>ThrottleInterval<\/key>\s*<integer>10<\/integer>/);
+    assert.match(c, /<key>ExitTimeOut<\/key>\s*<integer>30<\/integer>/);
     assert.match(
       c,
       /<string>\/opt\/test\/node<\/string>\s*<string>\/opt\/test\/cronbot\/cli.js<\/string>\s*<string>daemon<\/string>/,
@@ -86,7 +87,9 @@ describe('darwin service files', () => {
       ['launchctl', 'bootout', 'gui/501/com.cronbot.daemon'],
       ['launchctl', 'bootstrap', 'gui/501', files[0]!.path],
     ]);
-    assert.deepEqual(p.uninstallCommands(), [['launchctl', 'bootout', 'gui/501/com.cronbot.daemon']]);
+    assert.deepEqual(p.uninstallCommands(), [
+      ['launchctl', 'bootout', 'gui/501/com.cronbot.daemon'],
+    ]);
     assert.equal(p.restartHint(), 'launchctl kickstart -k gui/501/com.cronbot.daemon');
   });
 
@@ -104,9 +107,7 @@ describe('darwin service files', () => {
   test('serviceLoaded is true on exit 0 and false otherwise', async () => {
     const { calls, deps } = stubs();
     assert.equal(await getPlatform('darwin', deps).serviceLoaded(), true);
-    assert.deepEqual(calls, [
-      { file: 'launchctl', args: ['print', 'gui/501/com.cronbot.daemon'] },
-    ]);
+    assert.deepEqual(calls, [{ file: 'launchctl', args: ['print', 'gui/501/com.cronbot.daemon'] }]);
     const failing = stubs([], true);
     assert.equal(await getPlatform('darwin', failing.deps).serviceLoaded(), false);
   });
@@ -128,6 +129,8 @@ describe('linux service files', () => {
     const c = files[0]!.contents;
     assert.match(c, /^Restart=always$/m);
     assert.match(c, /^RestartSec=10$/m);
+    assert.match(c, /^KillMode=mixed$/m);
+    assert.match(c, /^TimeoutStopSec=30$/m);
     assert.match(c, /^ExecStart=\/opt\/test\/node \/opt\/test\/cronbot\/cli\.js daemon$/m);
     assert.match(c, /^WantedBy=default\.target$/m);
   });
