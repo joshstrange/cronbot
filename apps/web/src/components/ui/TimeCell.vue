@@ -14,12 +14,12 @@ const props = withDefaults(
     /** The instant to show. */
     at: string;
     /** The clock to compare with: by default the day shows only when `at` is another local day. */
-    now?: string;
+    now?: string | undefined;
     /**
      * Whether to show the day under the time. Unset: only when `at` falls on another local day than
      * `now`. A list whose group heading already names the day sets it explicitly.
      */
-    showDay?: boolean;
+    showDay?: boolean | undefined;
   }>(),
   // Unset, not false: Vue would otherwise cast a missing boolean prop to false.
   { now: undefined, showDay: undefined },

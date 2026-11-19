@@ -48,7 +48,7 @@ const props = withDefaults(
     /** The last run was imported from claude-reminders: it reads as imported, never as needing you. */
     lastLegacy?: boolean;
     /** Whether the time column names the day; unset, only when it is not today. */
-    showDay?: boolean;
+    showDay?: boolean | undefined;
     /** The configured default agent; null until known. */
     defaultAgent: AgentName | null;
     to: RouteLocationRaw;
