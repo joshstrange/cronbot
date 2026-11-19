@@ -107,12 +107,20 @@ test('relative: 59m, 1h, 23h, 1d boundaries and "ago"', () => {
   const rel = (mins: number) => relative(ref.plus({ minutes: mins }), ref);
   assert.equal(rel(0), 'in 0m');
   assert.equal(rel(59), 'in 59m');
+  assert.equal(rel(59.5), 'in 1h');
   assert.equal(rel(60), 'in 1h');
-  assert.equal(rel(23 * 60 + 59), 'in 23h');
+  assert.equal(rel(23 * 60 + 29), 'in 23h');
+  assert.equal(rel(23 * 60 + 30), 'in 1d');
   assert.equal(rel(24 * 60), 'in 1d');
   assert.equal(rel(7 * 24 * 60), 'in 7d');
   assert.equal(rel(-180), '3h ago');
   assert.equal(rel(-1), '1m ago');
+});
+
+test('relative: a whole number of days a few seconds away still reads that many days', () => {
+  const ref = at('2026-11-14T10:00:00');
+  assert.equal(relative(ref.plus({ days: 3 }).minus({ seconds: 5 }), ref), 'in 3d');
+  assert.equal(relative(ref.plus({ hours: 2, minutes: 59 }), ref), 'in 3h');
 });
 
 test('human: "Fri Sep 4 at 9:00am" lowercase am/pm, no zero padding', () => {

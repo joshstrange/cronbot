@@ -262,7 +262,9 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
   // ruling P1): the compat route and older clients rely on a fire consuming.
   route(app, '/v1/jobs/:ref/fire', {
     POST: async (c) => {
-      const { quiet, consume = true } = parseBody(FireSchema, await readJson(c));
+      const raw = await readJson(c);
+      const { quiet, consume = true } = parseBody(FireSchema, raw);
+      const consumeSent = 'consume' in raw;
       let job = ctx.jobs.get(param(c, 'ref'));
       if (job.status === 'awaiting_approval') {
         throw new Forbidden(`${job.id} is awaiting approval; it cannot run until it is approved`);
@@ -273,7 +275,10 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
         if (job.status !== 'pending') {
           throw new Claimed(
             `${job.id} is not scheduled (it is ${job.status}), so there is nothing to run now. ` +
-              'Reload to see its latest run.',
+              'Reload to see its latest run.' +
+              (consumeSent
+                ? ''
+                : ' To run it anyway without changing its status, send consume: false.'),
           );
         }
         // A double-tapped Run now: the first fire holds the claim, so say so

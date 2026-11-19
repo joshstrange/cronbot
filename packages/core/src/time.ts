@@ -255,9 +255,13 @@ export function relative(dt: DateTime, ref: DateTime): string {
   const diff = (dt.toMillis() - ref.toMillis()) / 1000;
   const past = diff < 0;
   const secs = Math.abs(diff);
+  // Round to the nearest unit, so 2d23h59m reads "in 3d", not "in 2d".
+  const m = Math.round(secs / 60);
   let out: string;
-  if (secs < 3600) out = `${Math.floor(secs / 60)}m`;
-  else if (secs < 86400) out = `${Math.floor(secs / 3600)}h`;
-  else out = `${Math.floor(secs / 86400)}d`;
+  if (m < 60) out = `${m}m`;
+  else {
+    const h = Math.round(secs / 3600);
+    out = h < 24 ? `${h}h` : `${Math.round(secs / 86400)}d`;
+  }
   return past ? `${out} ago` : `in ${out}`;
 }

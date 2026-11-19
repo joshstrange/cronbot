@@ -542,6 +542,7 @@ test('a consuming fire on a job that is not pending is 409 claimed', async () =>
     );
     assert.match(e.message, /not scheduled/);
     assert.match(e.message, new RegExp(status));
+    assert.doesNotMatch(e.message, /consume: false/);
   }
   assert.deepEqual(h.spawned, []);
   // A test run of a finished job still goes ahead: it consumes nothing.
