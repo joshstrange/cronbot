@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { Worker } from 'node:worker_threads';
-import { setDaemonState } from '@cronbot/core';
-import { type Ctx, errorText, runDoctor } from '@cronbot/dispatch';
+import { paths, setDaemonState } from '@cronbot/core';
+import { type Ctx, errorText, runDoctor, tryLock } from '@cronbot/dispatch';
 import {
   BIND_RETRY_MS,
   checkedToken,
@@ -61,7 +61,8 @@ const SIGNALS = ['SIGTERM', 'SIGINT'] as const;
 /**
  * On stop, how long a tick in flight may take to finish before the worker is
  * ended anyway. Cutting a tick off between launching a job and recording it
- * can dispatch that job twice. launchd's default ExitTimeOut is also 20 s.
+ * can dispatch that job twice. The launchd plist sets ExitTimeOut to 30, so
+ * launchd outwaits this grace (its default of 20 s would not).
  */
 export const TICK_STOP_GRACE_MS = 20_000;
 /** After a signal and the tick's grace, how long the rest of shutdown may take. */
@@ -72,7 +73,8 @@ const STOP_GRACE_MS = 5_000;
  * here, the report mailbox drained every 2 s, and the HTTP API and web UI on
  * every `serve.hosts` address. A watchdog verdict that fails, or a worker
  * that errors or exits, ends the process with 1 so the service manager
- * restarts it.
+ * restarts it. Only one daemon runs per state dir: it takes `daemon.lock`
+ * first, and a second daemon logs that one is running and exits 1.
  *
  * Scheduling never depends on HTTP: the worker starts before the servers bind,
  * and a bind that fails (the port taken, a host that does not resolve) is
@@ -85,6 +87,14 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
   const exit = o.exit ?? ((code: number): never => process.exit(code));
 
   const token = checkedToken('cronbot daemon', exit);
+
+  // One daemon per state dir, before any side effect. The OS drops the lock
+  // with its holder, so a crashed daemon never blocks the next.
+  const release = tryLock(paths().daemonLock);
+  if (release === null) {
+    log(`another cronbot daemon is already running (it holds ${paths().daemonLock}); exiting`);
+    return exit(1);
+  }
 
   const options = serviceOptions();
   const app = createApp(ctx, token, {
@@ -128,12 +138,67 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
     exit(1);
   };
 
-  const times: TickTimes = { lastSeenMono: now(), inFlightSinceMono: null };
-  let ticksSeen = 0;
+  // Declared before the worker and the servers exist: a signal that lands
+  // early must still stop cleanly, so the handlers go in first.
+  const started: {
+    worker?: WorkerLike;
+    watchdog?: NodeJS.Timeout;
+    drain?: { stop(): void };
+  } = {};
+  let listening: Listening | null = null;
+  let retry: NodeJS.Timeout | undefined;
   let workerStopped: () => void = () => {};
   const workerIdle = new Promise<void>((resolve) => (workerStopped = resolve));
-  const worker = (o.spawnWorker ?? spawnTickWorker)();
-  worker.on('message', (m: TickMessage) => {
+  let stopped: Promise<void> | undefined;
+  const stop = (): Promise<void> =>
+    (stopped ??= (async () => {
+      stopping = true;
+      clearInterval(started.watchdog);
+      clearTimeout(retry);
+      for (const s of SIGNALS) process.off(s, onSignal);
+      started.drain?.stop();
+      try {
+        await stopWorker();
+        await listening?.close();
+      } finally {
+        release();
+      }
+    })());
+  /** No new ticks; a tick in flight gets TICK_STOP_GRACE_MS to finish. */
+  async function stopWorker(): Promise<void> {
+    // A signal before the worker exists has nothing to wait for.
+    const { worker } = started;
+    if (worker === undefined) return;
+    let grace: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      grace = setTimeout(() => resolve(true), TICK_STOP_GRACE_MS);
+    });
+    try {
+      worker.postMessage({ type: 'stop' });
+    } catch {
+      // A worker that is already gone has nothing in flight.
+      workerStopped();
+    }
+    const late = await Promise.race([workerIdle.then(() => false), timedOut]);
+    clearTimeout(grace);
+    if (late) {
+      log(`a tick is still running after ${seconds(TICK_STOP_GRACE_MS)} s; ending it`);
+    }
+    await worker.terminate().catch(() => 0);
+  }
+  function onSignal(signal: NodeJS.Signals): void {
+    log(`${signal}: stopping`);
+    // Whatever is still holding the loop open after this gets a grace period.
+    setTimeout(() => exit(0), TICK_STOP_GRACE_MS + STOP_GRACE_MS).unref();
+    void stop();
+  }
+  for (const s of SIGNALS) process.on(s, onSignal);
+
+  const times: TickTimes = { lastSeenMono: now(), inFlightSinceMono: null };
+  let ticksSeen = 0;
+  const w = (o.spawnWorker ?? spawnTickWorker)();
+  started.worker = w;
+  w.on('message', (m: TickMessage) => {
     if (m.type === 'start') {
       times.lastSeenMono = now();
       times.inFlightSinceMono = times.lastSeenMono;
@@ -148,28 +213,26 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
     }
   });
   // A worker that errored or exited has no tick left to wait for.
-  worker.on('error', (e: unknown) => {
+  w.on('error', (e: unknown) => {
     workerStopped();
     fail(`the tick worker failed: ${errorText(e)}`);
   });
-  worker.on('exit', (code: number) => {
+  w.on('exit', (code: number) => {
     workerStopped();
     fail(`the tick worker exited (code ${String(code)})`);
   });
 
-  const watchdog = setInterval(() => {
+  started.watchdog = setInterval(() => {
     const verdict = watchdogVerdict(times, now());
     if (!verdict.ok)
       fail(`watchdog: ${verdict.reason}; exiting so the service restarts`, verdict.reason);
   }, WATCHDOG_CHECK_MS);
 
-  const drain = drainInboxEvery(ctx, INBOX_DRAIN_MS, log);
+  started.drain = drainInboxEvery(ctx, INBOX_DRAIN_MS, log);
 
   // HTTP, bound after scheduling is under way and retried until it binds.
   const hosts = parseHosts(ctx.config.serve.hosts);
   const retryMs = o.bindRetryMs ?? BIND_RETRY_MS;
-  let listening: Listening | null = null;
-  let retry: NodeJS.Timeout | undefined;
   let lastError: string | null = null;
   const bind = async (): Promise<void> => {
     let bound: Listening;
@@ -203,44 +266,6 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
     }
   };
   await bind();
-
-  let stopped: Promise<void> | undefined;
-  const stop = (): Promise<void> =>
-    (stopped ??= (async () => {
-      stopping = true;
-      clearInterval(watchdog);
-      clearTimeout(retry);
-      for (const s of SIGNALS) process.off(s, onSignal);
-      drain.stop();
-      await stopWorker();
-      await listening?.close();
-    })());
-  /** No new ticks; a tick in flight gets TICK_STOP_GRACE_MS to finish. */
-  async function stopWorker(): Promise<void> {
-    let grace: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<boolean>((resolve) => {
-      grace = setTimeout(() => resolve(true), TICK_STOP_GRACE_MS);
-    });
-    try {
-      worker.postMessage({ type: 'stop' });
-    } catch {
-      // A worker that is already gone has nothing in flight.
-      workerStopped();
-    }
-    const late = await Promise.race([workerIdle.then(() => false), timedOut]);
-    clearTimeout(grace);
-    if (late) {
-      log(`a tick is still running after ${seconds(TICK_STOP_GRACE_MS)} s; ending it`);
-    }
-    await worker.terminate().catch(() => 0);
-  }
-  function onSignal(signal: NodeJS.Signals): void {
-    log(`${signal}: stopping`);
-    // Whatever is still holding the loop open after this gets a grace period.
-    setTimeout(() => exit(0), TICK_STOP_GRACE_MS + STOP_GRACE_MS).unref();
-    void stop();
-  }
-  for (const s of SIGNALS) process.on(s, onSignal);
 
   return { stop };
 }

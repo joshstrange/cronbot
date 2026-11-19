@@ -13,6 +13,8 @@ export interface Paths {
   binDir: string;
   /** The report mailbox: `cronbot report` queues here when the server can't be reached. */
   inbox: string;
+  /** Held by the running daemon, so a second one exits. */
+  daemonLock: string;
 }
 
 /** An env var's value, with the empty string treated as unset. */
@@ -53,5 +55,6 @@ export function paths(): Paths {
     runsDir: join(stateDir, 'runs'),
     binDir: join(stateDir, 'bin'),
     inbox: join(stateDir, 'inbox'),
+    daemonLock: join(stateDir, 'daemon.lock'),
   };
 }

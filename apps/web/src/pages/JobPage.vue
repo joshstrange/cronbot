@@ -1,7 +1,9 @@
 <template>
-  <!-- Rendered inside Upcoming or Activity (master-detail), so a plain block, not a q-page. -->
+  <!-- Beside the list in Upcoming and Activity (master-detail), a full page under Calendar; either way a plain block, not a q-page. -->
   <div ref="root" class="job-page">
-    <PageHeader :title="job ? job.label : `Job ${id}`" :back="{ name: parent.route }" in-pane />
+    <PageHeader :title="job ? job.label : `Job ${id}`" :back="{ name: parent.route }"
+      :in-pane="route.name !== 'calendar-job'"
+    />
 
     <ErrorBanner
       v-if="loadError"
@@ -59,7 +61,8 @@
             :disable="busy || job.status !== 'pending'"
             @click="snoozing = true"
           />
-          <q-btn outline label="Edit" class="edit" :to="{ name: 'job-edit', params: { id } }" />
+          <q-btn outline label="Edit" class="edit" :to="{ name: 'job-edit', params: { id }, query: { from: String(route.name) } }"
+          />
           <q-btn outline icon="more_horiz" aria-label="More actions" class="more">
             <q-menu anchor="bottom right" self="top right">
               <q-list class="job-menu">
@@ -183,7 +186,7 @@ import PageHeader from '../components/ui/PageHeader.vue';
 import RunRow from '../components/ui/RunRow.vue';
 import { useConfirm } from '../composables/useConfirm';
 import { usePolling } from '../composables/usePolling';
-import { formatWhen } from '../format';
+import { agentName, formatWhen } from '../format';
 import { notify, notifyWarnings } from '../notify';
 import { scheduleSentence } from '../schedule';
 import { REFRESH_JOBS, useJobsStore } from '../stores/jobs';
@@ -202,10 +205,12 @@ const root = ref<HTMLElement | null>(null);
 
 const id = computed(() => String(route.params.id));
 /** The page this job opened from: back (phone) and close (wide) return to it. */
-const parent = computed(() =>
-  route.name === 'activity-job'
-    ? { route: 'activity', label: 'Activity' }
-    : { route: 'upcoming', label: 'Upcoming' },
+const PARENTS: Record<string, { route: string; label: string }> = {
+  'activity-job': { route: 'activity', label: 'Activity' },
+  'calendar-job': { route: 'calendar', label: 'Calendar' },
+};
+const parent = computed(
+  () => PARENTS[String(route.name)] ?? { route: 'upcoming', label: 'Upcoming' },
 );
 
 const loaded = ref<Job | null>(null);
@@ -282,7 +287,8 @@ onMounted(() => {
 // The right pane reuses this page when another job is picked. Leaving the job route also changes
 // the params before this page unmounts: that is not a new job.
 watch(id, () => {
-  if (route.name !== 'job' && route.name !== 'activity-job') return;
+  if (route.name !== 'job' && route.name !== 'activity-job' && route.name !== 'calendar-job')
+    return;
   loaded.value = null;
   missing.value = false;
   loadError.value = null;
@@ -367,7 +373,9 @@ const details = computed(() => {
   const rows: { label: string; value: string; warn?: string }[] = [
     {
       label: 'Agent',
-      value: agent ? `${agent}${j.agent === null ? ' (default)' : ''}` : 'The default agent',
+      value: agent
+        ? `${agentName(agent)}${j.agent === null ? ' (default)' : ''}`
+        : 'The default agent',
     },
     {
       label: 'Permission mode',

@@ -5,7 +5,10 @@ import { webDir } from '../daemon/web-dir.js';
 import { VERSION } from '../version.js';
 import type { Register } from './types.js';
 
-/** Start the daemon. Resolves once listening; its servers and worker keep the process alive. */
+/**
+ * Start the daemon. Resolves after the first bind attempt, bound or not; its
+ * servers and worker keep the process alive.
+ */
 export async function startDaemon(name: string): Promise<void> {
   setupPath();
   const ctx: Ctx = makeCtx();

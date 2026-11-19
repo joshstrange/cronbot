@@ -93,13 +93,11 @@ import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api } from '../api';
 import { usePolling } from '../composables/usePolling';
-import { formatTime, formatWhen } from '../format';
+import { daemonTicking, lastTickText } from '../doctor';
 import { activeDestination, DESTINATIONS } from '../nav';
 import { useActivityStore } from '../stores/activity';
 import { useSessionStore } from '../stores/session';
 
-/** A heartbeat older than this means the daemon has stopped ticking. */
-const STALE_MS = 180_000;
 /** Doctor runs host subprocesses: the shell asks far less often than the pages poll. */
 const DOCTOR_INTERVAL_MS = 60_000;
 
@@ -153,23 +151,12 @@ const daemon = computed(() => {
   }
   const d = doctor.value?.daemon;
   if (!d) return { word: 'Checking the daemon', detail: null, stale: false, token: 'neutral' };
-  const ticks = [d.tick_started_at, d.tick_finished_at].filter((t): t is string => !!t);
-  const last = ticks.length ? Math.max(...ticks.map((t) => Date.parse(t))) : null;
-  if (last === null || checkedAt.value - last > STALE_MS) {
-    const at = (ms: number) => new Date(ms).toISOString();
-    return {
-      word: 'Not ticking',
-      detail:
-        last === null ? 'No tick yet' : `Last tick ${formatWhen(at(last), at(checkedAt.value))}`,
-      stale: true,
-      token: 'danger',
-    };
-  }
+  const { ticking, lastTick } = daemonTicking(d, checkedAt.value);
   return {
-    word: 'Ticking',
-    detail: `Last tick at ${formatTime(d.tick_finished_at ?? new Date(last).toISOString())}`,
-    stale: false,
-    token: 'quiet',
+    word: ticking ? 'Ticking' : 'Not ticking',
+    detail: lastTickText(lastTick, checkedAt.value),
+    stale: !ticking,
+    token: ticking ? 'quiet' : 'danger',
   };
 });
 

@@ -131,7 +131,8 @@ import PageHeader from '../components/ui/PageHeader.vue';
 import SegmentedControl from '../components/ui/SegmentedControl.vue';
 import { usePolling } from '../composables/usePolling';
 import { useSessionStore } from '../stores/session';
-import { localDayKey, useCalendarStore, type Entry, type VisibleMonth } from '../stores/calendar';
+import { currentMonth, localDayKey, useCalendarStore, type Entry } from '../stores/calendar';
+import { storeToRefs } from 'pinia';
 
 type View = 'month' | 'agenda';
 const VIEW_KEY = 'cronbot.calendar.view';
@@ -151,11 +152,6 @@ function readView(): View | null {
   return null;
 }
 
-function currentMonth(): VisibleMonth {
-  const t = new Date();
-  return { year: t.getFullYear(), month: t.getMonth() + 1 };
-}
-
 const $q = useQuasar();
 const store = useCalendarStore();
 const session = useSessionStore();
@@ -166,8 +162,8 @@ const chosen = ref<View | null>(readView());
 /** Until one is chosen: Agenda on phones, Month on wide screens. */
 const view = computed<View>(() => chosen.value ?? (wide.value ? 'month' : 'agenda'));
 
-const month = ref<VisibleMonth>(currentMonth());
-const selected = ref<string | null>(localDayKey(new Date()));
+// Kept in the store, so Back from a job returns to the month and day you were looking at.
+const { month, selected } = storeToRefs(store);
 const title = computed(() => monthTitle(month.value.year, month.value.month));
 
 const root = ref<HTMLElement | null>(null);

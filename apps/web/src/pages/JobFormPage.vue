@@ -306,6 +306,7 @@ import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import SegmentedControl from '../components/ui/SegmentedControl.vue';
 import { api } from '../api';
+import { agentName } from '../format';
 import { useOptionsStore } from '../stores/options';
 import { useSessionStore } from '../stores/session';
 
@@ -360,7 +361,6 @@ const UNIT_OPTIONS: Array<{ label: string; value: Unit }> = [
 const EVERY_RE = /^(\d+)(mo|m|h|d|w|y)$/;
 const DEBOUNCE_MS = 400;
 const AGENTS: readonly AgentName[] = ['claude', 'codex'];
-const AGENT_TITLES: Record<AgentName, string> = { claude: 'Claude Code', codex: 'Codex' };
 /** Fields inside the collapsed Advanced section: an error in one opens it. */
 const ADVANCED: readonly Field[] = ['permission_mode'];
 
@@ -371,8 +371,11 @@ const optionsStore = useOptionsStore();
 
 const editId = route.name === 'job-edit' ? String(route.params.id) : null;
 /** Leaving an edit goes back to the job; leaving a new job goes back to Upcoming. */
+const jobRoute = ['calendar-job', 'activity-job'].includes(String(route.query.from))
+  ? String(route.query.from)
+  : 'job';
 const backTo: RouteLocationRaw = editId
-  ? { name: 'job', params: { id: editId } }
+  ? { name: jobRoute, params: { id: editId } }
   : { name: 'upcoming' };
 const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -532,7 +535,7 @@ const folderOptions = computed(() => {
 
 const agentOptions = computed(() =>
   AGENTS.map((a) => ({
-    label: a === opts.value?.defaults.agent ? `${AGENT_TITLES[a]} (default)` : AGENT_TITLES[a],
+    label: a === opts.value?.defaults.agent ? `${agentName(a)} (default)` : agentName(a),
     value: a,
   })),
 );
@@ -757,7 +760,7 @@ async function save(): Promise<void> {
     for (const w of res.warnings) {
       Notify.create({ type: w.code === 'cwd_untrusted' ? 'warning' : 'info', message: w.message });
     }
-    await router.push({ name: 'job', params: { id: res.job.id } });
+    await router.push({ name: editId ? jobRoute : 'job', params: { id: res.job.id } });
   } catch (e) {
     showError(e);
   } finally {

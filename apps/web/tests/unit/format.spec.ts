@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { dayGroup, everyText, formatDay, formatTime, formatWhen } from '../../src/format';
+import {
+  agentName,
+  dayGroup,
+  dayWord,
+  everyText,
+  formatDay,
+  formatTime,
+  formatWhen,
+} from '../../src/format';
 
 /** An instant built from browser-local wall-clock parts, so the tests hold in any zone. */
 const local = (y: number, mo: number, d: number, h: number, mi = 0) =>
@@ -47,5 +55,17 @@ describe('format', () => {
     expect(formatWhen(local(2026, 11, 15, 19, 30), NOW)).toBe('today 7:30pm');
     expect(formatWhen(local(2026, 11, 16, 9, 0), NOW)).toBe('tomorrow 9:00am');
     expect(formatWhen(local(2026, 11, 23, 8, 0), NOW)).toBe('Mon Nov 23 8:00am');
+  });
+
+  it('dayWord gives today, tomorrow or the dated day', () => {
+    expect(dayWord(local(2026, 11, 15, 19, 30), NOW)).toBe('today');
+    expect(dayWord(local(2026, 11, 16, 9, 0), NOW)).toBe('tomorrow');
+    expect(dayWord(local(2026, 11, 23, 8, 0), NOW)).toBe('Mon Nov 23');
+  });
+
+  it('agentName gives the display names and passes others through', () => {
+    expect(agentName('claude')).toBe('Claude Code');
+    expect(agentName('codex')).toBe('Codex');
+    expect(agentName('other')).toBe('other');
   });
 });

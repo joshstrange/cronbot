@@ -21,6 +21,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'jobs/new', name: 'job-new', component: JobFormPage },
       { path: 'jobs/:id/edit', name: 'job-edit', component: JobFormPage },
       { path: 'calendar', name: 'calendar', component: () => import('../pages/CalendarPage.vue') },
+      // A sibling of `calendar`, not a child: the Calendar page has no pane for it, so the job
+      // opens as a page of its own and Back returns to the Calendar.
+      { path: 'calendar/jobs/:id', name: 'calendar-job', component: JobPage },
       {
         path: 'activity',
         name: 'activity',

@@ -8,6 +8,7 @@ describe('activeDestination', () => {
     ['activity', 'activity'],
     ['activity-job', 'activity'],
     ['calendar', 'calendar'],
+    ['calendar-job', 'calendar'],
     ['settings', 'settings'],
   ])('%s belongs to %s', (route, want) => {
     expect(activeDestination(route)).toBe(want);

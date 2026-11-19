@@ -216,6 +216,17 @@ describe('Upcoming page', () => {
   /** Every error a page sent to the session store: a toast, unless it is a 401. */
   let handled: MockInstance | undefined;
 
+  it("a pending job with no next run and an error says Can't schedule and why", async () => {
+    serve([
+      job('bad', { derived: { cwd_exists: true, cwd_trusted: true, error: 'bad zone' } }, null),
+    ]);
+    const { w } = await mountUpcoming({ until: '[data-job="bad"]' });
+    const r = row(w, 'bad');
+    expect(r.text()).toContain("Can't schedule");
+    expect(r.text()).toContain('bad zone');
+    expect(r.text()).not.toContain('Not scheduled');
+  });
+
   it('a repeating job shows its time, the repeat icon and its last outcome', async () => {
     serve(
       [
@@ -238,7 +249,7 @@ describe('Upcoming page', () => {
     // The last outcome is a dot with its word as the accessible label, not a chip.
     expect(rep.find('.status-dot').attributes('aria-label')).toBe('needed you');
     expect(rep.find('.status-chip').exists()).toBe(false);
-    expect(rep.text()).toContain('codex'); // not the default agent
+    expect(rep.text()).toContain('Codex'); // not the default agent, by its display name
 
     const tomorrow = w.find('[data-group="Tomorrow"]');
     const one = row(w, 'one');
@@ -366,6 +377,41 @@ describe('Upcoming page', () => {
     await w.find('input[data-test="job-filter"]').setValue('');
     await flushPromises();
     expect(w.findAll('[data-job]')).toHaveLength(4);
+    w.unmount();
+  });
+
+  it('the Not scheduled toggle is disabled while a filter is active', async () => {
+    serve([
+      job('a', { label: 'deploy', text: 'check the deploy' }),
+      job('d', { label: 'pizza night', status: 'done' }, null),
+    ]);
+    const { w } = await mountUpcoming();
+    const toggle = () => w.find('[data-test="not-scheduled-toggle"]');
+    expect(toggle().attributes('aria-disabled')).toBeUndefined();
+
+    await w.find('input[data-test="job-filter"]').setValue('pizza');
+    await flushPromises();
+    expect(toggle().attributes('aria-disabled')).toBe('true');
+    expect(toggle().attributes('disabled')).toBeDefined();
+    expect(toggle().attributes('aria-expanded')).toBe('true');
+    await toggle().trigger('click');
+    expect(toggle().attributes('aria-expanded')).toBe('true');
+
+    await w.find('input[data-test="job-filter"]').setValue('');
+    await flushPromises();
+    expect(toggle().attributes('aria-disabled')).toBeUndefined();
+    expect(toggle().attributes('aria-expanded')).toBe('false');
+    await toggle().trigger('click');
+    expect(toggle().attributes('aria-expanded')).toBe('true');
+    w.unmount();
+  });
+
+  it('the Upcoming group header and the agenda day header share one style class', async () => {
+    serve([job('a', { label: 'deploy' })]);
+    const { w } = await mountUpcoming();
+    for (const h of w.findAll('.day-group__header'))
+      expect(h.classes()).toContain('cb-group-header');
+    expect(w.findAll('.cb-group-header').length).toBeGreaterThan(0);
     w.unmount();
   });
 

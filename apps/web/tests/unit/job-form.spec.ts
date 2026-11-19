@@ -161,10 +161,10 @@ afterEach(() => {
 });
 
 describe('job form', () => {
-  it('the Tomorrow 9am chip sends preset tomorrow-9am and no at', async () => {
+  it('the Tomorrow at 9am chip sends preset tomorrow-9am and no at', async () => {
     const w = await mountForm('/jobs/new');
     await typeText(w, 'check the deploy');
-    await chip(w, 'Tomorrow 9am');
+    await chip(w, 'Tomorrow at 9am');
     await save(w);
     expect(mocked.createJob).toHaveBeenCalledTimes(1);
     const body = mocked.createJob.mock.calls[0]?.[0];
@@ -172,6 +172,12 @@ describe('job form', () => {
     expect(body).not.toHaveProperty('at');
     expect(body).not.toHaveProperty('every');
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/jobs/new1'));
+  });
+
+  it('names the agent Claude Code, not claude', async () => {
+    const w = await mountForm('/jobs/new');
+    expect(w.find('[data-field="agent"]').text()).toContain('Claude Code');
+    expect(w.find('[data-field="agent"]').text()).not.toContain('claude');
   });
 
   it('Every Monday sends preset next-monday-9am and every 1w', async () => {
@@ -280,6 +286,26 @@ describe('job form', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/jobs/abc123'));
   });
 
+  it('Save from a job opened in the Calendar returns to the Calendar job', async () => {
+    const w = await mountForm('/jobs/abc123/edit?from=calendar-job');
+    await typeText(w, 'check the deploy twice');
+    await save(w);
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
+    expect(router.currentRoute.value.path).toBe('/calendar/jobs/abc123');
+  });
+
+  it('Back from a job opened in the Calendar returns to the Calendar job', async () => {
+    const w = await mountForm('/jobs/abc123/edit?from=calendar-job');
+    await w.find('.page-header [aria-label="Back"]').trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
+  });
+
+  it('Back with no origin returns to the job', async () => {
+    const w = await mountForm('/jobs/abc123/edit');
+    await w.find('.page-header [aria-label="Back"]').trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+  });
+
   it('the tz note appears when the browser zone differs', async () => {
     const same = await mountForm('/jobs/new');
     expect(same.text()).not.toContain('Times are in');
@@ -296,7 +322,7 @@ describe('job form', () => {
     mocked.createJob.mockRejectedValue(new ApiError(400, 'bad_request', 'text is too long'));
     const w = await mountForm('/jobs/new');
     await typeText(w, 'check the deploy');
-    await chip(w, 'Tomorrow 9am');
+    await chip(w, 'Tomorrow at 9am');
     await vi.waitFor(() => expect(w.find('.q-spinner').exists()).toBe(true));
     await save(w);
     expect(mocked.createJob).toHaveBeenCalled();

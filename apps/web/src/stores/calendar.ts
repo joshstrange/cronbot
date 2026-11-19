@@ -33,6 +33,12 @@ export function gridRange(m: VisibleMonth): { from: string; to: string } {
   return { from: localDayKey(from), to: localDayKey(to) };
 }
 
+/** The month the browser's clock is in. */
+export function currentMonth(): VisibleMonth {
+  const t = new Date();
+  return { year: t.getFullYear(), month: t.getMonth() + 1 };
+}
+
 /** The range of the newest `load`, so an older response never lands. */
 let latest: string | null = null;
 
@@ -42,6 +48,9 @@ export const useCalendarStore = defineStore('calendar', {
     labels: {} as Record<string, string>,
     /** The range `data` covers: a different range clears it, a poll of the same one keeps it. */
     range: null as string | null,
+    /** The month and day on screen, kept so Back from a job returns to them. */
+    month: currentMonth(),
+    selected: localDayKey(new Date()) as string | null,
   }),
   getters: {
     byDay(): Map<string, Entry[]> {

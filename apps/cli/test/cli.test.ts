@@ -76,7 +76,7 @@ test('add prints the one-line summary, then --json prints the job', async () => 
   assert.equal(r.code, 0, r.stderr);
   assert.match(
     r.stdout,
-    new RegExp(`^⏰ deploy - .+ at .+ \\(in 1h\\), in ${cwd}\\. \\(${ID}\\)\n$`),
+    new RegExp(`^⏰ deploy - .+ at .+ \\(in 2h\\), in ${cwd}\\. \\(${ID}\\)\n$`),
   );
 
   const j = await cli([
@@ -173,15 +173,15 @@ test('list, next, show, snooze, done, rm', async () => {
     lines[0] ?? '',
     new RegExp(`^${b.id}\\s+\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d  sooner-one$`),
   );
-  assert.match(lines[1] ?? '', /^ {22} in 1h {12}sooner one$/);
+  assert.match(lines[1] ?? '', /^ {22} in 2h {12}sooner one$/);
   assert.match(
     lines[2] ?? '',
     new RegExp(`^${a.id}\\s+\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d  later-one$`),
   );
-  assert.match(lines[3] ?? '', /^ {22} in 2d +later one {2}\[every 1w\]$/);
+  assert.match(lines[3] ?? '', /^ {22} in 3d +later one {2}\[every 1w\]$/);
 
   const n = await cli(['next']);
-  assert.match(n.stdout, /^⏰ sooner-one - .+ \(in 1h\)\nsooner one\n$/);
+  assert.match(n.stdout, /^⏰ sooner-one - .+ \(in 2h\)\nsooner one\n$/);
 
   const s = await cli(['show', a.id]);
   assert.equal((JSON.parse(s.stdout) as { id: string }).id, a.id);

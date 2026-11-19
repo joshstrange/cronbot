@@ -196,7 +196,7 @@ function setWide(wide: boolean): void {
 }
 const initialWide = Screen.gt.sm;
 
-async function mountPage(wide: boolean) {
+async function mountPage(wide: boolean, pinia = createPinia()) {
   setWide(wide);
   const router = createRouter({ history: createMemoryHistory(), routes });
   await router.push('/calendar');
@@ -205,7 +205,6 @@ async function mountPage(wide: boolean) {
     render: () =>
       h(QLayout, null, () => h(QPageContainer, { 'data-scroll-root': '' }, () => h(CalendarPage))),
   });
-  const pinia = createPinia();
   // The session store sends a lapsed session to sign-in through the router.
   pinia.use(() => ({ router: markRaw(router) }));
   const w = mount(Host, {
@@ -318,6 +317,19 @@ describe('CalendarPage', () => {
     expect(w.find('[data-pane="day"]').text()).toContain('Today');
   });
 
+  it('keeps the month and day after leaving the page and coming back', async () => {
+    stubApi(response());
+    const pinia = createPinia();
+    const first = await mountPage(true, pinia);
+    await first.w.find('[aria-label="Next month"]').trigger('click');
+    await flushPromises();
+    await first.w.find('[data-day="2026-12-10"]').trigger('click');
+    first.w.unmount();
+    const { w } = await mountPage(true, pinia);
+    expect(monthTitle(w)).toBe('December 2026');
+    expect(w.find('[data-day="2026-12-10"]').attributes('aria-pressed')).toBe('true');
+  });
+
   it('stepping to another month shows loading, not the old month', async () => {
     const calendar = stubApi(
       response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }),
@@ -389,7 +401,7 @@ describe('CalendarPage', () => {
     await flushPromises();
     expect(side().find('.status-chip').text()).toBe('needed you');
     await side().find('.agenda-row').trigger('click');
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
   });
 
   it('Month on phones shows dots; tapping a day shows its entries below and scrolls to them', async () => {
@@ -483,8 +495,15 @@ describe('CalendarPage', () => {
     const { w, router } = await mountPage(false);
     expect(w.find('.agenda-row').text()).toContain('Water plants');
     await w.find('.agenda-row').trigger('click');
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
     expect(router.currentRoute.value.params.id).toBe('j1');
+    expect(router.currentRoute.value.path).toBe('/calendar/jobs/j1');
+  });
+
+  it('the agenda day heading and the Upcoming group header share one style class', async () => {
+    stubApi(response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }));
+    const { w } = await mountPage(false);
+    expect(w.find('[data-test="agenda-day-heading"]').classes()).toContain('cb-group-header');
   });
 
   it('a failed load says so in a banner with Retry', async () => {

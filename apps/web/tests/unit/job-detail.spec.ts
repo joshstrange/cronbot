@@ -206,7 +206,7 @@ describe('Job detail', () => {
     expect(w.find('.job-text').text()).toBe('check the deploy');
     const details = w.find('dl.job-details');
     expect(details.exists()).toBe(true);
-    expect(details.find('[data-meta="Agent"]').text()).toContain('codex');
+    expect(details.find('[data-meta="Agent"]').text()).toContain('Codex');
     expect(details.find('[data-meta="Permission mode"]').text()).toContain('read-only');
     expect(details.find('[data-meta="Folder"]').text()).toContain('/tmp/project');
     expect(details.find('[data-meta="Workspace"]').text()).toContain('Cronbot');
@@ -264,6 +264,33 @@ describe('Job detail', () => {
     expect(back.attributes('href')).toBe('/activity');
     await back.trigger('click');
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('activity'));
+    w.unmount();
+  });
+
+  it('opened from the Calendar, goes back to the Calendar', async () => {
+    setup();
+    const w = await mountJob({ path: '/calendar/jobs/j1' });
+    const back = w.find('.job-page .page-header [aria-label="Back"]');
+    expect(back.attributes('href')).toBe('/calendar');
+    await back.trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar'));
+    w.unmount();
+  });
+
+  it('opened from the Calendar on a wide screen, shows Back, not Close', async () => {
+    setup();
+    const w = await mountJob({ path: '/calendar/jobs/j1', wide: true });
+    expect(w.find('.job-page .page-header [aria-label="Back"]').attributes('href')).toBe(
+      '/calendar',
+    );
+    expect(w.find('.job-page .page-header [aria-label="Close"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('Edit from the Calendar carries the origin to the form', async () => {
+    setup();
+    const w = await mountJob({ path: '/calendar/jobs/j1' });
+    expect(w.find('.edit').attributes('href')).toBe('/jobs/j1/edit?from=calendar-job');
     w.unmount();
   });
 

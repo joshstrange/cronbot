@@ -7,6 +7,9 @@
     :aria-current="active ? 'true' : undefined"
   >
     <TimeCell v-if="next" :at="next" :now="now" :show-day="showDay" />
+    <div v-else-if="cantSchedule" class="job-row__state cb-caption" data-test="cant-schedule">
+      Can't schedule
+    </div>
     <div v-else class="job-row__state cb-caption">{{ STATE[job.status] }}</div>
 
     <div class="job-row__main">
@@ -21,7 +24,10 @@
           :aria-label="`Repeats ${everyText(job.every)}`"
           data-test="repeats"
         />
-        <span v-if="showAgent" class="job-row__agent">{{ job.agent }}</span>
+        <span v-if="showAgent" class="job-row__agent">{{ agentName(job.agent ?? '') }}</span>
+      </div>
+      <div v-if="cantSchedule" class="cb-caption job-row__text" data-test="schedule-error">
+        {{ job.derived.error }}
       </div>
       <div class="cb-caption job-row__text">{{ job.text }}</div>
     </div>
@@ -35,7 +41,7 @@
 import type { AgentName, Job, RunState } from '@cronbot/protocol';
 import { computed } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
-import { everyText } from '../format';
+import { agentName, everyText } from '../format';
 import StatusDot from './ui/StatusDot.vue';
 import TimeCell from './ui/TimeCell.vue';
 
@@ -48,7 +54,7 @@ const props = withDefaults(
     /** The last run was imported from claude-reminders: it reads as imported, never as needing you. */
     lastLegacy?: boolean;
     /** Whether the time column names the day; unset, only when it is not today. */
-    showDay?: boolean;
+    showDay?: boolean | undefined;
     /** The configured default agent; null until known. */
     defaultAgent: AgentName | null;
     to: RouteLocationRaw;
@@ -69,6 +75,11 @@ const STATE: Record<Job['status'], string> = {
 /** The next run, only for a job that will run on its own. */
 const next = computed(() =>
   props.job.status === 'pending' ? (props.job.derived.next_fire_instant ?? null) : null,
+);
+
+/** A pending job with no next run and an error from the server: it cannot be scheduled. */
+const cantSchedule = computed(
+  () => props.job.status === 'pending' && !next.value && !!props.job.derived.error,
 );
 
 const showAgent = computed(

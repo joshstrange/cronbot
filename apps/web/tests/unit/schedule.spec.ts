@@ -1,5 +1,6 @@
 import type { Job } from '@cronbot/protocol';
 import { describe, expect, it } from 'vitest';
+import { dayWord } from '../../src/format';
 import { scheduleSentence } from '../../src/schedule';
 
 /** Sun Nov 15 2026, 10:00 in the browser's zone. */
@@ -102,5 +103,13 @@ describe('scheduleSentence', () => {
     expect(scheduleSentence(j, NOW)).toBe(
       "Can't work out when it runs next: unknown time zone Mars/Base.",
     );
+  });
+
+  it('uses the same day words as format.ts', () => {
+    const when = (days: number) => at(days, 19, 30);
+    for (const days of [0, 1, 8]) {
+      const sentence = scheduleSentence(job({}, when(days)), NOW);
+      expect(sentence).toContain(`${dayWord(when(days), NOW)} at 7:30pm`);
+    }
   });
 });

@@ -37,11 +37,22 @@ function dayOffset(iso: string, nowIso: string): number {
   return Math.round((day(new Date(iso)) - day(new Date(nowIso))) / 86_400_000);
 }
 
+/** "today", "tomorrow" or "Mon Nov 23": the day of `iso` as seen from the day of `nowIso`. */
+export function dayWord(iso: string, nowIso: string): string {
+  const offset = dayOffset(iso, nowIso);
+  return offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : formatDay(iso);
+}
+
 /** "today 7:30pm", "tomorrow 9:00am" or "Mon Nov 23 8:00am". */
 export function formatWhen(iso: string, nowIso: string): string {
-  const offset = dayOffset(iso, nowIso);
-  const day = offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : formatDay(iso);
-  return `${day} ${formatTime(iso)}`;
+  return `${dayWord(iso, nowIso)} ${formatTime(iso)}`;
+}
+
+/** An agent's display name: "Claude Code" or "Codex"; any other name as it is. */
+export function agentName(agent: string): string {
+  if (agent === 'claude') return 'Claude Code';
+  if (agent === 'codex') return 'Codex';
+  return agent;
 }
 
 export type DayGroup = 'Today' | 'Tomorrow' | 'This week' | 'Later';
