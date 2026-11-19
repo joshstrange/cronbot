@@ -267,6 +267,16 @@ describe('Job detail', () => {
     w.unmount();
   });
 
+  it('opened from the Calendar, goes back to the Calendar', async () => {
+    setup();
+    const w = await mountJob({ path: '/calendar/jobs/j1' });
+    const back = w.find('.job-page .page-header [aria-label="Back"]');
+    expect(back.attributes('href')).toBe('/calendar');
+    await back.trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar'));
+    w.unmount();
+  });
+
   it('Delete is marked as dangerous', async () => {
     setup();
     const w = await mountJob();

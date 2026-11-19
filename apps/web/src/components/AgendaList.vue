@@ -3,7 +3,7 @@
     <section v-for="day in days" :key="day.key" class="agenda-day">
       <h2
         :id="`agenda-day-${day.key}`"
-        class="agenda-day__heading cb-section"
+        class="agenda-day__heading cb-section cb-group-header"
         :data-day="day.key"
         data-test="agenda-day-heading"
       >
@@ -12,7 +12,7 @@
       <ul v-if="day.entries.length" class="agenda-day__rows">
         <li v-for="(e, i) in day.entries" :key="`${e.job_id}-${e.at}-${i}`">
           <router-link
-            :to="{ name: 'job', params: { id: e.job_id } }"
+            :to="{ name: 'calendar-job', params: { id: e.job_id } }"
             class="agenda-row"
             data-test="agenda-row"
           >
@@ -70,13 +70,8 @@ const days = computed(() => {
 
 <style scoped>
 .agenda-day__heading {
-  position: sticky;
   /* Below whatever the page keeps stuck above the list. */
-  top: var(--cal-sticky-top, 0px);
-  z-index: 1;
-  margin: 0;
-  padding: 14px var(--cb-gutter) 6px;
-  background: var(--cb-surface);
+  --cb-group-header-top: var(--cal-sticky-top, 0px);
   scroll-margin-top: var(--cal-sticky-top, 0px);
 }
 .agenda-day__rows {

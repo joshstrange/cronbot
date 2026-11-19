@@ -16,6 +16,7 @@ const OWNER: Record<string, Destination> = {
   activity: 'activity',
   'activity-job': 'activity',
   calendar: 'calendar',
+  'calendar-job': 'calendar',
   settings: 'settings',
 };
 

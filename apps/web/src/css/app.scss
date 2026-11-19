@@ -149,6 +149,22 @@ kbd {
   font-weight: 600;
 }
 
+/* One header for a group of rows (an Upcoming day, an agenda day). Sticky inside the list's scroll
+   container, just under the sticky page header; a list that sits lower sets the offset. */
+.cb-group-header {
+  position: sticky;
+  top: var(
+    --cb-group-header-top,
+    calc(var(--cb-page-header-h) + max(0px, env(safe-area-inset-top) - 10px))
+  );
+  z-index: 2;
+  margin: 0;
+  padding: 8px var(--cb-gutter);
+  border-bottom: 1px solid var(--cb-line);
+  background: var(--cb-surface);
+  color: var(--cb-muted);
+}
+
 .cb-time {
   font-size: 17px;
   line-height: 22px;
