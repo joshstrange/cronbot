@@ -286,6 +286,26 @@ describe('job form', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/jobs/abc123'));
   });
 
+  it('Save from a job opened in the Calendar returns to the Calendar job', async () => {
+    const w = await mountForm('/jobs/abc123/edit?from=calendar-job');
+    await typeText(w, 'check the deploy twice');
+    await save(w);
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
+    expect(router.currentRoute.value.path).toBe('/calendar/jobs/abc123');
+  });
+
+  it('Back from a job opened in the Calendar returns to the Calendar job', async () => {
+    const w = await mountForm('/jobs/abc123/edit?from=calendar-job');
+    await w.find('.page-header [aria-label="Back"]').trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
+  });
+
+  it('Back with no origin returns to the job', async () => {
+    const w = await mountForm('/jobs/abc123/edit');
+    await w.find('.page-header [aria-label="Back"]').trigger('click');
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+  });
+
   it('the tz note appears when the browser zone differs', async () => {
     const same = await mountForm('/jobs/new');
     expect(same.text()).not.toContain('Times are in');

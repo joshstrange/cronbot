@@ -138,6 +138,15 @@ describe('daemonTicking', () => {
     expect(daemonTicking(daemon(null, null), at)).toEqual({ ticking: false, lastTick: null });
   });
 
+  it('drops a timestamp that does not parse', () => {
+    const d = daemonTicking(daemon('2026-11-15T11:59:00Z', 'garbage'), at);
+    expect(d).toEqual({ ticking: true, lastTick: '2026-11-15T11:59:00.000Z' });
+    expect(daemonTicking(daemon('nope', 'garbage'), at)).toEqual({
+      ticking: false,
+      lastTick: null,
+    });
+  });
+
   it('a tick started after the last finish is the last tick', () => {
     const d = daemonTicking(daemon('2026-11-15T11:59:30Z', '2026-11-15T11:59:00Z'), at);
     expect(d.lastTick).toBe('2026-11-15T11:59:30.000Z');

@@ -196,7 +196,7 @@ function setWide(wide: boolean): void {
 }
 const initialWide = Screen.gt.sm;
 
-async function mountPage(wide: boolean) {
+async function mountPage(wide: boolean, pinia = createPinia()) {
   setWide(wide);
   const router = createRouter({ history: createMemoryHistory(), routes });
   await router.push('/calendar');
@@ -205,7 +205,6 @@ async function mountPage(wide: boolean) {
     render: () =>
       h(QLayout, null, () => h(QPageContainer, { 'data-scroll-root': '' }, () => h(CalendarPage))),
   });
-  const pinia = createPinia();
   // The session store sends a lapsed session to sign-in through the router.
   pinia.use(() => ({ router: markRaw(router) }));
   const w = mount(Host, {
@@ -316,6 +315,19 @@ describe('CalendarPage', () => {
     // Today is selected again: its day list sits beside the grid.
     expect(w.find('[data-day="2026-11-15"]').attributes('aria-pressed')).toBe('true');
     expect(w.find('[data-pane="day"]').text()).toContain('Today');
+  });
+
+  it('keeps the month and day after leaving the page and coming back', async () => {
+    stubApi(response());
+    const pinia = createPinia();
+    const first = await mountPage(true, pinia);
+    await first.w.find('[aria-label="Next month"]').trigger('click');
+    await flushPromises();
+    await first.w.find('[data-day="2026-12-10"]').trigger('click');
+    first.w.unmount();
+    const { w } = await mountPage(true, pinia);
+    expect(monthTitle(w)).toBe('December 2026');
+    expect(w.find('[data-day="2026-12-10"]').attributes('aria-pressed')).toBe('true');
   });
 
   it('stepping to another month shows loading, not the old month', async () => {

@@ -371,8 +371,11 @@ const optionsStore = useOptionsStore();
 
 const editId = route.name === 'job-edit' ? String(route.params.id) : null;
 /** Leaving an edit goes back to the job; leaving a new job goes back to Upcoming. */
+const jobRoute = ['calendar-job', 'activity-job'].includes(String(route.query.from))
+  ? String(route.query.from)
+  : 'job';
 const backTo: RouteLocationRaw = editId
-  ? { name: 'job', params: { id: editId } }
+  ? { name: jobRoute, params: { id: editId } }
   : { name: 'upcoming' };
 const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -757,7 +760,7 @@ async function save(): Promise<void> {
     for (const w of res.warnings) {
       Notify.create({ type: w.code === 'cwd_untrusted' ? 'warning' : 'info', message: w.message });
     }
-    await router.push({ name: 'job', params: { id: res.job.id } });
+    await router.push({ name: editId ? jobRoute : 'job', params: { id: res.job.id } });
   } catch (e) {
     showError(e);
   } finally {

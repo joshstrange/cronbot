@@ -70,7 +70,8 @@ Upcoming, Activity, Calendar and Settings, and at its foot the daemon status:
 "Ticking" or "Not ticking" with when it last ticked. It reads "Not ticking" when
 the last tick, start or finish, is more than three minutes old. On a phone the
 same four destinations sit in a bottom bar. Lists and their detail share the
-screen on wide displays, each scrolling on its own; on a phone one is shown at a
+screen on wide displays (a job opened from the Calendar is a full page, not
+master-detail), each scrolling on its own; on a phone one is shown at a
 time and the list keeps its place when you come back to it.
 
 - **Upcoming** (`/ui/`) lists jobs by next run: Today, Tomorrow, This week,
@@ -79,7 +80,8 @@ time and the list keeps its place when you come back to it.
   of the job text, a repeat icon for repeating jobs, and the last outcome as a
   small dot. A pending job the server cannot schedule shows "Can't schedule" and
   the reason in place of a time. A "Filter jobs" field under the header narrows
-  the list as you type. When runs are waiting on you, a banner above the list says
+  the list as you type; while a filter is set, the "Not scheduled" group stays
+  open and its toggle is disabled. When runs are waiting on you, a banner above the list says
   how many and links to Activity. "Add job" is in the header.
 - **Job detail** shows the job text, one sentence about the schedule ("Runs
   every day at 7:30pm. Next run today at 7:30pm."), the actions below, the
@@ -99,7 +101,7 @@ time and the list keeps its place when you come back to it.
   each day's entries as text, with "+N more", and selecting a day lists its
   entries beside the grid (below it on a phone). The agenda groups entries by
   day and opens at today. Past entries are coloured by run outcome, future ones
-  by kind (repeat, once, retry). Tapping an entry opens the job.
+  by kind (repeat, once, retry). Tapping an entry opens the job at `/ui/calendar/jobs/<id>`, and Back returns to the Calendar.
 - **Activity** has **Waiting on you** pinned at the top, then **Running now**
   when something is running, then a history of runs, newest first, with filters
   by outcome and job. The Activity item in the navigation shows how many runs

@@ -73,7 +73,8 @@ const STOP_GRACE_MS = 5_000;
  * here, the report mailbox drained every 2 s, and the HTTP API and web UI on
  * every `serve.hosts` address. A watchdog verdict that fails, or a worker
  * that errors or exits, ends the process with 1 so the service manager
- * restarts it.
+ * restarts it. Only one daemon runs per state dir: it takes `daemon.lock`
+ * first, and a second daemon logs that one is running and exits 1.
  *
  * Scheduling never depends on HTTP: the worker starts before the servers bind,
  * and a bind that fails (the port taken, a host that does not resolve) is
@@ -156,9 +157,12 @@ export async function runDaemon(o: DaemonOptions): Promise<{ stop(): Promise<voi
       clearTimeout(retry);
       for (const s of SIGNALS) process.off(s, onSignal);
       started.drain?.stop();
-      await stopWorker();
-      await listening?.close();
-      release();
+      try {
+        await stopWorker();
+        await listening?.close();
+      } finally {
+        release();
+      }
     })());
   /** No new ticks; a tick in flight gets TICK_STOP_GRACE_MS to finish. */
   async function stopWorker(): Promise<void> {

@@ -1,7 +1,9 @@
 <template>
-  <!-- Rendered inside Upcoming or Activity (master-detail), so a plain block, not a q-page. -->
+  <!-- Beside the list in Upcoming and Activity (master-detail), a full page under Calendar; either way a plain block, not a q-page. -->
   <div ref="root" class="job-page">
-    <PageHeader :title="job ? job.label : `Job ${id}`" :back="{ name: parent.route }" in-pane />
+    <PageHeader :title="job ? job.label : `Job ${id}`" :back="{ name: parent.route }"
+      :in-pane="route.name !== 'calendar-job'"
+    />
 
     <ErrorBanner
       v-if="loadError"
@@ -59,7 +61,8 @@
             :disable="busy || job.status !== 'pending'"
             @click="snoozing = true"
           />
-          <q-btn outline label="Edit" class="edit" :to="{ name: 'job-edit', params: { id } }" />
+          <q-btn outline label="Edit" class="edit" :to="{ name: 'job-edit', params: { id }, query: { from: String(route.name) } }"
+          />
           <q-btn outline icon="more_horiz" aria-label="More actions" class="more">
             <q-menu anchor="bottom right" self="top right">
               <q-list class="job-menu">

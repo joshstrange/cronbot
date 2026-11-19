@@ -277,6 +277,23 @@ describe('Job detail', () => {
     w.unmount();
   });
 
+  it('opened from the Calendar on a wide screen, shows Back, not Close', async () => {
+    setup();
+    const w = await mountJob({ path: '/calendar/jobs/j1', wide: true });
+    expect(w.find('.job-page .page-header [aria-label="Back"]').attributes('href')).toBe(
+      '/calendar',
+    );
+    expect(w.find('.job-page .page-header [aria-label="Close"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('Edit from the Calendar carries the origin to the form', async () => {
+    setup();
+    const w = await mountJob({ path: '/calendar/jobs/j1' });
+    expect(w.find('.edit').attributes('href')).toBe('/jobs/j1/edit?from=calendar-job');
+    w.unmount();
+  });
+
   it('Delete is marked as dangerous', async () => {
     setup();
     const w = await mountJob();

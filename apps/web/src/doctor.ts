@@ -38,7 +38,8 @@ export function daemonTicking(
 ): { ticking: boolean; lastTick: string | null } {
   const times = [daemon?.tick_started_at, daemon?.tick_finished_at]
     .filter((t): t is string => !!t)
-    .map((t) => Date.parse(t));
+    .map((t) => Date.parse(t))
+    .filter(Number.isFinite);
   if (!times.length) return { ticking: false, lastTick: null };
   const last = Math.max(...times);
   return { ticking: checkedAt - last <= STALE_MS, lastTick: new Date(last).toISOString() };

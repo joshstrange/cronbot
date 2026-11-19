@@ -421,7 +421,7 @@ test('the lock is released on stop', async () => {
   await b.stop();
 });
 
-test('a lock left by a dead holder does not block', async () => {
+test('a released lock does not block a new daemon', async () => {
   const release = tryLock(paths().daemonLock);
   assert.ok(release);
   release();
