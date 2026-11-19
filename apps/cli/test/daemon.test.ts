@@ -379,6 +379,74 @@ test('a port already taken does not stop the ticks; the server binds once it is 
 
 // --- webDir ----------------------------------------------------------------
 
+test('a second daemon exits 1 with "already running" and leaves daemon_state alone', async () => {
+  const first = harness();
+  const daemon = await runDaemon(first.options);
+  try {
+    const before = getDaemonState(ctx.db).daemon_started_at;
+    await sleep(1100);
+    const second = harness();
+    let spawned = 0;
+    const exits: number[] = [];
+    await assert.rejects(
+      runDaemon({
+        ...second.options,
+        spawnWorker: () => {
+          spawned += 1;
+          return second.worker;
+        },
+        exit: ((code: number) => {
+          exits.push(code);
+          throw new Error('exit');
+        }) as (code: number) => never,
+      }),
+      /exit/,
+    );
+    assert.deepEqual(exits, [1]);
+    assert.ok(
+      second.logs.some((l) => l.includes('another cronbot daemon is already running')),
+      second.logs.join('\n'),
+    );
+    assert.equal(getDaemonState(ctx.db).daemon_started_at, before);
+    assert.equal(spawned, 0);
+  } finally {
+    await daemon.stop();
+  }
+});
+
+test('the lock is released on stop', async () => {
+  const a = await runDaemon(harness().options);
+  await a.stop();
+  const b = await runDaemon(harness().options);
+  await b.stop();
+});
+
+test('a lock left by a dead holder does not block', async () => {
+  const release = tryLock(paths().daemonLock);
+  assert.ok(release);
+  release();
+  const d = await runDaemon(harness().options);
+  await d.stop();
+});
+
+test('signal handlers are installed before the worker starts', async () => {
+  const h = harness();
+  const before = process.listenerCount('SIGTERM');
+  let during = -1;
+  const d = await runDaemon({
+    ...h.options,
+    spawnWorker: () => {
+      during = process.listenerCount('SIGTERM');
+      return h.worker;
+    },
+  });
+  try {
+    assert.ok(during > before, `SIGTERM listeners ${String(before)} -> ${String(during)}`);
+  } finally {
+    await d.stop();
+  }
+});
+
 test('webDir prefers CRONBOT_WEB_DIR', () => {
   const dir = mkdtempSync(join(testRoot, 'web-'));
   writeFileSync(join(dir, 'index.html'), '<!doctype html>');

@@ -35,6 +35,8 @@ export function linuxPlatform(deps: PlatformDeps): Platform {
               ...envLines(o.env),
               'Restart=always',
               'RestartSec=10',
+              'KillMode=mixed',
+              'TimeoutStopSec=30',
               '',
               '[Install]',
               'WantedBy=default.target',

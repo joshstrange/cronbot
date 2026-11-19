@@ -81,6 +81,8 @@ export function darwinPlatform(deps: PlatformDeps): Platform {
               '    <true/>',
               '    <key>ThrottleInterval</key>',
               '    <integer>10</integer>',
+              '    <key>ExitTimeOut</key>',
+              '    <integer>30</integer>',
             ],
           }),
         },
