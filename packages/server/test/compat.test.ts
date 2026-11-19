@@ -153,6 +153,15 @@ test('reminders behave like their /v1/jobs equivalents', async () => {
   assert.equal(AcceptedResponseSchema.parse(fired.body).id, b.id);
   assert.match(h.spawned[0] ?? '', /fire/);
 
+  // A done reminder is refused, and the refusal says how to run it anyway.
+  h.ctx.db.raw.prepare("UPDATE jobs SET status = 'done' WHERE id = ?").run(b.id);
+  const refused = await call(h, 'POST', `/v1/reminders/${b.id}/fire`, {});
+  assert.equal(refused.status, 409);
+  assert.match(
+    String(refused.body.error.message),
+    /To run it anyway without changing its status, send consume: false\.$/,
+  );
+
   const removed = await call(h, 'DELETE', `/v1/reminders/${b.id}`);
   assert.equal(RemovedResponseSchema.parse(removed.body).removed, b.id);
   assert.equal((await call(h, 'GET', `/v1/reminders/${b.id}`)).status, 404);
