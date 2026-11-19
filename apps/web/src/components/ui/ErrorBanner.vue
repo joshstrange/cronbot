@@ -22,7 +22,7 @@ defineProps<{
   /** One sentence saying what failed, e.g. "Couldn't load your jobs." */
   message: string;
   /** Why, when known: the error's own message. */
-  detail?: string | null;
+  detail?: string | null | undefined;
 }>();
 const emit = defineEmits<{ retry: [] }>();
 </script>
