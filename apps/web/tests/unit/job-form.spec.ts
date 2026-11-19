@@ -161,10 +161,10 @@ afterEach(() => {
 });
 
 describe('job form', () => {
-  it('the Tomorrow 9am chip sends preset tomorrow-9am and no at', async () => {
+  it('the Tomorrow at 9am chip sends preset tomorrow-9am and no at', async () => {
     const w = await mountForm('/jobs/new');
     await typeText(w, 'check the deploy');
-    await chip(w, 'Tomorrow 9am');
+    await chip(w, 'Tomorrow at 9am');
     await save(w);
     expect(mocked.createJob).toHaveBeenCalledTimes(1);
     const body = mocked.createJob.mock.calls[0]?.[0];
@@ -172,6 +172,12 @@ describe('job form', () => {
     expect(body).not.toHaveProperty('at');
     expect(body).not.toHaveProperty('every');
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/jobs/new1'));
+  });
+
+  it('names the agent Claude Code, not claude', async () => {
+    const w = await mountForm('/jobs/new');
+    expect(w.find('[data-field="agent"]').text()).toContain('Claude Code');
+    expect(w.find('[data-field="agent"]').text()).not.toContain('claude');
   });
 
   it('Every Monday sends preset next-monday-9am and every 1w', async () => {
@@ -296,7 +302,7 @@ describe('job form', () => {
     mocked.createJob.mockRejectedValue(new ApiError(400, 'bad_request', 'text is too long'));
     const w = await mountForm('/jobs/new');
     await typeText(w, 'check the deploy');
-    await chip(w, 'Tomorrow 9am');
+    await chip(w, 'Tomorrow at 9am');
     await vi.waitFor(() => expect(w.find('.q-spinner').exists()).toBe(true));
     await save(w);
     expect(mocked.createJob).toHaveBeenCalled();

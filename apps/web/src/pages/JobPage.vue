@@ -183,7 +183,7 @@ import PageHeader from '../components/ui/PageHeader.vue';
 import RunRow from '../components/ui/RunRow.vue';
 import { useConfirm } from '../composables/useConfirm';
 import { usePolling } from '../composables/usePolling';
-import { formatWhen } from '../format';
+import { agentName, formatWhen } from '../format';
 import { notify, notifyWarnings } from '../notify';
 import { scheduleSentence } from '../schedule';
 import { REFRESH_JOBS, useJobsStore } from '../stores/jobs';
@@ -367,7 +367,9 @@ const details = computed(() => {
   const rows: { label: string; value: string; warn?: string }[] = [
     {
       label: 'Agent',
-      value: agent ? `${agent}${j.agent === null ? ' (default)' : ''}` : 'The default agent',
+      value: agent
+        ? `${agentName(agent)}${j.agent === null ? ' (default)' : ''}`
+        : 'The default agent',
     },
     {
       label: 'Permission mode',

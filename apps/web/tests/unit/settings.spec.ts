@@ -16,6 +16,8 @@ const api = {
 };
 vi.mock('../../src/api', () => ({ api: new Proxy({}, { get: (_t, k) => (api as never)[k] }) }));
 
+import { daemonTicking, STALE_MS } from '../../src/doctor';
+import { formatWhen } from '../../src/format';
 import SettingsPage from '../../src/pages/SettingsPage.vue';
 
 const sessions: UiSession[] = [
@@ -111,6 +113,37 @@ beforeEach(() => {
   api.revokeSession.mockResolvedValue(1);
 });
 
+describe('daemonTicking', () => {
+  const daemon = (started: string | null, finished: string | null): DoctorResponse['daemon'] => ({
+    ...doctor.daemon,
+    tick_started_at: started,
+    tick_finished_at: finished,
+  });
+  const at = Date.parse('2026-11-15T12:00:00Z');
+
+  it('a recent finished tick is ticking', () => {
+    const d = daemonTicking(daemon('2026-11-15T11:59:00Z', '2026-11-15T11:59:01Z'), at);
+    expect(d).toEqual({ ticking: true, lastTick: '2026-11-15T11:59:01.000Z' });
+  });
+
+  it('a heartbeat older than the stale threshold is not ticking', () => {
+    const old = new Date(at - STALE_MS - 1000).toISOString();
+    expect(daemonTicking(daemon(old, old), at).ticking).toBe(false);
+    const edge = new Date(at - STALE_MS).toISOString();
+    expect(daemonTicking(daemon(edge, edge), at).ticking).toBe(true);
+  });
+
+  it('no daemon, or one that never ticked, is not ticking and has no last tick', () => {
+    expect(daemonTicking(null, at)).toEqual({ ticking: false, lastTick: null });
+    expect(daemonTicking(daemon(null, null), at)).toEqual({ ticking: false, lastTick: null });
+  });
+
+  it('a tick started after the last finish is the last tick', () => {
+    const d = daemonTicking(daemon('2026-11-15T11:59:30Z', '2026-11-15T11:59:00Z'), at);
+    expect(d.lastTick).toBe('2026-11-15T11:59:30.000Z');
+  });
+});
+
 describe('Settings', () => {
   it('devices mark the current session', async () => {
     const { w } = await mountPage();
@@ -139,7 +172,8 @@ describe('Settings', () => {
     expect(config.attributes('open')).toBeUndefined();
     await config.find('summary').trigger('click');
     (config.element as HTMLDetailsElement).open = true;
-    expect(config.text()).toContain('Host timezone');
+    expect(config.text()).toContain('Time zone');
+    expect(config.text()).not.toContain('Host timezone');
   });
 
   it('each doctor check has a labelled icon and its message', async () => {
@@ -267,6 +301,26 @@ describe('Settings', () => {
     expect(handled?.mock.calls).toHaveLength(1);
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/signed-out'));
     expect(w.find('[data-test="devices-error"]').exists()).toBe(false);
+  });
+
+  it('names agents by their display names', async () => {
+    const { w } = await mountPage();
+    expect(w.find('[data-test="agent-claude"]').text()).toContain('Claude Code');
+    expect(w.find('[data-test="agent-codex"]').text()).toContain('Codex');
+    expect(w.find('[data-test="agent-claude"] .cb-row-title').text()).toBe('Claude Code');
+  });
+
+  it('shows the same last tick wording as the shell, from the later of start and finish', async () => {
+    const started = new Date(Date.now() - 30_000).toISOString();
+    const finished = new Date(Date.now() - 60_000).toISOString();
+    api.doctor.mockResolvedValue({
+      ...doctor,
+      daemon: { ...doctor.daemon, tick_started_at: started, tick_finished_at: finished },
+    });
+    const { w } = await mountPage();
+    const text = w.find('[data-test="daemon"]').text();
+    expect(text).toContain('Ticking');
+    expect(text).toContain(`Last tick ${formatWhen(started, new Date().toISOString())}`);
   });
 
   it('doctor FAIL rows show the FAIL icon', async () => {

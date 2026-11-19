@@ -29,7 +29,7 @@ interface Chip {
 
 const CHIPS: readonly Chip[] = [
   { label: 'In 1 hour', preset: 'in-1h' },
-  { label: 'Tomorrow 9am', preset: 'tomorrow-9am' },
+  { label: 'Tomorrow at 9am', preset: 'tomorrow-9am' },
   { label: 'In 1 week', preset: 'in-1w' },
   { label: 'Every day', preset: 'next-9am', every: '1d' },
   { label: 'Every Monday', preset: 'next-monday-9am', every: '1w' },

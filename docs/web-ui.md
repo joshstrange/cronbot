@@ -67,27 +67,28 @@ plain `http://` address instead.
 
 On a wide screen (1024 px and up) a left rail holds the four destinations,
 Upcoming, Activity, Calendar and Settings, and at its foot the daemon status:
-"Ticking" with the time of the last tick, or "Not ticking" when the heartbeat
-is more than three minutes old. On a phone the same four destinations sit in a
-bottom bar. Lists and their detail share the screen on wide displays, each
-scrolling on its own; on a phone one is shown at a time and the list keeps its
-place when you come back to it.
+"Ticking" or "Not ticking" with when it last ticked. It reads "Not ticking" when
+the last tick, start or finish, is more than three minutes old. On a phone the
+same four destinations sit in a bottom bar. Lists and their detail share the
+screen on wide displays, each scrolling on its own; on a phone one is shown at a
+time and the list keeps its place when you come back to it.
 
 - **Upcoming** (`/ui/`) lists jobs by next run: Today, Tomorrow, This week,
   Later. Done, failed and awaiting-approval jobs sit in a collapsed "Not
   scheduled" group. Each row shows the time of the next run, the label, one line
   of the job text, a repeat icon for repeating jobs, and the last outcome as a
-  small dot with its word. A "Filter jobs" field under the header narrows the
-  list as you type. When runs are waiting on you, a banner above the list says
+  small dot. A pending job the server cannot schedule shows "Can't schedule" and
+  the reason in place of a time. A "Filter jobs" field under the header narrows
+  the list as you type. When runs are waiting on you, a banner above the list says
   how many and links to Activity. "Add job" is in the header.
 - **Job detail** shows the job text, one sentence about the schedule ("Runs
-  every day at 7:30 pm. Next run today at 7:30 pm."), the actions below, the
+  every day at 7:30pm. Next run today at 7:30pm."), the actions below, the
   agent, folder and workspace, and the history: a strip of the last 30
   outcomes, the runs that needed you, and the latest quiet runs. Tap a run to
   expand it.
 - **Add / Edit** is one form in sections: What, When, Where, and a collapsed
   Advanced. The first run is a date and time in the job's own time zone, or one
-  of the chips: In 1 hour, Tomorrow 9am, In 1 week, Every day, Every Monday. A
+  of the chips: In 1 hour, Tomorrow at 9am, In 1 week, Every day, Every Monday. A
   chip sends the preset's name to the server, which resolves it in the job's
   time zone; the browser never works out a due time. A live preview shows the
   next three runs. The folder is chosen from the agent's trusted folders, and
@@ -136,7 +137,7 @@ Times shown are in the browser's zone, and are the instants the server sent.
 - **Run quietly** (in the menu) starts a hidden test run that is never promoted
   and never changes the job.
 - **Snooze** moves **one run**, not the series. Presets are 1 hour, 3 hours,
-  tomorrow 9am and 1 week, or a custom time. A repeating job runs once at the new
+  tomorrow at 9am and 1 week, or a custom time. A repeating job runs once at the new
   time and then carries on at its usual times; if the new time is after later
   runs of the series, the UI warns how many will go first. To change a series
   for good, use Edit. (`cronbot snooze` on the command line moves the whole

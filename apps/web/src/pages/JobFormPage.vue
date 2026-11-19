@@ -306,6 +306,7 @@ import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import SegmentedControl from '../components/ui/SegmentedControl.vue';
 import { api } from '../api';
+import { agentName } from '../format';
 import { useOptionsStore } from '../stores/options';
 import { useSessionStore } from '../stores/session';
 
@@ -360,7 +361,6 @@ const UNIT_OPTIONS: Array<{ label: string; value: Unit }> = [
 const EVERY_RE = /^(\d+)(mo|m|h|d|w|y)$/;
 const DEBOUNCE_MS = 400;
 const AGENTS: readonly AgentName[] = ['claude', 'codex'];
-const AGENT_TITLES: Record<AgentName, string> = { claude: 'Claude Code', codex: 'Codex' };
 /** Fields inside the collapsed Advanced section: an error in one opens it. */
 const ADVANCED: readonly Field[] = ['permission_mode'];
 
@@ -532,7 +532,7 @@ const folderOptions = computed(() => {
 
 const agentOptions = computed(() =>
   AGENTS.map((a) => ({
-    label: a === opts.value?.defaults.agent ? `${AGENT_TITLES[a]} (default)` : AGENT_TITLES[a],
+    label: a === opts.value?.defaults.agent ? `${agentName(a)} (default)` : agentName(a),
     value: a,
   })),
 );

@@ -7,6 +7,7 @@ import { markRaw } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import App from '../../src/App.vue';
 import routes from '../../src/router/routes';
+import { formatWhen } from '../../src/format';
 
 // The shell's own requests answer from `handlers`; every other request (the pages') stays pending.
 const handlers = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>);
@@ -190,6 +191,20 @@ describe('MainLayout', () => {
       expect(w.find('[data-test="daemon-status"]').text()).toContain('Ticking'),
     );
     expect(w.find('[data-test="daemon-status"]').text()).not.toContain('Not ticking');
+    w.unmount();
+  });
+
+  it('shows the last tick as the same text the Settings screen shows', async () => {
+    const started = new Date(Date.now() - 30_000).toISOString();
+    const finished = new Date(Date.now() - 60_000).toISOString();
+    handlers.doctor = () => Promise.resolve(doctorAt(finished, started));
+    const w = await mountAt(1280, '/calendar');
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="daemon-status"]').text()).toContain('Ticking'),
+    );
+    expect(w.find('[data-test="daemon-status"]').text()).toContain(
+      `Last tick ${formatWhen(started, new Date().toISOString())}`,
+    );
     w.unmount();
   });
 

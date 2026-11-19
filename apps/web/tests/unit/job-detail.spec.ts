@@ -206,7 +206,7 @@ describe('Job detail', () => {
     expect(w.find('.job-text').text()).toBe('check the deploy');
     const details = w.find('dl.job-details');
     expect(details.exists()).toBe(true);
-    expect(details.find('[data-meta="Agent"]').text()).toContain('codex');
+    expect(details.find('[data-meta="Agent"]').text()).toContain('Codex');
     expect(details.find('[data-meta="Permission mode"]').text()).toContain('read-only');
     expect(details.find('[data-meta="Folder"]').text()).toContain('/tmp/project');
     expect(details.find('[data-meta="Workspace"]').text()).toContain('Cronbot');

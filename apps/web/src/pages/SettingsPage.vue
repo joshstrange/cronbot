@@ -36,14 +36,7 @@
             />
             <div>
               <div class="cb-row-title">{{ ticking ? 'Ticking' : 'Not ticking' }}</div>
-              <div class="cb-caption">
-                Last tick:
-                {{
-                  doctor.daemon.tick_started_at
-                    ? formatWhen(doctor.daemon.tick_started_at, nowIso)
-                    : 'never'
-                }}
-              </div>
+              <div class="cb-caption">{{ lastTickLabel }}</div>
             </div>
           </div>
           <div v-if="doctor.daemon.http_error" class="settings__error" data-test="http-error">
@@ -141,7 +134,7 @@
             class="settings__agent"
             :data-test="`agent-${agent}`"
           >
-            <div class="cb-row-title">{{ agent }}</div>
+            <div class="cb-row-title">{{ agentName(agent) }}</div>
             <div class="cb-caption">
               Permission modes, strictest first: {{ options.permission_modes[agent].join(', ') }}.
               Default: {{ options.default_permission_mode[agent] }}.
@@ -167,12 +160,12 @@
             <dt>Default workspace</dt>
             <dd>{{ options.defaults.workspace }}</dd>
             <dt>Default agent</dt>
-            <dd>{{ options.defaults.agent }}</dd>
+            <dd>{{ agentName(options.defaults.agent) }}</dd>
             <dt>Default folder</dt>
             <dd>{{ options.defaults.cwd ?? 'none' }}</dd>
             <dt>Default hour</dt>
             <dd>{{ options.defaults.hour }}</dd>
-            <dt>Host timezone</dt>
+            <dt>Time zone</dt>
             <dd>{{ options.host_tz }}</dd>
           </dl>
           <p class="cb-caption">Read-only. Settings live in <code>config.toml</code>.</p>
@@ -195,8 +188,8 @@ import ErrorBanner from '../components/ui/ErrorBanner.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import { useConfirm } from '../composables/useConfirm';
 import { usePolling } from '../composables/usePolling';
-import { checkTitle } from '../doctor';
-import { formatWhen } from '../format';
+import { checkTitle, daemonTicking, lastTickText } from '../doctor';
+import { agentName, formatWhen } from '../format';
 import { useSessionStore } from '../stores/session';
 
 // Every check says its result in words (the label) as well as in colour.
@@ -205,9 +198,6 @@ const ICONS = {
   warn: { name: 'warning', token: 'attention', label: 'Warning' },
   FAIL: { name: 'error', token: 'danger', label: 'Fail' },
 } as const;
-
-/** The heartbeat is stale after three minutes: the same rule as the shell's status. */
-const STALE_MS = 180_000;
 
 const router = useRouter();
 /** Null until the first load. */
@@ -271,14 +261,10 @@ function retry(): void {
   refresh().catch((e: unknown) => useSessionStore().handleError(e));
 }
 
-const ticking = computed(() => {
-  const d = doctor.value?.daemon;
-  const times = [d?.tick_started_at, d?.tick_finished_at]
-    .filter((t): t is string => !!t)
-    .map((t) => Date.parse(t));
-  if (!times.length) return false;
-  return doctorAt.value - Math.max(...times) <= STALE_MS;
-});
+// The same rule and wording as the shell's status.
+const tick = computed(() => daemonTicking(doctor.value?.daemon ?? null, doctorAt.value));
+const ticking = computed(() => tick.value.ticking);
+const lastTickLabel = computed(() => lastTickText(tick.value.lastTick, doctorAt.value));
 
 const doctorLoading = ref(false);
 async function loadDoctor(): Promise<void> {
