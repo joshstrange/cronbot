@@ -1,22 +1,14 @@
 // A job's schedule as one sentence, from the fields the job already carries. Display only: due
 // times and recurrence are the server's job, so this reads the instants it resolved.
 import type { Job } from '@cronbot/protocol';
-import { everyText, formatDay, formatTime } from './format';
+import { dayWord, everyText, formatDay, formatTime } from './format';
 
 /** Units of a day or longer repeat at a time of day; minutes and hours do not. */
 const DAILY_OR_LONGER = /^\d+(d|w|mo|y)$/;
 
-/** Browser-local calendar days from the day of `nowIso` to the day of `iso`. */
-function dayOffset(iso: string, nowIso: string): number {
-  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return Math.round((day(new Date(iso)) - day(new Date(nowIso))) / 86_400_000);
-}
-
 /** "today at 7:30pm", "tomorrow at 9:00am" or "Mon Nov 23 at 8:00am". */
 function dayAndTime(iso: string, nowIso: string): string {
-  const offset = dayOffset(iso, nowIso);
-  const day = offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : formatDay(iso);
-  return `${day} at ${formatTime(iso)}`;
+  return `${dayWord(iso, nowIso)} at ${formatTime(iso)}`;
 }
 
 /** A naive `YYYY-MM-DD[THH:MM…]` wall clock as "Tue Dec 1": its own date, whatever the zone. */

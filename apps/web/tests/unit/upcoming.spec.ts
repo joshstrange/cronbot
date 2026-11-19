@@ -216,6 +216,17 @@ describe('Upcoming page', () => {
   /** Every error a page sent to the session store: a toast, unless it is a 401. */
   let handled: MockInstance | undefined;
 
+  it("a pending job with no next run and an error says Can't schedule and why", async () => {
+    serve([
+      job('bad', { derived: { cwd_exists: true, cwd_trusted: true, error: 'bad zone' } }, null),
+    ]);
+    const { w } = await mountUpcoming({ until: '[data-job="bad"]' });
+    const r = row(w, 'bad');
+    expect(r.text()).toContain("Can't schedule");
+    expect(r.text()).toContain('bad zone');
+    expect(r.text()).not.toContain('Not scheduled');
+  });
+
   it('a repeating job shows its time, the repeat icon and its last outcome', async () => {
     serve(
       [
@@ -238,7 +249,7 @@ describe('Upcoming page', () => {
     // The last outcome is a dot with its word as the accessible label, not a chip.
     expect(rep.find('.status-dot').attributes('aria-label')).toBe('needed you');
     expect(rep.find('.status-chip').exists()).toBe(false);
-    expect(rep.text()).toContain('codex'); // not the default agent
+    expect(rep.text()).toContain('Codex'); // not the default agent, by its display name
 
     const tomorrow = w.find('[data-group="Tomorrow"]');
     const one = row(w, 'one');
