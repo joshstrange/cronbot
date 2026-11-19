@@ -22,6 +22,12 @@ describe('routes', () => {
     expect(names('/activity/jobs/abc')).toEqual(['layout', 'activity', 'activity-job']);
   });
 
+  it('opens a job from the Calendar as its own route, not nested', () => {
+    expect(router.resolve('/calendar/jobs/abc').name).toBe('calendar-job');
+    expect(router.resolve('/calendar/jobs/abc').params).toEqual({ id: 'abc' });
+    expect(names('/calendar/jobs/abc')).toEqual(['layout', 'calendar-job']);
+  });
+
   it('keep the sign-in page outside the main layout', () => {
     expect(names('/signed-out')).toEqual(['signed-out']);
   });

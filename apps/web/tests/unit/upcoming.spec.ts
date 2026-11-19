@@ -369,6 +369,41 @@ describe('Upcoming page', () => {
     w.unmount();
   });
 
+  it('the Not scheduled toggle is disabled while a filter is active', async () => {
+    serve([
+      job('a', { label: 'deploy', text: 'check the deploy' }),
+      job('d', { label: 'pizza night', status: 'done' }, null),
+    ]);
+    const { w } = await mountUpcoming();
+    const toggle = () => w.find('[data-test="not-scheduled-toggle"]');
+    expect(toggle().attributes('aria-disabled')).toBeUndefined();
+
+    await w.find('input[data-test="job-filter"]').setValue('pizza');
+    await flushPromises();
+    expect(toggle().attributes('aria-disabled')).toBe('true');
+    expect(toggle().attributes('disabled')).toBeDefined();
+    expect(toggle().attributes('aria-expanded')).toBe('true');
+    await toggle().trigger('click');
+    expect(toggle().attributes('aria-expanded')).toBe('true');
+
+    await w.find('input[data-test="job-filter"]').setValue('');
+    await flushPromises();
+    expect(toggle().attributes('aria-disabled')).toBeUndefined();
+    expect(toggle().attributes('aria-expanded')).toBe('false');
+    await toggle().trigger('click');
+    expect(toggle().attributes('aria-expanded')).toBe('true');
+    w.unmount();
+  });
+
+  it('the Upcoming group header and the agenda day header share one style class', async () => {
+    serve([job('a', { label: 'deploy' })]);
+    const { w } = await mountUpcoming();
+    for (const h of w.findAll('.day-group__header'))
+      expect(h.classes()).toContain('cb-group-header');
+    expect(w.findAll('.cb-group-header').length).toBeGreaterThan(0);
+    w.unmount();
+  });
+
   it('the filter also searches the collapsed Not scheduled group', async () => {
     serve([
       job('a', { label: 'deploy', text: 'check the deploy' }),

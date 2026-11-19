@@ -389,7 +389,7 @@ describe('CalendarPage', () => {
     await flushPromises();
     expect(side().find('.status-chip').text()).toBe('needed you');
     await side().find('.agenda-row').trigger('click');
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
   });
 
   it('Month on phones shows dots; tapping a day shows its entries below and scrolls to them', async () => {
@@ -483,8 +483,15 @@ describe('CalendarPage', () => {
     const { w, router } = await mountPage(false);
     expect(w.find('.agenda-row').text()).toContain('Water plants');
     await w.find('.agenda-row').trigger('click');
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('job'));
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('calendar-job'));
     expect(router.currentRoute.value.params.id).toBe('j1');
+    expect(router.currentRoute.value.path).toBe('/calendar/jobs/j1');
+  });
+
+  it('the agenda day heading and the Upcoming group header share one style class', async () => {
+    stubApi(response({ occurrences: [{ job_id: 'j1', at: at(2026, 11, 20), kind: 'once' }] }));
+    const { w } = await mountPage(false);
+    expect(w.find('[data-test="agenda-day-heading"]').classes()).toContain('cb-group-header');
   });
 
   it('a failed load says so in a banner with Retry', async () => {

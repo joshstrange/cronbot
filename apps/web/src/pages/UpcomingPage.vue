@@ -99,7 +99,7 @@
 
       <template v-for="name in DAY_GROUPS" :key="name">
         <section v-if="groups[name].length" class="day-group" :data-group="name">
-          <h2 class="day-group__header cb-section">{{ name }}</h2>
+          <h2 class="day-group__header cb-section cb-group-header">{{ name }}</h2>
           <JobRow v-for="job in groups[name]" :key="job.id" v-bind="rowProps(job, name)" />
         </section>
       </template>
@@ -110,14 +110,17 @@
         class="day-group day-group--unscheduled"
         data-group="Not scheduled"
       >
-        <h2 class="day-group__header cb-section">
+        <h2 class="day-group__header cb-section cb-group-header">
           <button
             type="button"
             class="day-group__toggle"
             :aria-expanded="unscheduledOpen"
+            :aria-disabled="filtering ? 'true' : undefined"
+            :disabled="filtering"
+            :title="filtering ? 'Clear the filter to collapse this group' : undefined"
             aria-controls="upcoming-unscheduled"
             data-test="not-scheduled-toggle"
-            @click="showUnscheduled = !showUnscheduled"
+            @click="toggleUnscheduled"
           >
             <span>Not scheduled ({{ groups['Not scheduled'].length }})</span>
             <q-icon
@@ -227,7 +230,12 @@ const anyShown = computed(() => Object.values(groups.value).some((g) => g.length
 
 const showUnscheduled = ref(false);
 /** Open when chosen, and while a filter is active so its matches there are not hidden. */
-const unscheduledOpen = computed(() => showUnscheduled.value || query.value !== '');
+const filtering = computed(() => query.value !== '');
+const unscheduledOpen = computed(() => showUnscheduled.value || filtering.value);
+
+function toggleUnscheduled(): void {
+  if (!filtering.value) showUnscheduled.value = !showUnscheduled.value;
+}
 
 // ── Waiting ────────────────────────────────────────────────────────────────
 
@@ -337,17 +345,6 @@ function rowProps(job: Job, group: JobGroup) {
 .day-group {
   margin-top: 8px;
 }
-/* Sticky inside the list's scroll container, just under the sticky page header. */
-.day-group__header {
-  position: sticky;
-  top: calc(var(--cb-page-header-h) + max(0px, env(safe-area-inset-top) - 10px));
-  z-index: 2;
-  margin: 0;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--cb-line);
-  background: var(--cb-surface);
-  color: var(--cb-muted);
-}
 .day-group--unscheduled .day-group__header {
   padding: 0;
 }
@@ -365,7 +362,10 @@ function rowProps(job: Job, group: JobGroup) {
   text-align: left;
   cursor: pointer;
 }
-.day-group__toggle:hover {
+.day-group__toggle:disabled {
+  cursor: default;
+}
+.day-group__toggle:hover:not(:disabled) {
   color: var(--cb-text);
 }
 .day-group__toggle:focus-visible {

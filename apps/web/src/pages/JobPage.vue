@@ -202,10 +202,12 @@ const root = ref<HTMLElement | null>(null);
 
 const id = computed(() => String(route.params.id));
 /** The page this job opened from: back (phone) and close (wide) return to it. */
-const parent = computed(() =>
-  route.name === 'activity-job'
-    ? { route: 'activity', label: 'Activity' }
-    : { route: 'upcoming', label: 'Upcoming' },
+const PARENTS: Record<string, { route: string; label: string }> = {
+  'activity-job': { route: 'activity', label: 'Activity' },
+  'calendar-job': { route: 'calendar', label: 'Calendar' },
+};
+const parent = computed(
+  () => PARENTS[String(route.name)] ?? { route: 'upcoming', label: 'Upcoming' },
 );
 
 const loaded = ref<Job | null>(null);
@@ -282,7 +284,8 @@ onMounted(() => {
 // The right pane reuses this page when another job is picked. Leaving the job route also changes
 // the params before this page unmounts: that is not a new job.
 watch(id, () => {
-  if (route.name !== 'job' && route.name !== 'activity-job') return;
+  if (route.name !== 'job' && route.name !== 'activity-job' && route.name !== 'calendar-job')
+    return;
   loaded.value = null;
   missing.value = false;
   loadError.value = null;
