@@ -698,6 +698,16 @@ test('an explicit report while the close is pending is refused and changes nothi
   assert.equal(jobAfter.status, jobBefore.status);
 });
 
+test('a refused report names the outcome as the CLI spells it', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  h.report(run, { outcome: 'snooze', for: '1d' });
+  assert.throws(
+    () => h.report(run, { outcome: 'nothing' }),
+    (e) => e instanceof Invalid && /already reported snooze; a run reports once/.test(e.message),
+  );
+});
+
 test('a promoted run never arms a close', () => {
   const h = harness();
   const run = h.started(h.recurring());

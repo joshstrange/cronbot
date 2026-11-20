@@ -33,8 +33,11 @@ import { handleReport } from './report.js';
  * that took it is still alive (a drain records a report within moments of
  * claiming it, and keeps the claim only while its effects run). Taking over a
  * claim whose report was already recorded applies it again, which is
- * harmless: an ended run is not killed twice, a promotion already done or
- * under way is not repeated, and a snooze is only re-timed from the repeat.
+ * harmless: a promotion already done or under way is not repeated, and a
+ * snooze is only re-timed from the repeat. A quiet report (`nothing`,
+ * `snooze`) re-applied while its close is still pending is refused (a run
+ * reports once), so that mail moves to failed/; a repeated Stop only kills
+ * an already closing terminal again.
  */
 export const INBOX_RECLAIM_MS = 10 * 60 * 1000;
 

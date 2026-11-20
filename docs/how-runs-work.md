@@ -31,16 +31,21 @@ cronbot report snooze 1d --reason "PR still in review"
 ```
 
 - **nothing**: recorded. The terminal stays open until the agent's turn ends (its
-  Stop hook), then closes; if that never arrives, the next tick closes it within
-  5 minutes. Meanwhile the tab is relabelled `<label>#closing`, so a launch of the
-  same job is not skipped as "tab already open". A one-off becomes done; a
-  recurring job simply waits for its next occurrence.
-- **snooze D**: recorded, terminal closed the same way. A one-off has its due time moved to
-  now plus D. A recurring job gets a retry at now plus D and its series is
-  untouched. If the retry would land at or after the next regular occurrence it
-  is dropped, and the reason says so.
+  Stop hook), then closes; if that never arrives, the first tick after 5 minutes
+  closes it. The close stays pending until hc confirms the terminal gone, so a
+  failed kill (or a restart) is retried by the next tick. Meanwhile the tab is
+  relabelled `<label>#closing`, so a launch of the same job is not skipped as
+  "tab already open". A one-off becomes done; a recurring job simply waits for
+  its next occurrence.
+- **snooze D**: recorded, terminal closed the same way. A one-off has its due
+  time moved to now plus D. A recurring job gets a retry at now plus D and its
+  series is untouched. If the retry would land at or after the next regular
+  occurrence it is dropped, and the reason says so.
 - **needs-you**: the run is promoted (below). The agent then carries on and asks
   its questions, all together.
+
+While a quiet report's close is pending, a further explicit report on that run
+is refused ("run X already reported nothing; a run reports once").
 
 After promotion the agent may report again (for example `snooze` after you
 answer) to record the final outcome. That updates the record but never closes
@@ -197,7 +202,7 @@ real `cronbot tick` and `cronbot fire` calls.
 
 | Case                                  | Claude                                                                                    | Codex                                                                                                                      |
 | ------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Report `nothing`                      | stays hidden, reason recorded, terminal closed when the agent's turn ends (5 min at most) | same, through the mailbox                                                                                                  |
+| Report `nothing`                      | stays hidden, reason recorded, terminal closed at turn end (else, first tick after 5 min) | same, through the mailbox                                                                                                  |
 | Report `snooze 1h` on a recurring job | hidden; `retry_due` = now + 1h, series due unchanged                                      | same, through the mailbox                                                                                                  |
 | Report `needs-you`                    | tab appears in the space, notification sent                                               | same                                                                                                                       |
 | Agent ends its turn without reporting | promoted within seconds (Stop hook)                                                       | promoted through `notify`                                                                                                  |

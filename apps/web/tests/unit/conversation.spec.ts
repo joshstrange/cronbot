@@ -123,10 +123,25 @@ describe('ConversationPage', () => {
     expect(api.getRunConversation).toHaveBeenCalledTimes(2);
   });
 
-  it('ended and incomplete shows the conversation ends here', async () => {
-    const w = await mountPage({ conversation: convo({ complete: false }), reason: null });
+  it('ended and incomplete shows the conversation ends here, with a Refresh', async () => {
+    // A quiet run in its closing window has ended, yet its agent may still write.
+    const w = await mountPage(
+      { conversation: convo({ complete: false }), reason: null },
+      run({ state: 'nothing' }),
+    );
     expect(w.text()).toContain('The conversation ends here');
     expect(w.text()).not.toContain('Still running');
+    expect(w.findAll('button').some((b) => b.text() === 'Refresh')).toBe(true);
+  });
+
+  it('an open needs-you run that is incomplete shows Still running, not the end', async () => {
+    const w = await mountPage(
+      { conversation: convo({ complete: false }), reason: null },
+      run({ state: 'needs_you', ended_at: null }),
+    );
+    expect(w.text()).toContain('Still running');
+    expect(w.text()).not.toContain('The conversation ends here');
+    expect(w.findAll('button').some((b) => b.text() === 'Refresh')).toBe(true);
   });
 
   it('conversation null shows the reason and nothing else', async () => {

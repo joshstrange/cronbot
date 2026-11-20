@@ -80,7 +80,10 @@ function readBrief(path: string | null): string | null {
   }
 }
 
-/** A run's conversation, or null with the reason there is none. Never throws. */
+/**
+ * A run's conversation, or null with the reason there is none. A read that
+ * fails is logged. Never throws.
+ */
 function conversationOf(ctx: Ctx, run: Run): ConversationResponse {
   if (run.session_id === null) {
     return {
@@ -95,7 +98,11 @@ function conversationOf(ctx: Ctx, run: Run): ConversationResponse {
   try {
     const cwd = jobOf(ctx, run.job_id)?.cwd ?? null;
     const read = adapter.readConversation(run.session_id, { cwd });
-    if (read.conversation === null) return { conversation: null, reason: read.reason };
+    if (read.conversation === null) {
+      // A missing or unparseable session file: said on the page, and logged.
+      ctx.log(`conversation: run ${run.id}: ${read.reason}`);
+      return { conversation: null, reason: read.reason };
+    }
     const { prompt, items, complete } = read.conversation;
     return {
       conversation: { brief: readBrief(run.brief_path) ?? prompt, items, complete },

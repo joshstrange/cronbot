@@ -94,6 +94,14 @@ export function parseClaudeTranscript(text: string, opts: { cwd: string | null }
     if (!isRecord(entry)) continue;
     if (entry.type !== 'user' && entry.type !== 'assistant') continue;
     if (entry.isSidechain === true || entry.isMeta === true) continue;
+    // An auto-compaction summary (and anything else only the transcript view
+    // shows) was never said by the user or the agent.
+    if (
+      entry.type === 'user' &&
+      (entry.isCompactSummary === true || entry.isVisibleInTranscriptOnly === true)
+    ) {
+      continue;
+    }
     const message = entry.message;
     if (!isRecord(message)) continue;
     const at = typeof entry.timestamp === 'string' ? entry.timestamp : null;

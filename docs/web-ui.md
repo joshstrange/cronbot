@@ -131,8 +131,9 @@ about whether the job needed you, and they never take the attention colour.
 
 ### A run's conversation
 
-An expanded run shows a **Conversation** link when the run has a Claude session
-whose file can be read. It opens `/ui/runs/<id>/conversation`, a page of its
+An expanded run shows a **Conversation** link when the run has a Claude
+session. The link does not check the session file: when it is gone or cannot be
+read, the page says so. It opens `/ui/runs/<id>/conversation`, a page of its
 own, and Back returns to where you came from (Activity when you opened the link
 directly).
 
@@ -143,8 +144,10 @@ output, and the closing write-up last. Output is cut at 16,384 characters and
 says so. Agent text is Markdown; raw HTML is shown as text and links open in a
 new tab.
 
-When the agent has not finished its turn, a running run shows "Still running"
-above a Refresh button, and an ended run shows "The conversation ends here".
+When the agent has not finished its turn, the thread ends with a Refresh
+button: beside "Still running" while the run is open (running, or shown and
+waiting on you), and beside "The conversation ends here" once it has ended (a
+quiet run's agent may still be finishing its turn before its terminal closes).
 
 The page can be empty, and then it says why instead of showing a thread: the
 run was imported from claude-reminders and has no Claude session, it ran under

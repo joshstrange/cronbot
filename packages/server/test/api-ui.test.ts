@@ -744,7 +744,7 @@ test('conversation: an adapter without readConversation → null, "Codex convers
   assert.deepEqual(r, { conversation: null, reason: "Codex conversations aren't shown yet." });
 });
 
-test("conversation: the adapter's reason passes through; a throw gives the couldn't-be-read reason, logged, never 500", async () => {
+test("conversation: the adapter's reason passes through, logged; a throw gives the couldn't-be-read reason, logged, never 500", async () => {
   const all: string[] = [];
   const conv = () => all.filter((m) => m.startsWith('conversation:'));
   const h = harness({ ctx: { log: (m) => all.push(m) } });
@@ -760,15 +760,15 @@ test("conversation: the adapter's reason passes through; a throw gives the could
     conversation: null,
     reason: "Claude's session file is gone.",
   });
-  assert.equal(conv().length, 0);
+  assert.deepEqual(conv(), [`conversation: run ${run.id}: Claude's session file is gone.`]);
 
   mode = 'throw';
   assert.deepEqual(ok(await call(h, 'GET', url), ConversationResponseSchema), {
     conversation: null,
     reason: "This run's conversation couldn't be read.",
   });
-  assert.equal(conv().length, 1);
-  assert.match(conv()[0] ?? '', /boom/);
+  assert.equal(conv().length, 2);
+  assert.match(conv()[1] ?? '', /boom/);
 });
 
 test('conversation: a tombstoned job still serves it (cwd null)', async () => {

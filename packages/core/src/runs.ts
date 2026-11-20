@@ -633,7 +633,8 @@ export function applyReport(
     const hidden = run.promoted_at === null && open;
 
     if (r.outcome !== 'if_unreported' && run.close_after !== null) {
-      throw new Invalid(`run ${run.id} already reported ${run.state}; a run reports once`);
+      const said = run.state === 'snoozed' ? 'snooze' : run.state;
+      throw new Invalid(`run ${run.id} already reported ${said}; a run reports once`);
     }
 
     if (r.outcome === 'if_unreported' && run.state !== 'running') {

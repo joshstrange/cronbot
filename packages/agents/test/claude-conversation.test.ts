@@ -81,6 +81,18 @@ test('sidechain entries are left out', () => {
   );
 });
 
+test('auto-compaction summaries and transcript-only user entries are left out', () => {
+  const c = parseClaudeTranscript(fixture('compaction.jsonl'), CWD);
+  const text = JSON.stringify(c);
+  assert.ok(!text.includes('continued from a previous conversation'));
+  assert.ok(!text.includes('transcript-only'));
+  assert.equal(c.prompt, 'Sweep the logs.');
+  assert.deepEqual(
+    c.items.map((i) => (i.kind === 'message' ? i.text : '')),
+    ['Reading them.', 'Nothing new.'],
+  );
+});
+
 test('isMeta user entries and wrapped text are skipped', () => {
   const line = (content: unknown, extra: object = {}): string =>
     JSON.stringify({

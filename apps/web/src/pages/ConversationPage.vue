@@ -70,20 +70,18 @@
           </details>
         </template>
 
-        <div v-if="!conversation.complete" class="conversation-page__end">
-          <template v-if="running">
-            <span>Still running</span>
-            <q-btn
-              flat
-              no-caps
-              color="primary"
-              label="Refresh"
-              class="cb-btn"
-              :loading="refreshing"
-              @click="load"
-            />
-          </template>
-          <span v-else>The conversation ends here</span>
+        <!-- An ended run may still be closing (or a shown one still open): Refresh is always offered. -->
+        <div v-if="!conversation.complete" class="conversation-page__end" data-test="end">
+          <span>{{ ended ? 'The conversation ends here' : 'Still running' }}</span>
+          <q-btn
+            flat
+            no-caps
+            color="primary"
+            label="Refresh"
+            class="cb-btn"
+            :loading="refreshing"
+            @click="load"
+          />
         </div>
       </template>
     </div>
@@ -113,7 +111,7 @@ const loaded = ref(false);
 const refreshing = ref(false);
 const loadError = ref<string | null>(null);
 
-const running = computed(() => run.value?.state === 'running');
+const ended = computed(() => run.value?.ended_at != null);
 
 /** Back to where you came from; with no history (a pasted link) it goes to Activity. */
 function goBack(): void {
