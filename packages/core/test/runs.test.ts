@@ -12,12 +12,13 @@ import {
   applyReport,
   assertMayMutate,
   KILL_DELAY_MS,
+  QUIET_CLOSE_BACKSTOP_MINUTES,
   type Report,
   type Run,
   isWaiting,
   RunStore,
 } from '../src/runs.js';
-import { advance, naive } from '../src/time.js';
+import { advance, instant, naive } from '../src/time.js';
 
 const ZONE = 'America/New_York';
 const NOT_PROMOTED =
@@ -112,6 +113,7 @@ test('start records a running run for the occurrence, with every field', () => {
     gave_up_at: null,
     acknowledged_at: null,
     tab_closed_at: null,
+    close_after: null,
     legacy: false,
     hook_reported: false,
     consume: true,
@@ -321,7 +323,7 @@ test('needs_you_on_running: state needs_you, effects [promote], recurring job un
   assert.deepEqual(h.jobs.get(job.id), job);
 });
 
-test('nothing_on_running_oneoff: state nothing, ended_at set, job done, effects [kill]', () => {
+test('nothing_on_running_oneoff: state nothing, ended_at set, job done, effects [closing]', () => {
   const h = harness();
   const job = h.oneOff();
   const run = h.started(job);
@@ -332,11 +334,11 @@ test('nothing_on_running_oneoff: state nothing, ended_at set, job done, effects 
   assert.equal(out.run.ended_at, '2026-09-01T14:05:00Z');
   assert.equal(out.job?.status, 'done');
   assert.equal(h.jobs.get(job.id).status, 'done');
-  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.deepEqual(out.effects, [{ kind: 'closing' }]);
   assert.equal(KILL_DELAY_MS, 1500);
 });
 
-test('nothing_on_running_recurring: job due unchanged (already advanced at dispatch), effects [kill]', () => {
+test('nothing_on_running_recurring: job due unchanged (already advanced at dispatch), effects [closing]', () => {
   const h = harness();
   const job = h.recurring();
   const run = h.started(job);
@@ -344,10 +346,10 @@ test('nothing_on_running_recurring: job due unchanged (already advanced at dispa
   assert.equal(out.run.state, 'nothing');
   assert.deepEqual(h.jobs.get(job.id), job);
   assert.equal(out.job?.status, 'pending');
-  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.deepEqual(out.effects, [{ kind: 'closing' }]);
 });
 
-test('snooze_oneoff_moves_due_to_now_plus_D: due = naive(now+1d), status pending, effects [kill]', () => {
+test('snooze_oneoff_moves_due_to_now_plus_D: due = naive(now+1d), status pending, effects [closing]', () => {
   const h = harness();
   const job = h.oneOff();
   const run = h.started(job);
@@ -361,7 +363,7 @@ test('snooze_oneoff_moves_due_to_now_plus_D: due = naive(now+1d), status pending
   assert.equal(out.job?.status, 'pending');
   assert.equal(out.job?.retry_due, null);
   assert.deepEqual(h.jobs.get(job.id), out.job);
-  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.deepEqual(out.effects, [{ kind: 'closing' }]);
 });
 
 test('the job a report returns has the shape JobStore returns, origin included', () => {
@@ -381,7 +383,7 @@ test('snooze_recurring_sets_retry_due_only: retry_due = now+1d, due unchanged', 
   assert.equal(out.job?.due, job.due);
   assert.equal(out.job?.status, 'pending');
   assert.equal(out.run.reason, 'not yet');
-  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.deepEqual(out.effects, [{ kind: 'closing' }]);
 });
 
 test('snooze_recurring_dropped_when_at_or_after_next_series_due', () => {
@@ -437,8 +439,14 @@ test('if_unreported_on_reported_run: no change, no effects', () => {
     const before = h.report(run, first);
     const jobBefore = h.jobRow(job.id);
     h.clock.now = h.clock.now.plus({ minutes: 1 });
-    const out = h.report(run, { outcome: 'if_unreported' });
-    assert.deepEqual(out.run, before.run);
+    let out = h.report(run, { outcome: 'if_unreported' });
+    if (first.outcome !== 'needs_you') {
+      // The Stop that ends a quiet run's turn closes it, once.
+      assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+      assert.deepEqual(out.run, { ...before.run, close_after: null });
+      out = h.report(run, { outcome: 'if_unreported' });
+    }
+    assert.deepEqual(out.run, { ...before.run, close_after: null });
     assert.deepEqual(out.effects, []);
     assert.deepEqual(h.jobRow(job.id), jobBefore);
   }
@@ -597,8 +605,100 @@ test('a needs-you run whose promotion is still pending is killed by a later noth
   h.report(run, { outcome: 'needs_you' });
   // Promotion deferred (window closed); the agent then decides it was nothing.
   const out = h.report(run, { outcome: 'nothing', reason: 'resolved itself' });
-  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.deepEqual(out.effects, [{ kind: 'closing' }]);
   assert.notEqual(out.run.ended_at, null);
+});
+
+test('a quiet report arms the close: close_after = now + 5 min, effects [closing]', () => {
+  const h = harness();
+  assert.equal(QUIET_CLOSE_BACKSTOP_MINUTES, 5);
+  const want = instant(h.clock.now.plus({ minutes: 5 }));
+  for (const r of [
+    { outcome: 'nothing' },
+    { outcome: 'snooze', for: '1d' },
+  ] as Report[]) {
+    const out = h.report(h.started(h.recurring()), r);
+    assert.equal(out.run.close_after, want);
+    assert.deepEqual(out.effects, [{ kind: 'closing' }]);
+  }
+});
+
+test('the Stop report on a closing run yields kill and clears close_after', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  h.report(run, { outcome: 'nothing', reason: 'quiet' });
+  const out = h.report(run, { outcome: 'if_unreported', session_id: 's1' });
+  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.equal(out.run.close_after, null);
+  assert.equal(out.run.state, 'nothing');
+  assert.equal(out.run.session_id, 's1');
+});
+
+test('a second Stop report after the close is a no-op', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  h.report(run, { outcome: 'nothing' });
+  h.report(run, { outcome: 'if_unreported' });
+  const out = h.report(run, { outcome: 'if_unreported' });
+  assert.deepEqual(out.effects, []);
+  assert.equal(out.run.close_after, null);
+});
+
+test('an explicit report while the close is pending is refused and changes nothing', () => {
+  const h = harness();
+  const job = h.recurring();
+  const run = h.started(job);
+  h.report(run, { outcome: 'nothing', reason: 'quiet' });
+  const runBefore = h.runs.get(run.id);
+  const jobBefore = h.jobRow(job.id);
+  for (const r of [
+    { outcome: 'needs_you' },
+    { outcome: 'nothing' },
+    { outcome: 'snooze', for: '1h' },
+  ] as Report[]) {
+    assert.throws(
+      () => h.report(run, r),
+      (e) =>
+        e instanceof Invalid && /already reported nothing; a run reports once/.test(e.message),
+    );
+  }
+  assert.deepEqual(h.runs.get(run.id), runBefore);
+  const jobAfter = h.jobRow(job.id);
+  assert.equal(jobAfter.due, jobBefore.due);
+  assert.equal(jobAfter.retry_due, jobBefore.retry_due);
+  assert.equal(jobAfter.status, jobBefore.status);
+});
+
+test('a promoted run never arms a close', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  h.runs.markPromoted(run.id);
+  const out = h.report(run, { outcome: 'nothing' });
+  assert.deepEqual(out.effects, []);
+  assert.equal(out.run.close_after, null);
+});
+
+test('closingDue returns only unpromoted runs past close_after, oldest first; clearClose removes one', () => {
+  const h = harness();
+  const a = h.started(h.recurring({ text: 'a' }));
+  const b = h.started(h.recurring({ text: 'b' }));
+  const c = h.started(h.recurring({ text: 'c' }));
+  const d = h.started(h.recurring({ text: 'd' }));
+  h.setRun(a.id, { close_after: '2026-09-01T14:03:00Z' });
+  h.setRun(b.id, { close_after: '2026-09-01T14:01:00Z' });
+  h.setRun(c.id, { close_after: '2026-09-01T14:09:00Z' });
+  h.setRun(d.id, { close_after: '2026-09-01T14:02:00Z', promoted_at: '2026-09-01T14:00:30Z' });
+  h.clock.now = h.clock.now.plus({ minutes: 5 });
+  assert.deepEqual(
+    h.runs.closingDue(h.now()).map((r) => r.id),
+    [b.id, a.id],
+  );
+  h.runs.clearClose(b.id);
+  assert.equal(h.runs.get(b.id).close_after, null);
+  assert.deepEqual(
+    h.runs.closingDue(h.now()).map((r) => r.id),
+    [a.id],
+  );
 });
 
 test('a report on an ended, unpromoted run is recorded and yields no effects', () => {
@@ -628,7 +728,7 @@ test('report_on_tombstoned_job_records_and_has_no_job_effects', () => {
   assert.deepEqual(h.jobRow(job.id), before, 'the tombstoned row is not touched');
   assert.equal(before.status, 'pending');
   // The terminal is still a live hidden agent, so it is still closed.
-  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+  assert.deepEqual(out.effects, [{ kind: 'closing' }]);
 });
 
 test('snooze_report_on_deleted_job_changes_nothing_on_job', () => {

@@ -53,6 +53,8 @@ export interface Run {
   acknowledged_at: string | null;
   /** When the run's Herdr tab was seen closed. */
   tab_closed_at: string | null;
+  /** UTC instant the backstop closes a quiet run's terminal. Null when no close is pending. */
+  close_after: string | null;
   /** A run synthesised from a claude-reminders `fires[]` entry. */
   legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
@@ -87,7 +89,13 @@ export interface Report {
 }
 
 /** Work the caller does after replying: show the run, or close its hidden terminal. */
-export type Effect = { kind: 'promote' } | { kind: 'kill'; delayMs: typeof KILL_DELAY_MS };
+export type Effect =
+  | { kind: 'promote' }
+  | { kind: 'kill'; delayMs: typeof KILL_DELAY_MS }
+  | { kind: 'closing' };
+
+/** How long a quiet run's terminal may outlive its report before the backstop closes it. */
+export const QUIET_CLOSE_BACKSTOP_MINUTES = 5;
 
 /** The agent's own `report` call must get its reply before its terminal goes. */
 export const KILL_DELAY_MS = 1500;
@@ -244,6 +252,7 @@ export class RunStore {
         gave_up_at: null,
         acknowledged_at: null,
         tab_closed_at: null,
+        close_after: null,
         legacy: 0,
         hook_reported: 0,
         consume: consume ? 1 : 0,
@@ -393,6 +402,26 @@ export class RunStore {
       if (run.acknowledged_at !== null) return run;
       return patchRun(this.db, run, { acknowledged_at: instant(now) });
     });
+  }
+
+  /** Unpromoted runs whose close backstop has passed, oldest first. */
+  closingDue(now: DateTime): Run[] {
+    return all(
+      this.db,
+      this.db
+        .selectFrom('runs')
+        .selectAll()
+        .where('close_after', 'is not', null)
+        .where('close_after', '<=', instant(now))
+        .where('promoted_at', 'is', null)
+        .orderBy('close_after', 'asc')
+        .orderBy(sql`rowid`, 'asc'),
+    ).map(toRun);
+  }
+
+  /** Drop a run's pending close. */
+  clearClose(id: string): void {
+    this.update(id, { close_after: null });
   }
 
   /** Record that the run's tab was seen closed; the first time is kept. */
@@ -565,9 +594,11 @@ function checkReport(r: Report): void {
  * one transaction. Returns the effects the caller runs after replying:
  *
  * - `promote` for needs-you (or a stop without a report) on an unpromoted, open run;
- * - `kill` for nothing/snooze on an unpromoted, open run, so a hidden agent goes away.
+ * - `closing` for nothing/snooze on an unpromoted, open run: the close is
+ *   deferred to the agent's turn end (see `close_after`), and the run reports once;
+ * - `kill` for the Stop report that ends that turn, so the hidden agent goes away.
  *
- * A promoted run never yields `kill`: the user may be looking at it. A run that
+ * A promoted run never yields `closing` or `kill`: the user may be looking at it. A run that
  * already ended without being shown (a late report after `skipped`, say) is
  * recorded and yields nothing. A tombstoned job is never changed, and neither
  * is the job of a run that does not consume it (a fire without `--consume`).
@@ -586,7 +617,20 @@ export function applyReport(
     const open = run.ended_at === null;
     const hidden = run.promoted_at === null && open;
 
+    if (r.outcome !== 'if_unreported' && run.close_after !== null) {
+      throw new Invalid(`run ${run.id} already reported ${run.state}; a run reports once`);
+    }
+
     if (r.outcome === 'if_unreported' && run.state !== 'running') {
+      if (run.close_after !== null && run.promoted_at === null) {
+        // The turn ended after a quiet report: now the hidden terminal can go.
+        const fill = r.session_id && run.session_id === null ? { session_id: r.session_id } : {};
+        return {
+          run: patchRun(db, run, { ...fill, close_after: null }),
+          job,
+          effects: [{ kind: 'kill', delayMs: KILL_DELAY_MS }],
+        };
+      }
       // The agent already said its piece. Only a session id still adds anything.
       const fill = r.session_id && run.session_id === null ? { session_id: r.session_id } : {};
       return { run: patchRun(db, run, fill), job, effects: [] };
@@ -615,7 +659,10 @@ export function applyReport(
         patch.state = 'nothing';
         patch.reason = r.reason ?? null;
         if (open) patch.ended_at = instant(now);
-        if (hidden) effects.push({ kind: 'kill', delayMs: KILL_DELAY_MS });
+        if (hidden) {
+          patch.close_after = instant(now.plus({ minutes: QUIET_CLOSE_BACKSTOP_MINUTES }));
+          effects.push({ kind: 'closing' });
+        }
         job = finishOneOff(db, job, run, 'nothing');
         break;
       }
@@ -646,7 +693,10 @@ export function applyReport(
         patch.state = 'snoozed';
         patch.reason = reason;
         if (open) patch.ended_at = instant(now);
-        if (hidden) effects.push({ kind: 'kill', delayMs: KILL_DELAY_MS });
+        if (hidden) {
+          patch.close_after = instant(now.plus({ minutes: QUIET_CLOSE_BACKSTOP_MINUTES }));
+          effects.push({ kind: 'closing' });
+        }
         break;
       }
     }

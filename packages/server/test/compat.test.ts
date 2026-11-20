@@ -217,6 +217,7 @@ function fakeRun(over: Partial<Run>): Run {
     gave_up_at: null,
     acknowledged_at: null,
     tab_closed_at: null,
+    close_after: null,
     legacy: false,
     hook_reported: false,
     consume: true,

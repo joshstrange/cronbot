@@ -29,7 +29,7 @@ async function applyEffects(run: Run, effects: Effect[], ctx: Ctx): Promise<void
       } catch (e) {
         ctx.log(`promote ${run.id} after report failed: ${errorText(e)}`);
       }
-    } else {
+    } else if (effect.kind === 'kill') {
       quietClose(run, ctx, effect.delayMs);
     }
   }

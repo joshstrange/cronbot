@@ -65,6 +65,8 @@ export interface RunsTable {
   acknowledged_at: string | null;
   /** UTC instant the run's Herdr tab was seen to be closed. */
   tab_closed_at: string | null;
+  /** UTC instant the backstop closes a quiet run's terminal; null when no close is pending. */
+  close_after: string | null;
 }
 
 export interface SessionsTable {
@@ -185,6 +187,11 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TABLE daemon_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT;
   ALTER TABLE runs ADD COLUMN acknowledged_at TEXT;
   ALTER TABLE runs ADD COLUMN tab_closed_at TEXT;
+  `,
+  // 6: a quiet report defers its terminal's close to the agent's turn end;
+  // this is when the backstop closes it anyway.
+  `
+  ALTER TABLE runs ADD COLUMN close_after TEXT;
   `,
 ];
 
