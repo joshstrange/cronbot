@@ -24,6 +24,13 @@ const routes: RouteRecordRaw[] = [
       // A sibling of `calendar`, not a child: the Calendar page has no pane for it, so the job
       // opens as a page of its own and Back returns to the Calendar.
       { path: 'calendar/jobs/:id', name: 'calendar-job', component: JobPage },
+      // A top-level sibling like `calendar-job`: a thread is too long for a pane, and Back returns
+      // to wherever the run was opened from.
+      {
+        path: 'runs/:id/conversation',
+        name: 'run-conversation',
+        component: () => import('../pages/ConversationPage.vue'),
+      },
       {
         path: 'activity',
         name: 'activity',

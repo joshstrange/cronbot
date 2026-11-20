@@ -28,6 +28,12 @@ describe('routes', () => {
     expect(names('/calendar/jobs/abc')).toEqual(['layout', 'calendar-job']);
   });
 
+  it("opens a run's conversation as its own route", () => {
+    expect(router.resolve('/runs/r1/conversation').name).toBe('run-conversation');
+    expect(router.resolve('/runs/r1/conversation').params).toEqual({ id: 'r1' });
+    expect(names('/runs/r1/conversation')).toEqual(['layout', 'run-conversation']);
+  });
+
   it('keep the sign-in page outside the main layout', () => {
     expect(names('/signed-out')).toEqual(['signed-out']);
   });

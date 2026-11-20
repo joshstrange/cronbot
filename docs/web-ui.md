@@ -129,6 +129,28 @@ Runs imported from claude-reminders are marked "imported" and titled "Opened a
 tab". claude-reminders opened a tab for every run, so those runs say nothing
 about whether the job needed you, and they never take the attention colour.
 
+### A run's conversation
+
+An expanded run shows a **Conversation** link when the run has a Claude session
+whose file can be read. It opens `/ui/runs/<id>/conversation`, a page of its
+own, and Back returns to where you came from (Activity when you opened the link
+directly).
+
+The page shows the job's name, the run's time and outcome, then the thread: the
+brief the agent was given (collapsed), the agent's messages as prose, each
+command or file action as a one-line step you can open to see its input and
+output, and the closing write-up last. Output is cut at 16,384 characters and
+says so. Agent text is Markdown; raw HTML is shown as text and links open in a
+new tab.
+
+When the agent has not finished its turn, a running run shows "Still running"
+above a Refresh button, and an ended run shows "The conversation ends here".
+
+The page can be empty, and then it says why instead of showing a thread: the
+run was imported from claude-reminders and has no Claude session, it ran under
+Codex (not shown yet), or Claude's session file is gone. A transcript that
+cannot be read gives the same kind of reason, never an error page.
+
 Times shown are in the browser's zone, and are the instants the server sent.
 
 ## Run now, Run quietly, Snooze

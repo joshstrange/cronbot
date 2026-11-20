@@ -125,4 +125,25 @@ describe('RunRow', () => {
     const w = mountRow({ run: run() });
     expect(w.findComponent(RouterLinkStub).exists()).toBe(false);
   });
+
+  it('shows a Conversation link to run-conversation when conversation_available, none otherwise', async () => {
+    const r = run();
+    api.getRunDetail.mockResolvedValue({
+      ...detailOf(r, 'claude --resume s-1'),
+      conversation_available: true,
+    });
+    const w = mountRow({ run: r });
+    await w.trigger('click');
+    await flushPromises();
+    const link = w.findAllComponents(RouterLinkStub).find((l) => l.text() === 'Conversation');
+    expect(link?.props('to')).toEqual({ name: 'run-conversation', params: { id: 'r1' } });
+
+    const w2 = mountRow({ run: run({ id: 'r2' }) });
+    api.getRunDetail.mockResolvedValue(detailOf(run({ id: 'r2' })));
+    await w2.trigger('click');
+    await flushPromises();
+    expect(w2.findAllComponents(RouterLinkStub).some((l) => l.text() === 'Conversation')).toBe(
+      false,
+    );
+  });
 });

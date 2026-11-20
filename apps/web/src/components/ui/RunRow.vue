@@ -67,6 +67,12 @@
             </dd>
           </template>
         </dl>
+        <router-link
+          v-if="detail.conversation_available"
+          class="run-row__conversation"
+          :to="{ name: 'run-conversation', params: { id: run.id } }"
+          >Conversation</router-link
+        >
 
         <details v-if="technical.length" class="run-row__technical">
           <summary>Technical details</summary>
@@ -275,6 +281,12 @@ a.run-row__job:hover {
   display: flex;
   align-items: flex-start;
   gap: 4px;
+}
+.run-row__conversation {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--cb-accent);
 }
 .run-row__resume code {
   flex: 1;
