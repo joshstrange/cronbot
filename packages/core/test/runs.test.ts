@@ -11,6 +11,7 @@ import { type Job, JobStore } from '../src/jobs.js';
 import {
   applyReport,
   assertMayMutate,
+  CLOSE_RETRY_MS,
   KILL_DELAY_MS,
   QUIET_CLOSE_BACKSTOP_MINUTES,
   type Report,
@@ -441,9 +442,12 @@ test('if_unreported_on_reported_run: no change, no effects', () => {
     h.clock.now = h.clock.now.plus({ minutes: 1 });
     let out = h.report(run, { outcome: 'if_unreported' });
     if (first.outcome !== 'needs_you') {
-      // The Stop that ends a quiet run's turn closes it, once.
+      // The Stop that ends a quiet run's turn closes it; the close stays
+      // pending until the caller confirms the terminal gone.
+      const retry = instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS }));
       assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
-      assert.deepEqual(out.run, { ...before.run, close_after: null });
+      assert.deepEqual(out.run, { ...before.run, close_after: retry });
+      h.runs.clearClose(run.id);
       out = h.report(run, { outcome: 'if_unreported' });
     }
     assert.deepEqual(out.run, { ...before.run, close_after: null });
@@ -623,25 +627,50 @@ test('a quiet report arms the close: close_after = now + 5 min, effects [closing
   }
 });
 
-test('the Stop report on a closing run yields kill and clears close_after', () => {
+test('the Stop report on a closing run yields kill and keeps the close pending a few seconds', () => {
   const h = harness();
   const run = h.started(h.recurring());
   h.report(run, { outcome: 'nothing', reason: 'quiet' });
   const out = h.report(run, { outcome: 'if_unreported', session_id: 's1' });
   assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
-  assert.equal(out.run.close_after, null);
+  // Cleared only once the terminal is confirmed gone; a restart before then
+  // leaves it for the next tick. Never before the hook has had its reply.
+  assert.ok(CLOSE_RETRY_MS > KILL_DELAY_MS);
+  assert.equal(out.run.close_after, instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })));
   assert.equal(out.run.state, 'nothing');
   assert.equal(out.run.session_id, 's1');
 });
 
-test('a second Stop report after the close is a no-op', () => {
+test('a second Stop report while the close is pending yields kill again', () => {
   const h = harness();
   const run = h.started(h.recurring());
   h.report(run, { outcome: 'nothing' });
   h.report(run, { outcome: 'if_unreported' });
   const out = h.report(run, { outcome: 'if_unreported' });
+  assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: KILL_DELAY_MS }]);
+  assert.notEqual(out.run.close_after, null);
+});
+
+test('a Stop report after the close was confirmed is a no-op', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  h.report(run, { outcome: 'nothing' });
+  h.report(run, { outcome: 'if_unreported' });
+  h.runs.clearClose(run.id);
+  const out = h.report(run, { outcome: 'if_unreported' });
   assert.deepEqual(out.effects, []);
   assert.equal(out.run.close_after, null);
+});
+
+test('closeSoon sets close_after a few seconds out', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  h.report(run, { outcome: 'nothing' });
+  h.runs.closeSoon(run.id);
+  assert.equal(
+    h.runs.get(run.id).close_after,
+    instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })),
+  );
 });
 
 test('an explicit report while the close is pending is refused and changes nothing', () => {

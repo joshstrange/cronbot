@@ -20,7 +20,7 @@ import {
   tabLabelFor,
 } from './launch.js';
 import {
-  closeTerminal,
+  closeQuietRun,
   errorText,
   isTransient,
   promote,
@@ -198,11 +198,9 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
   // Reports mailed while the server was down (or unreachable from an agent's
   // sandbox) land before the backstop could time their runs out.
   await drainInbox(ctx);
-  // Quiet runs whose Stop report never came (or was lost to a restart).
-  for (const run of ctx.runs.closingDue(now)) {
-    if (run.terminal) await closeTerminal(run.terminal, ctx);
-    ctx.runs.clearClose(run.id);
-  }
+  // Quiet runs whose Stop report never came, or whose kill was lost (to a
+  // restart, or a hc failure). One not confirmed closed waits for the next tick.
+  for (const run of ctx.runs.closingDue(now)) await closeQuietRun(run, ctx);
   ctx.jobs.clearStaleClaims();
   const spaces: SpaceCache = new Map();
 

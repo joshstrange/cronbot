@@ -100,6 +100,14 @@ export const QUIET_CLOSE_BACKSTOP_MINUTES = 5;
 /** The agent's own `report` call must get its reply before its terminal goes. */
 export const KILL_DELAY_MS = 1500;
 
+/**
+ * After the Stop report, how long a quiet run's close stays pending before a
+ * tick may retry it. The close is cleared only once the terminal is confirmed
+ * gone, so a restart inside the kill delay still leaves it for a tick; longer
+ * than KILL_DELAY_MS, so a tick never kills before the hook has its reply.
+ */
+export const CLOSE_RETRY_MS = 10_000;
+
 export const UNREPORTED_REASON = 'agent stopped without reporting';
 
 /**
@@ -419,7 +427,12 @@ export class RunStore {
     ).map(toRun);
   }
 
-  /** Drop a run's pending close. */
+  /** Pend a run's close a few seconds out (CLOSE_RETRY_MS), for a tick to retry. */
+  closeSoon(id: string): void {
+    this.update(id, { close_after: instant(this.clock().plus({ milliseconds: CLOSE_RETRY_MS })) });
+  }
+
+  /** Drop a run's pending close: its terminal is confirmed gone. */
   clearClose(id: string): void {
     this.update(id, { close_after: null });
   }
@@ -597,6 +610,8 @@ function checkReport(r: Report): void {
  * - `closing` for nothing/snooze on an unpromoted, open run: the close is
  *   deferred to the agent's turn end (see `close_after`), and the run reports once;
  * - `kill` for the Stop report that ends that turn, so the hidden agent goes away.
+ *   `close_after` moves to CLOSE_RETRY_MS out and is cleared only once the
+ *   caller confirms the terminal gone, so a lost kill is retried by a tick.
  *
  * A promoted run never yields `closing` or `kill`: the user may be looking at it. A run that
  * already ended without being shown (a late report after `skipped`, say) is
@@ -624,9 +639,12 @@ export function applyReport(
     if (r.outcome === 'if_unreported' && run.state !== 'running') {
       if (run.close_after !== null && run.promoted_at === null) {
         // The turn ended after a quiet report: now the hidden terminal can go.
+        // The close stays pending until the kill is confirmed (a restart in
+        // the kill delay leaves it for a tick); a repeated Stop kills again.
         const fill = r.session_id && run.session_id === null ? { session_id: r.session_id } : {};
+        const retry = instant(now.plus({ milliseconds: CLOSE_RETRY_MS }));
         return {
-          run: patchRun(db, run, { ...fill, close_after: null }),
+          run: patchRun(db, run, { ...fill, close_after: retry }),
           job,
           effects: [{ kind: 'kill', delayMs: KILL_DELAY_MS }],
         };

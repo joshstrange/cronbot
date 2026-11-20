@@ -12,6 +12,7 @@
 //                       terminal did start (it is added to STUB_HC_LIVE_FILE with its
 //                       labels and name); "lost": it did not
 //   STUB_HC_LABEL_FAIL  "1": every `label` fails
+//   STUB_HC_KILL_FAIL   "1": every `kill` fails, and the terminal stays live
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
@@ -95,6 +96,7 @@ if (cmd === 'ls') {
     saveLive(live);
   }
 } else if (cmd === 'kill') {
+  if (process.env.STUB_HC_KILL_FAIL === '1') fail('timeout', 'kill timed out');
   saveLive(loadLive().filter((t) => t.address !== argv[1]));
 } else if (cmd === 'server' && argv[1] === 'status') {
   out = { version: '0.0.0-stub', live: 0 };

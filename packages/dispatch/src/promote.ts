@@ -28,8 +28,11 @@ export function isTransient(e: unknown): e is HerdrError {
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Turn keep off, then kill. Logged and swallowed: the terminal may already be gone. */
-export async function closeTerminal(address: string, ctx: Ctx): Promise<void> {
+/**
+ * Turn keep off, then kill. Failures are logged and swallowed. True when the
+ * terminal is confirmed gone: the kill succeeded, or hc no longer lists it.
+ */
+export async function closeTerminal(address: string, ctx: Ctx): Promise<boolean> {
   try {
     await ctx.herdr.keep(address, false);
   } catch (e) {
@@ -37,20 +40,41 @@ export async function closeTerminal(address: string, ctx: Ctx): Promise<void> {
   }
   try {
     await ctx.herdr.kill(address);
+    return true;
   } catch (e) {
     ctx.log(`kill ${address} failed: ${errorText(e)}`);
+  }
+  try {
+    return !(await ctx.herdr.alive(address));
+  } catch (e) {
+    ctx.log(`cannot tell whether ${address} is gone: ${errorText(e)}`);
+    return false;
   }
 }
 
 /**
- * Close a run's terminal after `delayMs`, so an agent's own `report` call
- * gets its reply first. Returns at once.
+ * Close a quiet run's terminal and, once it is confirmed gone, drop the run's
+ * pending close. Otherwise `close_after` stays set and a later tick retries.
  */
-export function quietClose(run: Run, ctx: Ctx, delayMs = 1500): void {
-  const address = run.terminal;
-  if (!address) return;
+export async function closeQuietRun(run: Run, ctx: Ctx): Promise<void> {
+  if (run.terminal !== null && !(await closeTerminal(run.terminal, ctx))) {
+    ctx.log(`close of run ${run.id} still pending: ${run.terminal} may be open; a tick retries`);
+    return;
+  }
+  ctx.runs.clearClose(run.id);
+}
+
+/**
+ * Close a quiet run's terminal after `delayMs`, so an agent's own `report`
+ * call gets its reply first. Returns at once. The run's pending close is
+ * cleared only once the terminal is confirmed gone.
+ */
+export function quietClose(run: Run, ctx: Ctx, delayMs = KILL_DELAY_MS): void {
+  if (!run.terminal) return;
   setTimeout(() => {
-    void closeTerminal(address, ctx);
+    closeQuietRun(run, ctx).catch((e: unknown) => {
+      ctx.log(`close of run ${run.id} failed: ${errorText(e)}`);
+    });
   }, delayMs);
 }
 
@@ -58,7 +82,8 @@ export function quietClose(run: Run, ctx: Ctx, delayMs = 1500): void {
  * A quiet report (`nothing`, `snooze`) leaves the terminal open until the
  * agent's turn ends. Relabel its tab `<label>#closing` so a launch of the same
  * job is not skipped meanwhile; the Stop report (or the tick backstop) then
- * closes it. A failed relabel gives up on waiting and closes after the usual delay.
+ * closes it. A failed relabel gives up on waiting: the close is pended a few
+ * seconds out (a tick retries it if this one is lost) and made after the usual delay.
  */
 export async function armQuietClose(run: Run, ctx: Ctx): Promise<void> {
   if (!run.terminal) {
@@ -69,7 +94,7 @@ export async function armQuietClose(run: Run, ctx: Ctx): Promise<void> {
     await ctx.herdr.label(run.terminal, { 'cronbot.tab': `${run.tab_label}#closing` });
   } catch (e) {
     ctx.log(`relabel ${run.terminal} failed: ${errorText(e)}`);
-    ctx.runs.clearClose(run.id);
+    ctx.runs.closeSoon(run.id);
     quietClose(run, ctx, KILL_DELAY_MS);
   }
 }

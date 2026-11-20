@@ -925,11 +925,12 @@ test('report if_unreported drains the mailbox first, so a mailed nothing still w
   const labels = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label');
   await waitFor(() => kills().length > 0);
   assert.deepEqual(kills()[0], ['hc', 'kill', 't1']);
+  // The pending close is dropped once the kill is confirmed.
+  await waitFor(() => h.ctx.runs.get(run.id).close_after === null);
   const after = h.ctx.runs.get(run.id);
   assert.equal(after.state, 'nothing');
   assert.equal(after.promoted_at, null);
   assert.equal(after.hook_reported, false);
-  assert.equal(after.close_after, null);
   // Only the #closing relabel, never a promotion.
   assert.equal(labels().length, 1);
   assert.match(labels()[0]?.[3] ?? '', /#closing$/);

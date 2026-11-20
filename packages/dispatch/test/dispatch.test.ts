@@ -21,8 +21,10 @@ import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
 import {
   applyReport,
+  CLOSE_RETRY_MS,
   type Db,
   Forbidden,
+  instant,
   type Job,
   loadConfig,
   openDb,
@@ -1450,24 +1452,47 @@ test('a quiet report relabels the terminal and does not kill it', async () => {
   assert.equal(killCalls(h).length, 0);
 });
 
-test('the Stop report after a quiet report kills the terminal after the delay', async () => {
+const closeAfter = (h: Harness, run: Run): string | null => h.ctx.runs.get(run.id).close_after;
+
+function stopReport(h: Harness, run: Run): Promise<void> {
+  return handleReport(h.ctx, run.id, { outcome: 'if_unreported' }, { deferEffects: false })
+    .runEffects();
+}
+
+test('the Stop report keeps the close pending until the kill is confirmed', async () => {
   const h = harness();
   const run = await quietReported(h);
-  const handled = handleReport(
-    h.ctx,
-    run.id,
-    { outcome: 'if_unreported' },
-    { deferEffects: false },
+  await stopReport(h, run);
+  // A restart inside the kill delay must still leave the close for a tick.
+  assert.equal(
+    closeAfter(h, run),
+    instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })),
   );
-  await handled.runEffects();
+  assert.equal(killCalls(h).length, 0);
   await until(() => killCalls(h).length > 0);
   assert.deepEqual(killCalls(h)[0], ['hc', 'kill', 't42']);
-  assert.equal(h.ctx.runs.get(run.id).close_after, null);
+  await until(() => closeAfter(h, run) === null);
 });
 
-test('a failed relabel falls back to the 1.5 s close', async () => {
+test('a Stop whose kill fails leaves the close pending, and a later tick closes it', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  process.env['STUB_HC_KILL_FAIL'] = '1';
+  await stopReport(h, run);
+  await until(() => h.logs.some((l) => l.includes(`close of run ${run.id} still pending`)));
+  assert.notEqual(closeAfter(h, run), null);
+
+  delete process.env['STUB_HC_KILL_FAIL'];
+  h.clock.now = h.clock.now.plus({ seconds: 30 });
+  await tick(h.ctx);
+  assert.equal(killCalls(h).length, 2);
+  assert.equal(closeAfter(h, run), null);
+});
+
+test('a failed relabel falls back to the 1.5 s close, keeping the close pending until it is confirmed', async () => {
   const h = harness();
   process.env['STUB_HC_LABEL_FAIL'] = '1';
+  process.env['STUB_HC_KILL_FAIL'] = '1';
   const run = await hiddenRun(h);
   h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
   const handled = handleReport(
@@ -1479,12 +1504,22 @@ test('a failed relabel falls back to the 1.5 s close', async () => {
     },
   );
   await handled.runEffects();
-  await until(() => killCalls(h).length > 0);
-  assert.equal(h.ctx.runs.get(run.id).close_after, null);
   assert.ok(
     h.logs.some((l) => l.includes('relabel t42 failed')),
     h.logs.join('\n'),
   );
+  assert.equal(
+    closeAfter(h, run),
+    instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })),
+  );
+  await until(() => h.logs.some((l) => l.includes(`close of run ${run.id} still pending`)));
+  assert.notEqual(closeAfter(h, run), null);
+
+  // The kill works the next time: the close is confirmed and cleared.
+  delete process.env['STUB_HC_KILL_FAIL'];
+  h.clock.now = h.clock.now.plus({ seconds: 30 });
+  await tick(h.ctx);
+  assert.equal(closeAfter(h, run), null);
 });
 
 test('tick closes a terminal whose close_after has passed, and clears it', async () => {
@@ -1495,6 +1530,41 @@ test('tick closes a terminal whose close_after has passed, and clears it', async
   assert.ok(h.stubs.calls().some((c) => c[1] === 'keep' && c[2] === 't42' && c.includes('--off')));
   assert.deepEqual(killCalls(h)[0], ['hc', 'kill', 't42']);
   assert.equal(h.ctx.runs.get(run.id).close_after, null);
+});
+
+test('a backstop kill that fails leaves close_after set; the next tick closes it', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  const due = h.clock.now.minus({ minutes: 1 }).toUTC().toISO();
+  h.setRun(run.id, { close_after: due });
+  process.env['STUB_HC_KILL_FAIL'] = '1';
+  await tick(h.ctx);
+  assert.equal(killCalls(h).length, 1);
+  assert.equal(closeAfter(h, run), due);
+
+  delete process.env['STUB_HC_KILL_FAIL'];
+  await tick(h.ctx);
+  assert.equal(killCalls(h).length, 2);
+  assert.equal(closeAfter(h, run), null);
+});
+
+test('a backstop with herdr down keeps the close for a later tick', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  h.setRun(run.id, { close_after: h.clock.now.minus({ minutes: 1 }).toUTC().toISO() });
+  process.env['CRONBOT_HC_BIN'] = join(h.dir, 'no-such-hc');
+  await tick(h.ctx);
+  assert.notEqual(closeAfter(h, run), null);
+});
+
+test('a failed kill of a terminal that is no longer listed counts as closed', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  h.setRun(run.id, { close_after: h.clock.now.minus({ minutes: 1 }).toUTC().toISO() });
+  h.stubs.setLive([]);
+  process.env['STUB_HC_KILL_FAIL'] = '1';
+  await tick(h.ctx);
+  assert.equal(closeAfter(h, run), null);
 });
 
 test('tick leaves a close that is not yet due alone', async () => {
