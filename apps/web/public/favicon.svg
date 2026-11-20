@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -0.5 65 65" role="img" aria-label="cronbot">
+  <title>cronbot</title>
+  <!-- White outline: invisible on light backgrounds, keeps the dark edge readable on dark ones. -->
+  <g fill="#fff" stroke="#fff" stroke-width="7" stroke-linejoin="round">
+    <rect x="8" y="12" width="48" height="46" rx="8"/>
+    <rect x="18" y="5" width="6" height="13" rx="3"/>
+    <rect x="40" y="5" width="6" height="13" rx="3"/>
+    <circle cx="51" cy="53" r="8"/>
+  </g>
+  <g stroke="#18202b" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="8" y="12" width="48" height="46" rx="8" fill="#fff" stroke-width="3"/>
+    <path d="M8 27V20a8 8 0 0 1 8-8h32a8 8 0 0 1 8 8v7Z" fill="#2b54d6" stroke-width="3"/>
+    <rect x="18" y="5" width="6" height="13" rx="3" fill="#1c3897" stroke-width="2.4"/>
+    <rect x="40" y="5" width="6" height="13" rx="3" fill="#1c3897" stroke-width="2.4"/>
+    <circle cx="51" cy="53" r="8" fill="#2f9e64" stroke-width="2.5"/>
+    <path d="M28 45Q32 48.5 36 45" fill="none" stroke-width="2.5"/>
+  </g>
+  <path d="M47.3 53.2 50 55.8 54.8 50.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="25" cy="38" rx="2.6" ry="3.4" fill="#18202b"/>
+  <ellipse cx="39" cy="38" rx="2.6" ry="3.4" fill="#18202b"/>
+</svg>
