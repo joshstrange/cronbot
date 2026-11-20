@@ -25,6 +25,25 @@ test('favicon-32.png is 32×32', () => {
   assert.deepEqual({ width, height }, { width: 32, height: 32 });
 });
 
+test('index.html links the icons by root path', () => {
+  const html = readFileSync(join(REPO, 'apps/web/index.html'), 'utf8');
+  const links = [
+    '<link rel="icon" type="image/svg+xml" href="/favicon.svg" />',
+    '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
+  ];
+  let from = 0;
+  for (const link of links) {
+    const at = html.indexOf(link, from);
+    assert.ok(at >= 0, `missing, or out of order: ${link}`);
+    from = at + link.length;
+  }
+  // Quasar prefixes root paths with /ui/; a relative href would break on deep routes like /ui/jobs/abc.
+  for (const tag of html.match(/<link\b[^>]*\brel="(?:icon|apple-touch-icon)"[^>]*>/g) ?? []) {
+    assert.match(tag, /\bhref="\//, tag);
+  }
+});
+
 test('apple-touch-icon.png is 180×180 and opaque', () => {
   const { width, height, colorType } = pngInfo(join(PUBLIC, 'apple-touch-icon.png'));
   assert.deepEqual({ width, height }, { width: 180, height: 180 });

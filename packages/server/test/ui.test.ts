@@ -26,6 +26,7 @@ const START = DateTime.fromISO('2026-11-14T09:00:00', { zone: 'America/New_York'
 const BEARER = { Authorization: `Bearer ${TOKEN}` };
 const INDEX = '<!doctype html><title>cronbot</title><div id="app"></div>';
 const ASSET = 'console.log("a");';
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg"/>';
 const SECRET = 'outside the web dir';
 /** A reserved documentation address standing in for a tailnet IP. */
 const TAILNET = 'http://192.0.2.10:7477';
@@ -46,6 +47,7 @@ function webDir(): string {
   mkdirSync(join(dir, 'assets'), { recursive: true });
   writeFileSync(join(dir, 'index.html'), INDEX);
   writeFileSync(join(dir, 'assets', 'a.js'), ASSET);
+  writeFileSync(join(dir, 'favicon.svg'), ICON);
   // A file next to the web dir that traversal must never reach.
   writeFileSync(join(parent, 'secret.txt'), SECRET);
   writeFileSync(join(parent, 'secret'), SECRET);
@@ -574,6 +576,14 @@ test('/ui/ serves index.html without authentication', async () => {
   assert.equal(await res.text(), INDEX);
   const head = await req(h, 'HEAD', `${LOOPBACK}/ui/`);
   assert.equal(head.status, 200);
+});
+
+test('a top-level icon in the web dir is served without authentication', async () => {
+  const h = harness();
+  const res = await req(h, 'GET', `${LOOPBACK}/ui/favicon.svg`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('Content-Type') ?? '', /^image\/svg\+xml/);
+  assert.equal(await res.text(), ICON);
 });
 
 test('an unknown /ui route returns index.html', async () => {
