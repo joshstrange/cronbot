@@ -163,4 +163,13 @@ describe('renderMarkdown', () => {
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html.match(/rel="noopener noreferrer"/g)).toHaveLength(2);
   });
+
+  it('never emits an img: an image becomes a link with its alt text', () => {
+    const html = renderMarkdown('![pic <b>](https://example.com/a.png?d=1)');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('<a href="https://example.com/a.png?d=1"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('pic &lt;b&gt;');
+    expect(renderMarkdown('![x](javascript:alert(1))')).not.toContain('<a');
+  });
 });
