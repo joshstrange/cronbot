@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import type { Context, Hono } from 'hono';
 import { type Job, NotFound, type Run, type RunState } from '@cronbot/core';
 import { type Ctx, drainInbox, handleReport } from '@cronbot/dispatch';
 import {
+  type ConversationResponse,
   ReportSchema,
   type RunResponse,
   type RunsResponse,
@@ -69,6 +71,44 @@ function jobOf(ctx: Ctx, id: string): Job | null {
   }
 }
 
+function readBrief(path: string | null): string | null {
+  if (path === null) return null;
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** A run's conversation, or null with the reason there is none. Never throws. */
+function conversationOf(ctx: Ctx, run: Run): ConversationResponse {
+  if (run.session_id === null) {
+    return {
+      conversation: null,
+      reason: "This run has no Claude session. Runs imported from claude-reminders don't keep one.",
+    };
+  }
+  const adapter = ctx.agents(run.agent);
+  if (adapter.readConversation === undefined) {
+    return { conversation: null, reason: "Codex conversations aren't shown yet." };
+  }
+  try {
+    const cwd = jobOf(ctx, run.job_id)?.cwd ?? null;
+    const read = adapter.readConversation(run.session_id, { cwd });
+    if (read.conversation === null) return { conversation: null, reason: read.reason };
+    const { prompt, items, complete } = read.conversation;
+    return {
+      conversation: { brief: readBrief(run.brief_path) ?? prompt, items, complete },
+      reason: null,
+    };
+  } catch (e) {
+    ctx.log(
+      `conversation: reading run ${run.id} failed: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return { conversation: null, reason: "This run's conversation couldn't be read." };
+  }
+}
+
 export function runRoutes(app: Hono, ctx: Ctx, resumeCommand: ResumeCommand): void {
   route(app, '/v1/runs', {
     GET: (c) => {
@@ -109,9 +149,15 @@ export function runRoutes(app: Hono, ctx: Ctx, resumeCommand: ResumeCommand): vo
       const body: RunResponse = {
         run: serializeRun(run),
         resume_command: job === null ? null : resumeCommand(job, run, ctx),
+        conversation_available:
+          run.session_id !== null && ctx.agents(run.agent).readConversation !== undefined,
       };
       return c.json(body);
     },
+  });
+
+  route(app, '/v1/runs/:id/conversation', {
+    GET: (c) => c.json(conversationOf(ctx, ctx.runs.get(param(c, 'id')))),
   });
 
   // Takes the run off "Waiting on you". Idempotent: the first dismissal is kept.

@@ -1,6 +1,7 @@
 import {
   AcceptedResponseSchema,
   CalendarResponseSchema,
+  ConversationResponseSchema,
   DoctorResponseSchema,
   ErrorResponseSchema,
   HealthSchema,
@@ -19,6 +20,7 @@ import {
   UiSessionsResponseSchema,
   type AcceptedResponse,
   type CalendarResponse,
+  type ConversationResponse,
   type CreateJob,
   type DoctorResponse,
   type EditJob,
@@ -245,6 +247,10 @@ export class CronbotClient {
 
   getRun(id: string): Promise<RunResponse> {
     return this.#request('GET', runPath(id), RunResponseSchema);
+  }
+
+  getRunConversation(id: string): Promise<ConversationResponse> {
+    return this.#request('GET', `${runPath(id)}/conversation`, ConversationResponseSchema);
   }
 
   report(runId: string, body: Report): Promise<RunResponse> {

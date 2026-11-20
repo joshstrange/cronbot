@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   CompatReminderSchema,
+  ConversationResponseSchema,
+  RunResponseSchema,
   CreateJobSchema,
   CalendarResponseSchema,
   EditJobSchema,
@@ -279,4 +281,34 @@ test('OptionsSchema requires permission_modes', () => {
     },
   };
   assert.ok(OptionsSchema.safeParse(full).success);
+});
+
+test('ConversationResponseSchema accepts a thread or a reason, and rejects an unknown item kind', () => {
+  const step = {
+    kind: 'step',
+    tool: 'Read',
+    title: 'a.ts',
+    input: 'a.ts',
+    output: 'x',
+    output_truncated: true,
+    is_error: false,
+    at: null,
+  };
+  const ok = ConversationResponseSchema.parse({
+    conversation: { brief: null, items: [step], complete: false },
+    reason: null,
+  });
+  assert.equal(ok.conversation?.items[0]?.kind, 'step');
+  assert.equal(ConversationResponseSchema.parse({ conversation: null, reason: 'r' }).reason, 'r');
+  assert.throws(() =>
+    ConversationResponseSchema.parse({
+      conversation: { brief: null, items: [{ kind: 'other' }], complete: true },
+      reason: null,
+    }),
+  );
+});
+
+test('RunResponseSchema conversation_available is optional', () => {
+  assert.ok(RunResponseSchema.shape.conversation_available.safeParse(undefined).success);
+  assert.ok(RunResponseSchema.shape.conversation_available.safeParse(true).success);
 });

@@ -276,3 +276,44 @@ test('fire sends quiet and consume only when given', async () => {
   assert.equal(seen[0]?.init.body, undefined);
   assert.deepEqual(JSON.parse(String(seen[1]?.init.body)), { quiet: true, consume: false });
 });
+
+test("getRunConversation GETs the run's conversation and parses it", async () => {
+  const body = {
+    conversation: {
+      brief: 'b',
+      items: [
+        { kind: 'message', role: 'user', text: 'hi', at: null },
+        {
+          kind: 'step',
+          tool: 'Bash',
+          title: 'ls',
+          input: 'ls',
+          output: null,
+          output_truncated: false,
+          is_error: false,
+          at: '2026-11-20T10:00:00Z',
+        },
+      ],
+      complete: false,
+    },
+    reason: null,
+  };
+  const { fetch, seen } = fake(() => json(200, body));
+  const got = await new CronbotClient({ baseUrl, token: 't', fetch }).getRunConversation('r1');
+  assert.deepEqual(got, body);
+  assert.equal(seen[0]?.init.method, 'GET');
+  assert.ok(seen[0]?.url.endsWith('/v1/runs/r1/conversation'));
+  const none = fake(() => json(200, { conversation: null, reason: 'nope' }));
+  const c = new CronbotClient({ baseUrl, token: 't', fetch: none.fetch });
+  assert.deepEqual(await c.getRunConversation('r1'), { conversation: null, reason: 'nope' });
+  const bad = fake(() =>
+    json(200, {
+      conversation: { brief: null, items: [{ kind: 'x' }], complete: true },
+      reason: null,
+    }),
+  );
+  await assert.rejects(
+    new CronbotClient({ baseUrl, token: 't', fetch: bad.fetch }).getRunConversation('r1'),
+    (e) => e instanceof ResponseSchemaError,
+  );
+});

@@ -5,6 +5,7 @@ import { WarningSchema } from './errors.js';
 
 export * from './job.js';
 export * from './run.js';
+export * from './conversation.js';
 export * from './options.js';
 export * from './report.js';
 export * from './errors.js';
@@ -42,6 +43,8 @@ export const RunResponseSchema = z.object({
   run: RunSchema,
   /** The shell command that resumes the run's agent session, when there is one. */
   resume_command: z.string().nullable().optional(),
+  /** True when the run has a session id and its agent can show the conversation. */
+  conversation_available: z.boolean().optional(),
 });
 export type RunResponse = z.infer<typeof RunResponseSchema>;
 

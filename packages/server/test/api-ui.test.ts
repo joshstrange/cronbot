@@ -27,6 +27,7 @@ import {
   OptionsSchema,
   PresetSchema,
   PreviewResponseSchema,
+  ConversationResponseSchema,
   RunResponseSchema,
   RunsResponseSchema,
   RunSummaryResponseSchema,
@@ -54,7 +55,9 @@ interface Harness {
 
 let count = 0;
 
-function harness(opts: { app?: AppOptions; config?: (c: Config) => Config } = {}): Harness {
+function harness(
+  opts: { app?: AppOptions; config?: (c: Config) => Config; ctx?: Partial<Ctx> } = {},
+): Harness {
   count += 1;
   useStubs();
   const dir = mkdtempSync(join(testRoot, `api-ui-${count}-`));
@@ -78,6 +81,7 @@ function harness(opts: { app?: AppOptions; config?: (c: Config) => Config } = {}
     },
     cronbotBin: BIN,
     log: () => {},
+    ...opts.ctx,
   });
   const cwd = mkdtempSync(join(testHome, 'cwd-'));
   writeFileSync(
@@ -668,6 +672,145 @@ test('run detail includes resume_command for a run with a session id', async () 
   await call(h, 'DELETE', `/v1/jobs/${job.id}`);
   const orphan = ok(await call(h, 'GET', `/v1/runs/${run.id}`), RunResponseSchema);
   assert.equal(orphan.resume_command, null);
+});
+
+// --- conversation --------------------------------------------------------------
+
+const NO_SESSION =
+  "This run has no Claude session. Runs imported from claude-reminders don't keep one.";
+const CONVERSATION = {
+  prompt: 'the launch prompt',
+  items: [{ kind: 'message' as const, role: 'agent' as const, text: 'done', at: null }],
+  complete: true,
+};
+
+/** Make every agent's adapter read conversations with `read` (or not at all). */
+function stubReader(h: Harness, read: ((id: string, o: { cwd: string | null }) => unknown) | null) {
+  const real = h.ctx.agents;
+  h.ctx.agents = (name) => {
+    const { readConversation: _drop, ...rest } = real(name) as unknown as Record<string, unknown>;
+    return (read === null ? rest : { ...rest, readConversation: read }) as unknown as ReturnType<
+      typeof real
+    >;
+  };
+}
+
+async function sessionRun(h: Harness) {
+  const job = await daily(h);
+  const run = startRun(h, job.id);
+  h.ctx.runs.setSession(run.id, 'sess-1');
+  return run;
+}
+
+test('conversation: brief is the brief file when it exists, else the launch prompt', async () => {
+  const h = harness();
+  stubReader(h, () => ({ conversation: CONVERSATION, reason: null }));
+  const run = await sessionRun(h);
+  const url = `/v1/runs/${run.id}/conversation`;
+
+  // No brief file recorded: the launch prompt.
+  let r = ok(await call(h, 'GET', url), ConversationResponseSchema);
+  assert.equal(r.reason, null);
+  assert.equal(r.conversation?.brief, 'the launch prompt');
+  assert.equal(r.conversation?.complete, true);
+  assert.equal(r.conversation?.items.length, 1);
+
+  // A brief file that is gone: still the prompt.
+  h.set('runs', run.id, { brief_path: join(h.cwd, 'missing.md') });
+  r = ok(await call(h, 'GET', url), ConversationResponseSchema);
+  assert.equal(r.conversation?.brief, 'the launch prompt');
+
+  // A brief file that exists wins.
+  const brief = join(h.cwd, 'brief.md');
+  writeFileSync(brief, 'the full brief');
+  h.set('runs', run.id, { brief_path: brief });
+  r = ok(await call(h, 'GET', url), ConversationResponseSchema);
+  assert.equal(r.conversation?.brief, 'the full brief');
+});
+
+test('conversation: no session id → null, with the imported-run reason', async () => {
+  const h = harness();
+  stubReader(h, () => ({ conversation: CONVERSATION, reason: null }));
+  const run = startRun(h, (await daily(h)).id);
+  const r = ok(await call(h, 'GET', `/v1/runs/${run.id}/conversation`), ConversationResponseSchema);
+  assert.deepEqual(r, { conversation: null, reason: NO_SESSION });
+});
+
+test('conversation: an adapter without readConversation → null, "Codex conversations aren\'t shown yet."', async () => {
+  const h = harness();
+  stubReader(h, null);
+  const run = await sessionRun(h);
+  const r = ok(await call(h, 'GET', `/v1/runs/${run.id}/conversation`), ConversationResponseSchema);
+  assert.deepEqual(r, { conversation: null, reason: "Codex conversations aren't shown yet." });
+});
+
+test("conversation: the adapter's reason passes through; a throw gives the couldn't-be-read reason, logged, never 500", async () => {
+  const all: string[] = [];
+  const conv = () => all.filter((m) => m.startsWith('conversation:'));
+  const h = harness({ ctx: { log: (m) => all.push(m) } });
+  let mode: 'gone' | 'throw' = 'gone';
+  stubReader(h, () => {
+    if (mode === 'throw') throw new Error('boom');
+    return { conversation: null, reason: "Claude's session file is gone." };
+  });
+  const run = await sessionRun(h);
+  const url = `/v1/runs/${run.id}/conversation`;
+
+  assert.deepEqual(ok(await call(h, 'GET', url), ConversationResponseSchema), {
+    conversation: null,
+    reason: "Claude's session file is gone.",
+  });
+  assert.equal(conv().length, 0);
+
+  mode = 'throw';
+  assert.deepEqual(ok(await call(h, 'GET', url), ConversationResponseSchema), {
+    conversation: null,
+    reason: "This run's conversation couldn't be read.",
+  });
+  assert.equal(conv().length, 1);
+  assert.match(conv()[0] ?? '', /boom/);
+});
+
+test('conversation: a tombstoned job still serves it (cwd null)', async () => {
+  const h = harness();
+  const cwds: (string | null)[] = [];
+  stubReader(h, (_id, o) => {
+    cwds.push(o.cwd);
+    return { conversation: CONVERSATION, reason: null };
+  });
+  const run = await sessionRun(h);
+  const url = `/v1/runs/${run.id}/conversation`;
+  ok(await call(h, 'GET', url), ConversationResponseSchema);
+  await call(h, 'DELETE', `/v1/jobs/${run.job_id}`);
+  const r = ok(await call(h, 'GET', url), ConversationResponseSchema);
+  assert.equal(r.conversation?.brief, 'the launch prompt');
+  assert.deepEqual(cwds, [h.cwd, null]);
+});
+
+test('GET /v1/runs/:id sets conversation_available', async () => {
+  const h = harness();
+  const job = await daily(h);
+  const run = startRun(h, job.id);
+  const flag = async () =>
+    ok(await call(h, 'GET', `/v1/runs/${run.id}`), RunResponseSchema).conversation_available;
+
+  stubReader(h, () => ({ conversation: CONVERSATION, reason: null }));
+  assert.equal(await flag(), false); // no session
+  h.ctx.runs.setSession(run.id, 'sess-1');
+  assert.equal(await flag(), true);
+  stubReader(h, null);
+  assert.equal(await flag(), false); // adapter cannot read
+});
+
+test('the conversation route needs auth like every /v1 route', async () => {
+  const h = harness();
+  const run = await sessionRun(h);
+  const res = await h.app.request(`/v1/runs/${run.id}/conversation`);
+  assert.equal(res.status, 401);
+  const bad = await h.app.request(`/v1/runs/${run.id}/conversation`, {
+    headers: { Authorization: 'Bearer nope' },
+  });
+  assert.equal(bad.status, 401);
 });
 
 test('summary=1 returns counts and the last 30', async () => {
