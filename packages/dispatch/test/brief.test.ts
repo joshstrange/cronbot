@@ -71,6 +71,15 @@ test('how to finish lists the three report commands with the bin and run id', ()
   assert.match(b, /ends without a report shows this run to the user/);
 });
 
+test('how to finish asks for a closing summary before the report, even when nothing needs the user', () => {
+  const b = renderBrief(job(), 'r7', opts);
+  const summary = b.indexOf('write a closing summary as a normal message');
+  assert.ok(summary > b.indexOf('## How to finish'), 'summary instruction is under How to finish');
+  assert.ok(summary < b.indexOf(`${BIN} report nothing --run r7`), 'summary comes before the report commands');
+  assert.match(b, /above all when\nnothing needs the user/);
+  assert.match(b, /reporting it, as your last action/);
+});
+
 // Built from pieces so the repo hygiene scan does not match this file.
 const PERSONAL_NAME = new RegExp('jo' + 'sh', 'i');
 
