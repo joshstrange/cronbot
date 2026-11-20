@@ -840,7 +840,7 @@ test('report needs_you responds, then promotes', async () => {
   assert.ok(shown.run.promoted_at);
 });
 
-test('report nothing responds, then quietly closes the terminal', async () => {
+test('report nothing responds, then relabels the terminal and leaves it open', async () => {
   const h = harness();
   const job = await make(h);
   const run = startRun(h, job.id);
@@ -853,9 +853,13 @@ test('report nothing responds, then quietly closes the terminal', async () => {
   assert.equal(r.run.state, 'nothing');
   assert.equal(r.run.reason, 'no new mail');
   const kills = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'kill');
+  const labels = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label');
   assert.equal(kills().length, 0);
-  await waitFor(() => kills().length > 0);
-  assert.deepEqual(kills()[0], ['hc', 'kill', 't1']);
+  await waitFor(() => labels().length > 0);
+  assert.equal(labels()[0]?.[2], 't1');
+  assert.match(labels()[0]?.[3] ?? '', /^cronbot\.tab=.*#closing$/);
+  await new Promise((res) => setTimeout(res, 1800));
+  assert.equal(kills().length, 0, 'the Stop report, not the clock, closes it');
   assert.equal(
     ok(await call(h, 'GET', `/v1/jobs/${job.id}`), JobResponseSchema).job.status,
     'done',
@@ -918,13 +922,17 @@ test('report if_unreported drains the mailbox first, so a mailed nothing still w
   assert.equal(r.run.reason, 'quiet today');
   assert.deepEqual(readdirSync(paths().inbox), []);
   const kills = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'kill');
+  const labels = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label');
   await waitFor(() => kills().length > 0);
   assert.deepEqual(kills()[0], ['hc', 'kill', 't1']);
   const after = h.ctx.runs.get(run.id);
   assert.equal(after.state, 'nothing');
   assert.equal(after.promoted_at, null);
   assert.equal(after.hook_reported, false);
-  assert.equal(h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label').length, 0);
+  assert.equal(after.close_after, null);
+  // Only the #closing relabel, never a promotion.
+  assert.equal(labels().length, 1);
+  assert.match(labels()[0]?.[3] ?? '', /#closing$/);
 });
 
 test('a hook payload the adapter ignores makes the report a no-op', async () => {

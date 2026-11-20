@@ -11,6 +11,7 @@
 //   STUB_HC_RUN_GARBLED `run` exits 0 with output that is not JSON. "started": the
 //                       terminal did start (it is added to STUB_HC_LIVE_FILE with its
 //                       labels and name); "lost": it did not
+//   STUB_HC_LABEL_FAIL  "1": every `label` fails
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
@@ -79,6 +80,7 @@ if (cmd === 'ls') {
   }
   out = { address: 't42', name, state: 'live', turn: 0 };
 } else if (cmd === 'label') {
+  if (process.env.STUB_HC_LABEL_FAIL === '1') fail('unreachable', 'label refused');
   const live = loadLive();
   const t = live.find((x) => x.address === argv[1]);
   if (t) {

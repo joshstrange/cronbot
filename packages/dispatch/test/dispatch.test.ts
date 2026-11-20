@@ -34,8 +34,9 @@ import { type Stubs, useStubs } from '@cronbot/testkit';
 import { type Ctx, makeCtx, resolveCronbotBin } from '../src/ctx.js';
 import { degrade } from '../src/degrade.js';
 import { drainInbox, INBOX_RECLAIM_MS, queueReport } from '../src/inbox.js';
-import { hcNameFor, launch } from '../src/launch.js';
-import { promote, quietClose } from '../src/promote.js';
+import { hcNameFor, launch, tabLabelFor } from '../src/launch.js';
+import { handleReport } from '../src/report.js';
+import { armQuietClose, promote, quietClose } from '../src/promote.js';
 import { fire, tick, tryLock } from '../src/tick.js';
 
 const ZONE = 'America/New_York';
@@ -1207,7 +1208,7 @@ function emptyInbox(): string {
 
 const inboxFiles = (): string[] => readdirSync(paths().inbox).sort();
 
-test('dispatch: drainInbox applies a nothing report → run nothing, terminal killed (quietClose), file deleted', async () => {
+test('dispatch: drainInbox applies a nothing report → run nothing, terminal relabelled #closing, not killed, file deleted', async () => {
   const h = harness();
   emptyInbox();
   const run = await hiddenRun(h);
@@ -1221,11 +1222,13 @@ test('dispatch: drainInbox applies a nothing report → run nothing, terminal ki
   assert.equal(after.reason, 'no new mail');
   assert.equal(h.job(run.job_id).status, 'done');
   assert.deepEqual(inboxFiles(), []);
-  await until(() => h.stubs.calls().some((c) => c[1] === 'kill'));
+  await until(() => h.stubs.calls().some((c) => c[1] === 'label'));
   assert.deepEqual(
-    h.stubs.calls().find((c) => c[1] === 'kill'),
-    ['hc', 'kill', 't42'],
+    h.stubs.calls().find((c) => c[1] === 'label'),
+    ['hc', 'label', 't42', `cronbot.tab=${after.tab_label}#closing`],
   );
+  await new Promise((r) => setTimeout(r, 1800));
+  assert.ok(!h.stubs.calls().some((c) => c[1] === 'kill'));
   assert.ok(
     h.logs.some((l) => l.includes(run.id) && l.includes('applied')),
     h.logs.join('\n'),
@@ -1407,4 +1410,114 @@ test('a needs_you run with no terminal is never stamped', async () => {
   await tick(h.ctx);
   assert.equal(h.ctx.runs.get(run.id).tab_closed_at, null);
   assert.equal(h.ctx.runs.waiting().length, 1);
+});
+
+// --- close a quiet run's terminal when its turn ends ----------------------------
+
+const killCalls = (h: Harness): string[][] => h.stubs.calls().filter((c) => c[1] === 'kill');
+
+async function quietReported(h: Harness): Promise<Run> {
+  const run = await hiddenRun(h);
+  h.stubs.setLive([
+    { address: 't42', labels: { cronbot: '1', 'cronbot.tab': run.tab_label ?? '' } },
+  ]);
+  const handled = handleReport(
+    h.ctx,
+    run.id,
+    { outcome: 'nothing', reason: 'quiet' },
+    {
+      deferEffects: false,
+    },
+  );
+  await handled.runEffects();
+  return h.ctx.runs.get(run.id);
+}
+
+test('a quiet report relabels the terminal and does not kill it', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  assert.ok(run.close_after !== null);
+  assert.ok(
+    h.stubs
+      .calls()
+      .some(
+        (c) =>
+          c[1] === 'label' && c[2] === 't42' && c[3] === `cronbot.tab=${run.tab_label}#closing`,
+      ),
+    JSON.stringify(h.stubs.calls()),
+  );
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.equal(killCalls(h).length, 0);
+});
+
+test('the Stop report after a quiet report kills the terminal after the delay', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  const handled = handleReport(
+    h.ctx,
+    run.id,
+    { outcome: 'if_unreported' },
+    { deferEffects: false },
+  );
+  await handled.runEffects();
+  await until(() => killCalls(h).length > 0);
+  assert.deepEqual(killCalls(h)[0], ['hc', 'kill', 't42']);
+  assert.equal(h.ctx.runs.get(run.id).close_after, null);
+});
+
+test('a failed relabel falls back to the 1.5 s close', async () => {
+  const h = harness();
+  process.env['STUB_HC_LABEL_FAIL'] = '1';
+  const run = await hiddenRun(h);
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  const handled = handleReport(
+    h.ctx,
+    run.id,
+    { outcome: 'nothing', reason: 'quiet' },
+    {
+      deferEffects: false,
+    },
+  );
+  await handled.runEffects();
+  await until(() => killCalls(h).length > 0);
+  assert.equal(h.ctx.runs.get(run.id).close_after, null);
+  assert.ok(
+    h.logs.some((l) => l.includes('relabel t42 failed')),
+    h.logs.join('\n'),
+  );
+});
+
+test('tick closes a terminal whose close_after has passed, and clears it', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  h.setRun(run.id, { close_after: h.clock.now.minus({ minutes: 1 }).toUTC().toISO() });
+  await tick(h.ctx);
+  assert.ok(h.stubs.calls().some((c) => c[1] === 'keep' && c[2] === 't42' && c.includes('--off')));
+  assert.deepEqual(killCalls(h)[0], ['hc', 'kill', 't42']);
+  assert.equal(h.ctx.runs.get(run.id).close_after, null);
+});
+
+test('tick leaves a close that is not yet due alone', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  await tick(h.ctx);
+  assert.equal(killCalls(h).length, 0);
+  assert.ok(h.ctx.runs.get(run.id).close_after !== null);
+});
+
+test('a launch during the closing window is not skipped', async () => {
+  const h = harness();
+  const job = h.due();
+  const label = tabLabelFor(job, START, h.ctx.config);
+  h.stubs.setLive([{ address: 't9', labels: { cronbot: '1', 'cronbot.tab': `${label}#closing` } }]);
+  const res = await launch(job, START, h.ctx, { promote: false, consume: true });
+  assert.notEqual(res.outcome, 'skipped');
+});
+
+test('armQuietClose with no terminal only clears the close', async () => {
+  const h = harness();
+  const run = await quietReported(h);
+  h.setRun(run.id, { terminal: null });
+  await armQuietClose(h.ctx.runs.get(run.id), h.ctx);
+  assert.equal(h.ctx.runs.get(run.id).close_after, null);
 });

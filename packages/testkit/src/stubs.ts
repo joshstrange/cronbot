@@ -42,6 +42,7 @@ export function useStubs(): Stubs {
   delete process.env['STUB_HC_LIVE'];
   delete process.env['STUB_HC_NAME_TAKEN'];
   delete process.env['STUB_HC_RUN_GARBLED'];
+  delete process.env['STUB_HC_LABEL_FAIL'];
   delete process.env['STUB_HERDR_MODE'];
   return {
     calls: () =>

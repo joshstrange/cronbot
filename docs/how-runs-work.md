@@ -30,10 +30,12 @@ cronbot report nothing  --reason "no new email since Tue"
 cronbot report snooze 1d --reason "PR still in review"
 ```
 
-- **nothing**: recorded, then the terminal is closed after the server has
-  replied, so the agent's own call returns cleanly. A one-off becomes done; a
+- **nothing**: recorded. The terminal stays open until the agent's turn ends (its
+  Stop hook), then closes; if that never arrives, the next tick closes it within
+  5 minutes. Meanwhile the tab is relabelled `<label>#closing`, so a launch of the
+  same job is not skipped as "tab already open". A one-off becomes done; a
   recurring job simply waits for its next occurrence.
-- **snooze D**: recorded, terminal closed. A one-off has its due time moved to
+- **snooze D**: recorded, terminal closed the same way. A one-off has its due time moved to
   now plus D. A recurring job gets a retry at now plus D and its series is
   untouched. If the retry would land at or after the next regular occurrence it
   is dropped, and the reason says so.
@@ -193,17 +195,17 @@ Manual end-to-end run on 2026-11-14 on macOS with herdr-core 0.1.21, Claude Code
 Codex 0.167.0. It used a scratch state dir and server and its own Herdr space; agents were started by
 real `cronbot tick` and `cronbot fire` calls.
 
-| Case                                  | Claude                                                    | Codex                                                                                                                      |
-| ------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Report `nothing`                      | stays hidden, reason recorded, terminal closed            | same, through the mailbox                                                                                                  |
-| Report `snooze 1h` on a recurring job | hidden; `retry_due` = now + 1h, series due unchanged      | same, through the mailbox                                                                                                  |
-| Report `needs-you`                    | tab appears in the space, notification sent               | same                                                                                                                       |
-| Agent ends its turn without reporting | promoted within seconds (Stop hook)                       | promoted through `notify`                                                                                                  |
-| Permission prompt in `manual` mode    | promoted through the Notification hook                    | —                                                                                                                          |
-| `report` in `manual` mode             | runs without a prompt (the per-run allow rule)            | —                                                                                                                          |
-| `fire` (not `--quiet`)                | tab appears at once; the job is left alone                | same                                                                                                                       |
-| Space already holds 8 tabs            | falls back to a notification; the hidden agent is stopped | same                                                                                                                       |
-| `read-only` mode                      | —                                                         | the sandbox blocks the mailbox, so the agent asks for approval and stays hidden until the 30-minute backstop (known limit) |
+| Case                                  | Claude                                                                                    | Codex                                                                                                                      |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Report `nothing`                      | stays hidden, reason recorded, terminal closed when the agent's turn ends (5 min at most) | same, through the mailbox                                                                                                  |
+| Report `snooze 1h` on a recurring job | hidden; `retry_due` = now + 1h, series due unchanged                                      | same, through the mailbox                                                                                                  |
+| Report `needs-you`                    | tab appears in the space, notification sent                                               | same                                                                                                                       |
+| Agent ends its turn without reporting | promoted within seconds (Stop hook)                                                       | promoted through `notify`                                                                                                  |
+| Permission prompt in `manual` mode    | promoted through the Notification hook                                                    | —                                                                                                                          |
+| `report` in `manual` mode             | runs without a prompt (the per-run allow rule)                                            | —                                                                                                                          |
+| `fire` (not `--quiet`)                | tab appears at once; the job is left alone                                                | same                                                                                                                       |
+| Space already holds 8 tabs            | falls back to a notification; the hidden agent is stopped                                 | same                                                                                                                       |
+| `read-only` mode                      | —                                                                                         | the sandbox blocks the mailbox, so the agent asks for approval and stays hidden until the 30-minute backstop (known limit) |
 
 Not verified: Linux, since herdr-core on Linux is still unconfirmed. Not verified: Codex `ask` mode
 without the mailbox.

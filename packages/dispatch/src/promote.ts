@@ -1,4 +1,4 @@
-import { type Job, NotFound, type Run } from '@cronbot/core';
+import { type Job, KILL_DELAY_MS, NotFound, type Run } from '@cronbot/core';
 import { HerdrError } from '@cronbot/herdr';
 import { findOnPath } from '@cronbot/platform';
 import type { Ctx } from './ctx.js';
@@ -52,6 +52,26 @@ export function quietClose(run: Run, ctx: Ctx, delayMs = 1500): void {
   setTimeout(() => {
     void closeTerminal(address, ctx);
   }, delayMs);
+}
+
+/**
+ * A quiet report (`nothing`, `snooze`) leaves the terminal open until the
+ * agent's turn ends. Relabel its tab `<label>#closing` so a launch of the same
+ * job is not skipped meanwhile; the Stop report (or the tick backstop) then
+ * closes it. A failed relabel gives up on waiting and closes after the usual delay.
+ */
+export async function armQuietClose(run: Run, ctx: Ctx): Promise<void> {
+  if (!run.terminal) {
+    ctx.runs.clearClose(run.id);
+    return;
+  }
+  try {
+    await ctx.herdr.label(run.terminal, { 'cronbot.tab': `${run.tab_label}#closing` });
+  } catch (e) {
+    ctx.log(`relabel ${run.terminal} failed: ${errorText(e)}`);
+    ctx.runs.clearClose(run.id);
+    quietClose(run, ctx, KILL_DELAY_MS);
+  }
 }
 
 function liveJob(ctx: Ctx, id: string): Job | null {

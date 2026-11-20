@@ -1,7 +1,7 @@
 import { applyReport, type Effect, type Run } from '@cronbot/core';
 import type { Report } from '@cronbot/protocol';
 import type { Ctx } from './ctx.js';
-import { errorText, promote, quietClose } from './promote.js';
+import { armQuietClose, errorText, promote, quietClose } from './promote.js';
 
 export interface HandleReportOptions {
   /**
@@ -31,6 +31,8 @@ async function applyEffects(run: Run, effects: Effect[], ctx: Ctx): Promise<void
       }
     } else if (effect.kind === 'kill') {
       quietClose(run, ctx, effect.delayMs);
+    } else if (effect.kind === 'closing') {
+      await armQuietClose(run, ctx);
     }
   }
 }
