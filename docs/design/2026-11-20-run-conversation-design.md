@@ -3,13 +3,13 @@
 ## Intent
 
 Runs start hidden, and a quiet one (`report nothing` or `snooze`) never shows a
-tab. That is fine, and Josh wants to keep it. What he misses from
+tab. That is fine, and the user wants to keep it. What they miss from
 claude-reminders is the agent's own account of what it did: the
-heeler-upstream-sync agent used to end its tab with what it had updated. Today
+daily upstream-sync agent used to end its tab with what it had updated. Today
 the web UI shows only the one-line report reason and a `claude --resume`
 command for a terminal.
 
-He wants to open any run in the web UI, on the Mac or the phone, and read its
+They want to open any run in the web UI, on the Mac or the phone, and read its
 conversation: what the agent said at each step and its closing write-up.
 
 There are two parts, and the first is a prerequisite for the second:
@@ -18,7 +18,7 @@ There are two parts, and the first is a prerequisite for the second:
    or `snooze`, `applyReport` yields a `kill` effect, and `quietClose` closes
    the terminal 1.5 s later (`KILL_DELAY_MS`, `packages/dispatch/src/promote.ts`).
    The agent is still mid-turn: the report is a Bash call, and the agent's
-   closing message comes after it. Run 3d1d257a (2026-11-20, heeler) shows
+   closing message comes after it. Run 3d1d257a (2026-11-20, an upstream-sync job) shows
    this. Its transcript ends with an API request at 15:06:54, the second the
    run ended. Neither the `report` tool call nor any final text made it to disk.
    A viewer alone would show the work but never the write-up.
@@ -32,7 +32,7 @@ There are two parts, and the first is a prerequisite for the second:
   transcript.
 - From any run in the web UI that has a Claude session, a **Conversation**
   link opens a page showing that run's conversation as a readable thread (the
-  view Josh picked):
+  view the user picked):
   - the brief, collapsed, at the top;
   - each agent text message, in order, as prose (Markdown rendered);
   - each tool call as a one-line collapsed **step** ("Ran `git fetch upstream`",
@@ -48,7 +48,7 @@ There are two parts, and the first is a prerequisite for the second:
   `api-request`, `mode`, `cost-state`, …). They are not shown.
 - Live streaming. The page shows the transcript as it is when loaded; a
   reload (or a Refresh button) picks up more.
-- Codex. Its adapter does not get a reader in this change. Josh's 21 jobs all
+- Codex. Its adapter does not get a reader in this change. The user's 21 jobs all
   run Claude; Codex runs simply show no Conversation link.
 - Runs imported from claude-reminders. They have no session id, so they get no
   link.
@@ -79,13 +79,13 @@ There are two parts, and the first is a prerequisite for the second:
   knowledge of it lives in the Claude adapter (`packages/agents/src/claude.ts`
   or a sibling file there). Unknown entry types and content blocks are skipped,
   not errors.
-- Josh's `cleanupPeriodDays` is 3650, so transcripts stay on disk for years;
+- The user's `cleanupPeriodDays` is 3650, so transcripts stay on disk for years;
   nothing needs to be copied for retention.
 - Transcripts hold tool output, which can include secrets. The endpoint sits
   behind the same auth as the rest of `/v1` (bearer token or web session
   cookie) and nothing else. It is reachable over the tailnet like every other
   route; that is accepted.
-- Size: today's heeler run is 845 KB and 117 lines, almost all of it tool
+- Size: today's upstream-sync run is 845 KB and 117 lines, almost all of it tool
   output. Long outputs must be cut so the page stays light on a phone.
 - The daemon is the only reader. It runs on the same machine as the agent, as
   the same user.
@@ -106,14 +106,14 @@ There are two parts, and the first is a prerequisite for the second:
    undocumented format, kept inside the adapter.
 2. **Copy the conversation into cronbot when a run ends.** Same parser, but
    the result is stored in cronbot's runs dir. Survives Claude deleting its
-   files, but Josh keeps them for 10 years, so it buys little. It doubles
+   files, but the user keeps them for 10 years, so it buys little. It doubles
    storage, has to wait for the agent to finish writing, and shows nothing
    while a run is going.
 3. **A longer report instead of a transcript.** Ask the agent for a full
    write-up in `--reason`/`--summary`. Cheapest, but it is not the
-   conversation Josh asked to see. Dropped.
+   conversation the user asked to see. Dropped.
 
-Josh chose 1 on 2026-11-20.
+The user chose 1 on 2026-11-20.
 
 ## Decided
 
