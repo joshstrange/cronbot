@@ -1,6 +1,6 @@
 // The mascot: one SVG drawing, its PNG fallbacks, and where the web UI and the README use it.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,19 @@ test('index.html links the icons by root path', () => {
   for (const tag of html.match(/<link\b[^>]*\brel="(?:icon|apple-touch-icon)"[^>]*>/g) ?? []) {
     assert.match(tag, /\bhref="\//, tag);
   }
+});
+
+test('the README opens with the mascot header', () => {
+  const readme = readFileSync(join(REPO, 'README.md'), 'utf8');
+  const first = readme.split('\n').filter((l) => l.trim() !== '').slice(0, 3);
+  assert.deepEqual(first, [
+    `<p align="center"><img src="apps/web/public/favicon.svg" width="128" alt="cronbot's mascot: a smiling calendar page with a green check"></p>`,
+    '<h1 align="center">cronbot</h1>',
+    `<p align="center"><em>it doesn't just remind you. it does it.</em></p>`,
+  ]);
+  const src = /src="([^"]+)"/.exec(first[0]!)![1]!;
+  assert.ok(existsSync(join(REPO, src)), `README image ${src} does not exist`);
+  assert.ok(!readme.includes('[ o o ]'), 'the ASCII robot is still there');
 });
 
 test('apple-touch-icon.png is 180×180 and opaque', () => {

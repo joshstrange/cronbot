@@ -1,12 +1,6 @@
-# cronbot
-
-```
-      .---.
-     [ o o ]   cronbot
-     |  ^  |   it doesn't just remind you. it does it.
-   --'-----'--
-     |_| |_|
-```
+<p align="center"><img src="apps/web/public/favicon.svg" width="128" alt="cronbot's mascot: a smiling calendar page with a green check"></p>
+<h1 align="center">cronbot</h1>
+<p align="center"><em>it doesn't just remind you. it does it.</em></p>
 
 **cronbot schedules AI coding agents.** A reminder tells you to go and check
 something. cronbot goes and checks it: at the time you pick, it starts Claude
