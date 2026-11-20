@@ -1,0 +1,13 @@
+{"type":"mode","mode":"normal"}
+{"type":"attachment","timestamp":"2026-11-20T10:00:00.000Z","attachment":{"type":"x"}}
+{"type":"api-request","timestamp":"2026-11-20T10:00:01.000Z"}
+{"type":"cost-state","cost":0.01}
+{"type":"user","timestamp":"2026-11-20T10:00:02.000Z","isSidechain":false,"message":{"role":"user","content":"Check the build and report."}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:03.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret pondering","signature":"x"}]}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:04.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Starting with the build."}]}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:05.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm run build\necho done","description":"Build the project"}}]}}
+{"type":"user","timestamp":"2026-11-20T10:00:06.000Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"build ok"}]}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:07.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/work/proj/src/a.ts"}}]}}
+{"type":"user","timestamp":"2026-11-20T10:00:08.000Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"const a = 1;"}]}]}}
+{"type":"user","timestamp":"2026-11-20T10:00:09.000Z","isSidechain":false,"message":{"role":"user","content":"ignored meta"},"isMeta":true}
+{"type":"assistant","timestamp":"2026-11-20T10:00:10.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"The build passes."}]}}

@@ -56,6 +56,30 @@ export interface HookInput {
   ignore: boolean;
 }
 
+export type ConversationItem =
+  | { kind: 'message'; role: 'user' | 'agent'; text: string; at: string | null }
+  | {
+      kind: 'step';
+      tool: string;
+      title: string;
+      input: string;
+      output: string | null;
+      output_truncated: boolean;
+      is_error: boolean;
+      at: string | null;
+    };
+
+export interface Conversation {
+  /** The first user text: cronbot's launch prompt. Not in `items`. */
+  prompt: string | null;
+  items: ConversationItem[];
+  /** The last item is agent text: the agent finished its turn. */
+  complete: boolean;
+}
+
+export type ConversationRead =
+  { conversation: Conversation; reason: null } | { conversation: null; reason: string };
+
 export interface AgentAdapter {
   name: AgentName;
   /** Read-only. An unreadable agent config gives true: never block on a guess. */
@@ -69,4 +93,6 @@ export interface AgentAdapter {
   untrustedHelp(cwd: string): string;
   /** Reads the JSON the agent's stop/waiting signal handed to `report --hook-stdin`. */
   parseHookInput(raw: string): HookInput;
+  /** The run's conversation, read from the agent's own session file. */
+  readConversation?(sessionId: string, opts: { cwd: string | null }): ConversationRead;
 }

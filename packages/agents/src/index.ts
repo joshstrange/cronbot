@@ -3,7 +3,16 @@ import { claudeAdapter } from './claude.js';
 import { codexAdapter } from './codex.js';
 import type { AgentAdapter } from './types.js';
 
-export type { AgentAdapter, HookInput, LaunchOptions, LaunchResult, TrustedDir } from './types.js';
+export type {
+  AgentAdapter,
+  Conversation,
+  ConversationItem,
+  ConversationRead,
+  HookInput,
+  LaunchOptions,
+  LaunchResult,
+  TrustedDir,
+} from './types.js';
 export { CLAUDE_SETTINGS_FILE } from './claude.js';
 export { shellQuote } from './shared.js';
 

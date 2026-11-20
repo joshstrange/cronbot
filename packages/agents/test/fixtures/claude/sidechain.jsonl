@@ -1,0 +1,5 @@
+{"type":"user","timestamp":"2026-11-20T10:00:18.000Z","isSidechain":false,"message":{"role":"user","content":"Review it."}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:19.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Delegating."}]}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:20.000Z","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"sub-agent chatter"}]}}
+{"type":"user","timestamp":"2026-11-20T10:00:21.000Z","isSidechain":true,"message":{"role":"user","content":"sub-agent prompt"}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:22.000Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}

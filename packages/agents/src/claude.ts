@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { readClaudeConversation } from './claude-conversation.js';
 import {
   checkMode,
   envPrefix,
@@ -24,7 +25,14 @@ import {
   reportCommand,
   shellQuote,
 } from './shared.js';
-import type { AgentAdapter, HookInput, LaunchOptions, LaunchResult, TrustedDir } from './types.js';
+import type {
+  AgentAdapter,
+  ConversationRead,
+  HookInput,
+  LaunchOptions,
+  LaunchResult,
+  TrustedDir,
+} from './types.js';
 
 export const CLAUDE_SETTINGS_FILE = 'claude-settings.json';
 
@@ -114,6 +122,11 @@ export function claudeAdapter(config: Config): AgentAdapter {
         `Claude Code has never run in ${cwd}, so it would open on the folder-trust dialog ` +
         'instead of the job. Run `claude` there once and accept the dialog.'
       );
+    },
+
+    readConversation(sessionId: string, opts: { cwd: string | null }): ConversationRead {
+      const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+      return readClaudeConversation(sessionId, dir, opts);
     },
 
     parseHookInput(raw: string): HookInput {
