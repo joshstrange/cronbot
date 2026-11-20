@@ -142,11 +142,15 @@ Josh chose 1 on 2026-11-20.
   needs-you` in its closing turn. Today `applyReport` would accept it, write
   `needs_you` over `nothing`, and `waitingToShow()` could then promote a quiet
   run. A `snooze` would move the job a second time. From now on, an explicit
-  report (`needs_you`, `nothing`, `snooze`) on a run that has already reported
-  is refused with a clear error ("run X already reported nothing; a run
-  reports once"). This matches the brief, which says "Run exactly one of
-  these". `if_unreported` keeps its current behaviour, plus the close trigger
-  above. A run is never promoted by this path.
+  report (`needs_you`, `nothing`, `snooze`) on a run **whose deferred close is
+  pending** is refused with a clear error ("run X already reported nothing; a
+  run reports once"). This matches the brief, which says "Run exactly one of
+  these". The rule is deliberately that narrow. Today's legitimate later reports
+  keep working: needs-you then nothing or snooze once the user answered in the
+  shown tab, a report after a `no_report` timeout, and a late report on a
+  skipped run (all pinned by `packages/core/test/runs.test.ts`).
+  `if_unreported` keeps its current behaviour, plus the close trigger above. A
+  run is never promoted by this path.
 - **A closing terminal never blocks the next launch** (my call). `launch` skips
   a job whose tab label is already on a live terminal (`openTab`,
   `packages/dispatch/src/launch.ts`), and a skipped one-off is marked `done`.
