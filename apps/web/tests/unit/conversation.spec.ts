@@ -29,7 +29,6 @@ const run = (over: Partial<Run> = {}): Run =>
     started_at: '2026-11-15T14:00:00.000Z',
     ended_at: '2026-11-15T14:05:00.000Z',
     state: 'needs_you',
-    legacy: false,
     ...over,
   }) as Run;
 

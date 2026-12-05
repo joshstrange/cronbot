@@ -99,8 +99,6 @@ function harness(opts: { config?: string; claudeCommand?: string } = {}): Harnes
     installCommands: () => [],
     uninstallCommands: () => [],
     restartHint: () => '',
-    legacyServicePaths: () => [],
-    legacyUninstallCommands: () => [],
     serviceLoaded: async () => true,
     notify: async (o) => {
       notes.push(o);
@@ -349,15 +347,6 @@ test('open_tab_with_same_label_skips', async () => {
   assert.equal(res.run?.state, 'skipped');
   assert.equal(h.hcRuns().length, 0);
   assert.equal(h.job(job.id).status, 'done', 'a skipped one-off is finished (spec §6)');
-});
-
-test('legacy_remind_tab_label_also_skips', async () => {
-  const h = harness();
-  h.stubs.setLive([{ address: 't8', labels: { remind: '1', 'remind.tab': '⏰ mirror' } }]);
-  const res = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
-  assert.equal(res.outcome, 'skipped');
-  assert.equal(res.detail, 'tab already open (t8)');
-  assert.equal(h.hcRuns().length, 0);
 });
 
 test('recurring_label_carries_the_date_so_yesterday_does_not_block', async () => {

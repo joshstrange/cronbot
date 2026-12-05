@@ -30,10 +30,9 @@ function assertDefaults(c: ReturnType<typeof loadConfig>) {
   assert.deepEqual(c.serve, { port: 7477, hosts: ['127.0.0.1'] });
   assert.equal(c.push_command, null);
   assert.equal(c.notes_file, null);
-  assert.equal(c.compat.claude_reminders_api, false);
   assert.equal(c.user_name, null);
   assert.deepEqual(c.agents, {
-    claude: { command: 'claude', args: ['--chrome'], permission_mode: 'auto', allow_bypass: false },
+    claude: { command: 'claude', args: [], permission_mode: 'auto', allow_bypass: false },
     codex: { command: 'codex', args: [], permission_mode: 'approve-for-me' },
   });
 }
@@ -49,7 +48,7 @@ test('empty file gives defaults', () => {
 
 test('defaults are fresh on every load', () => {
   loadConfig().agents.claude.args.push('--mutated');
-  assert.deepEqual(loadConfig().agents.claude.args, ['--chrome']);
+  assert.deepEqual(loadConfig().agents.claude.args, []);
 });
 
 test('an explicit file path is honoured', () => {
@@ -131,9 +130,9 @@ test('agents table sets command and extra args', () => {
   });
 });
 
-test('claude args can drop the --chrome default', () => {
-  write('[agents.claude]\nargs = []\n');
-  assert.deepEqual(loadConfig().agents.claude.args, []);
+test('claude runs without --chrome unless args asks for it', () => {
+  write('[agents.claude]\nargs = ["--chrome"]\n');
+  assert.deepEqual(loadConfig().agents.claude.args, ['--chrome']);
 });
 
 test('top-level settings load', () => {
@@ -148,8 +147,6 @@ test('top-level settings load', () => {
       '[serve]',
       'port = 8080',
       'hosts = ["127.0.0.1", "::1"]',
-      '[compat]',
-      'claude_reminders_api = true',
       '',
     ].join('\n'),
   );
@@ -161,7 +158,6 @@ test('top-level settings load', () => {
   assert.equal(c.notes_file, '/home/test/notes.md');
   assert.equal(c.user_name, 'Sam');
   assert.deepEqual(c.serve, { port: 8080, hosts: ['127.0.0.1', '::1'] });
-  assert.equal(c.compat.claude_reminders_api, true);
 });
 
 test('errors carry code and status', () => {

@@ -74,8 +74,6 @@ function harness(
       installCommands: () => [],
       uninstallCommands: () => [],
       restartHint: () => '',
-      legacyServicePaths: () => [],
-      legacyUninstallCommands: () => [],
       serviceLoaded: async () => true,
       notify: async () => {},
     },
@@ -560,7 +558,7 @@ test('a consuming fire on a job that is not pending is 409 claimed', async () =>
 
 // --- runs -----------------------------------------------------------------------
 
-test('runs?waiting=1 lists waiting runs and excludes legacy', async () => {
+test('runs?waiting=1 lists waiting runs and excludes acknowledged ones', async () => {
   const h = harness();
   const job = await daily(h);
   const promoted = startRun(h, job.id);
@@ -569,8 +567,12 @@ test('runs?waiting=1 lists waiting runs and excludes legacy', async () => {
   const needsYou = startRun(h, job.id);
   h.set('runs', needsYou.id, { state: 'needs_you' });
   h.clock.now = START.plus({ minutes: 2 });
-  const legacy = startRun(h, job.id);
-  h.set('runs', legacy.id, { state: 'needs_you', legacy: 1, promoted_at: START.toISO() });
+  const seen = startRun(h, job.id);
+  h.set('runs', seen.id, {
+    state: 'needs_you',
+    acknowledged_at: START.toISO(),
+    promoted_at: START.toISO(),
+  });
   h.clock.now = START.plus({ minutes: 3 });
   const quiet = startRun(h, job.id);
   h.ctx.runs.end(quiet.id, 'skipped', 'pile-up');
@@ -677,7 +679,7 @@ test('run detail includes resume_command for a run with a session id', async () 
 // --- conversation --------------------------------------------------------------
 
 const NO_SESSION =
-  "This run has no Claude session. Runs imported from claude-reminders don't keep one.";
+  'This run has no Claude session: it was skipped, or ended before its agent started one.';
 const CONVERSATION = {
   prompt: 'the launch prompt',
   items: [{ kind: 'message' as const, role: 'agent' as const, text: 'done', at: null }],

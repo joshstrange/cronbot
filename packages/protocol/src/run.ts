@@ -35,8 +35,6 @@ export const RunSchema = z.object({
   agent_name: z.string().nullable(),
   tab_label: z.string().nullable(),
   brief_path: z.string().nullable(),
-  /** True for a run synthesised from a claude-reminders `fires[]` entry. */
-  legacy: z.boolean(),
   /** When the person dismissed this run from "Waiting on you". */
   acknowledged_at: z.string().nullable(),
   /** When the run's Herdr tab was seen closed. */

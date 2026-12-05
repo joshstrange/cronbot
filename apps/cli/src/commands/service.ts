@@ -1,9 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readlinkSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { paths } from '@cronbot/core';
-import type { Platform } from '@cronbot/platform';
 import type { Env } from '../env.js';
 
 /** Install and uninstall do nothing but print the platform commands when this is "1". */
@@ -14,31 +11,6 @@ export function isDryInstall(env: Env): boolean {
 /** `<state>/bin/cronbot`: the shim that agents' hooks and briefs run. */
 export function shimPath(): string {
   return join(paths().binDir, 'cronbot');
-}
-
-/** `~/.local/bin/<name>`, where `install --alias` links a second name for the shim. */
-export function aliasPath(name: string): string {
-  return join(homedir(), '.local', 'bin', name);
-}
-
-/**
- * What is at `link` now: nothing, a symlink to `target` (as written, and
- * resolved against the link's dir), a dangling symlink, or something else.
- */
-export function linkState(
-  link: string,
-  target: string,
-): { kind: 'none' | 'ours' | 'dangling' | 'other'; points?: string } {
-  let stat;
-  try {
-    stat = lstatSync(link);
-  } catch {
-    return { kind: 'none' };
-  }
-  if (!stat.isSymbolicLink()) return { kind: 'other' };
-  const points = readlinkSync(link);
-  if (resolve(dirname(link), points) === resolve(target)) return { kind: 'ours', points };
-  return { kind: existsSync(link) ? 'other' : 'dangling', points };
 }
 
 /** A word for sh inside double quotes. */
@@ -68,17 +40,4 @@ export function runCommands(
       if (!tolerant(cmd)) throw new Error(`${cmd.join(' ')} failed: ${why}`);
     }
   }
-}
-
-/**
- * Stop and remove the piece-1 `serve` and `tick` services when their files
- * are still installed. Their stop commands fail when nothing is loaded, so
- * failures are reported and passed over.
- */
-export function removeLegacyServices(env: Env, platform: Platform): void {
-  const found = platform.legacyServicePaths().filter((p) => existsSync(p));
-  if (found.length === 0) return;
-  runCommands(env, platform.legacyUninstallCommands(), () => true);
-  for (const p of found) rmSync(p, { force: true });
-  env.out('removed the old serve and tick services\n');
 }

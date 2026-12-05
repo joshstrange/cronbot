@@ -22,7 +22,7 @@
               <span class="agenda-row__label cb-row-title">{{ label(e.job_id) }}</span>
               <span v-if="e.look.planned" class="cb-caption">{{ sentence(e.look.word) }}</span>
             </span>
-            <StatusChip v-if="e.kind === 'run'" :state="e.state ?? null" :legacy="e.legacy" />
+            <StatusChip v-if="e.kind === 'run'" :state="e.state ?? null" />
           </router-link>
         </li>
       </ul>
@@ -45,8 +45,6 @@ const props = defineProps<{
   label: (jobId: string) => string;
   /** One day only (the day chosen in Month): shown even when it has nothing. */
   only?: string | null;
-  /** Whether a run entry was imported from claude-reminders. */
-  isLegacy?: (e: Entry) => boolean;
 }>();
 
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
@@ -60,10 +58,7 @@ const days = computed(() => {
   return keys.map((key) => ({
     key,
     heading: dayHeading(key, today),
-    entries: (props.byDay.get(key) ?? []).map((e) => {
-      const legacy = props.isLegacy?.(e) ?? false;
-      return { ...e, legacy, look: entryLook(e, legacy) };
-    }),
+    entries: (props.byDay.get(key) ?? []).map((e) => ({ ...e, look: entryLook(e) })),
   }));
 });
 </script>

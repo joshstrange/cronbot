@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'nod
 import { dirname } from 'node:path';
 import type { MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
-import { paths, type Session, type SessionStore } from '@cronbot/core';
+import { ensureStateDir, paths, type Session, type SessionStore } from '@cronbot/core';
 import { UI_HEADER } from '@cronbot/protocol';
 import { HttpError } from './http.js';
 
@@ -20,6 +20,7 @@ export function ensureToken(): string {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
+  ensureStateDir();
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const token = randomBytes(32).toString('hex');
   writeFileSync(file, `${token}\n`, { mode: 0o600 });

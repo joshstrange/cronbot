@@ -19,7 +19,6 @@ const run = (over: Partial<Run> = {}): Run => ({
   agent_name: null,
   tab_label: null,
   brief_path: null,
-  legacy: false,
   acknowledged_at: null,
   tab_closed_at: null,
   waiting: false,
@@ -76,15 +75,6 @@ describe('describeRun', () => {
       detail: 'Herdr is not running',
       status: 'degraded',
       technical: null,
-    });
-  });
-
-  it('describes a legacy run as an imported tab and withholds its machine reason', () => {
-    expect(describeRun(run({ legacy: true, state: 'needs_you', reason: MACHINE }))).toEqual({
-      title: 'Opened a tab',
-      status: 'imported',
-      detail: null,
-      technical: MACHINE,
     });
   });
 

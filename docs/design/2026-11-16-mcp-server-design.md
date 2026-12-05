@@ -50,16 +50,19 @@ clients are Claude Code on the same machine, and claude.ai in piece 4.
 - The public repo carries no personal data. The hygiene test enforces it, so
   docs and tool text describe a generic "chat hub" or "client".
 - MCP's Streamable HTTP transport requires servers to validate `Origin` to
-  stop DNS rebinding. The existing `authenticate` middleware already refuses a
-  foreign `Origin`.
+  stop DNS rebinding. The existing `authenticate` middleware refuses a foreign
+  `Origin`, but it compares against the request's own `Host`, so on its own
+  that does not stop rebinding: a rebound page's `Origin` and `Host` agree.
+  What protects `/mcp` is that it needs the bearer token, which a rebound page
+  never has. (Correction added before the first public release.)
 
 ## Approaches
 
-| | Approach | Trade-off | |
-|---|---|---|---|
-| A | `/mcp` route inside the daemon, calling `ctx.jobs` directly | One process, one port, one token. Shares the `/v1` code paths. | **Picked** |
-| B | Separate `cronbot mcp` stdio process that calls `/v1` over HTTP | Works for local Claude Code, but a remote hub can't spawn a process on this machine. | Later, maybe |
-| C | Generate tools from the `/v1` OpenAPI surface | Every flag becomes an optional parameter, which runs into the wide-schema anti-goal. | Dropped |
+|     | Approach                                                        | Trade-off                                                                            |              |
+| --- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------ |
+| A   | `/mcp` route inside the daemon, calling `ctx.jobs` directly     | One process, one port, one token. Shares the `/v1` code paths.                       | **Picked**   |
+| B   | Separate `cronbot mcp` stdio process that calls `/v1` over HTTP | Works for local Claude Code, but a remote hub can't spawn a process on this machine. | Later, maybe |
+| C   | Generate tools from the `/v1` OpenAPI surface                   | Every flag becomes an optional parameter, which runs into the wide-schema anti-goal. | Dropped      |
 
 **Trust.** Decided: requests to the daemon's own listeners need no
 approval, and only piece 4's public endpoint will.
@@ -111,14 +114,14 @@ approval, and only piece 4's public endpoint will.
 
 - Input, with `additionalProperties: false`:
 
-  | Field | Required | Meaning |
-  |---|---|---|
-  | `text` | yes | The ask, in one line |
-  | `cwd` | yes | Absolute path |
-  | `context` | yes | The brief for an agent that has no memory |
-  | `in` | one of `in`/`at` | Duration: `30m`, `6h`, `3d`, `2w`, `1mo`, `1y` |
-  | `at` | one of `in`/`at` | `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, or `HH:MM` |
-  | `every` | no | Repeat interval, at least 1h |
+  | Field     | Required         | Meaning                                        |
+  | --------- | ---------------- | ---------------------------------------------- |
+  | `text`    | yes              | The ask, in one line                           |
+  | `cwd`     | yes              | Absolute path                                  |
+  | `context` | yes              | The brief for an agent that has no memory      |
+  | `in`      | one of `in`/`at` | Duration: `30m`, `6h`, `3d`, `2w`, `1mo`, `1y` |
+  | `at`      | one of `in`/`at` | `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, or `HH:MM`   |
+  | `every`   | no               | Repeat interval, at least 1h                   |
 
 - Annotations: `readOnlyHint: false`, `destructiveHint: false`,
   `idempotentHint: false`, `openWorldHint: false`.

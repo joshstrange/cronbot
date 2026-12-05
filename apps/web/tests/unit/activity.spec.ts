@@ -39,7 +39,6 @@ const run = (id: string, over: Partial<Run> = {}): Run => ({
   agent_name: null,
   tab_label: null,
   brief_path: null,
-  legacy: false,
   acknowledged_at: null,
   tab_closed_at: null,
   waiting: true,

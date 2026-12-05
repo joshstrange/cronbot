@@ -130,8 +130,7 @@ to be closed. **Dismiss** (`POST /v1/runs/<id>/dismiss`) removes a run from the
 list for good; it stays in history as "needed you". Each tick checks the
 terminals of waiting runs and stamps the ones that are gone as tab-closed, so
 closing the tab in Herdr clears the run within about a minute. A run that never
-got a tab stays until dismissed. Runs imported from claude-reminders are never
-listed. See [web-ui.md](web-ui.md).
+got a tab stays until dismissed. See [web-ui.md](web-ui.md).
 
 ## Anything that is not a clear "nothing" gets promoted
 
@@ -209,8 +208,7 @@ Three limits worth knowing, all specific to Codex:
   from now), whatever the run's outcome.
 - The **pile-up guard** skips a job whose previous occurrence still has an open
   run, hidden runs included, so a slow job never stacks up. Recurring tab names
-  carry the date of the occurrence. During migration it also respects tabs left
-  open by claude-reminders.
+  carry the date of the occurrence.
 
 ## Other limits
 

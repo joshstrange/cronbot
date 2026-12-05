@@ -28,8 +28,6 @@ function harness(dirs = 1) {
       installCommands: () => [],
       uninstallCommands: () => [],
       restartHint: () => '',
-      legacyServicePaths: () => [],
-      legacyUninstallCommands: () => [],
       serviceLoaded: async () => true,
       notify: async () => {},
     },

@@ -72,7 +72,6 @@ function run(id: string, jobId: string, state: Run['state']): Run {
     agent_name: null,
     tab_label: null,
     brief_path: null,
-    legacy: false,
     acknowledged_at: null,
     tab_closed_at: null,
     waiting: false,
@@ -129,23 +128,6 @@ describe('jobs store', () => {
     expect(api.runsPage).toHaveBeenCalledWith({ limit: 200 });
     expect(store.lastOutcome).toEqual({ a: 'needs_you', b: 'nothing' });
     expect(store.byId('b')?.label).toBe('label b');
-  });
-
-  it('load records whether each job’s newest run was imported', async () => {
-    api.listJobs.mockResolvedValue({ jobs: [job('a'), job('b')], now: NOW, warnings: [] });
-    api.runsPage.mockResolvedValue({
-      runs: [
-        { ...run('r3', 'a', 'needs_you'), legacy: true },
-        run('r2', 'b', 'nothing'),
-        // An older run of a: it must not change a's newest.
-        run('r1', 'a', 'nothing'),
-      ],
-      next_before: null,
-    });
-    const store = useJobsStore();
-    await store.load();
-    expect(store.lastOutcome).toEqual({ a: 'needs_you', b: 'nothing' });
-    expect(store.lastLegacy).toEqual({ a: true, b: false });
   });
 });
 
@@ -294,21 +276,6 @@ describe('Upcoming page', () => {
     serve([job('overdue', {}, at(-2, 9))]);
     const { w } = await mountUpcoming();
     expect(row(w, 'overdue').find('.time-cell .cb-caption').text()).toBe('Fri Nov 13');
-    w.unmount();
-  });
-
-  it('a job whose newest run was imported shows a neutral imported dot, not needs you', async () => {
-    serve(
-      [job('a'), job('b', {}, at(1))],
-      [{ ...run('r1', 'a', 'needs_you'), legacy: true }, run('r2', 'b', 'needs_you')],
-    );
-    const { w } = await mountUpcoming();
-    const dot = row(w, 'a').find('.status-dot');
-    expect(dot.attributes('aria-label')).toBe('imported');
-    expect(dot.classes()).toContain('status-neutral');
-    expect(dot.classes()).not.toContain('status-attention');
-    // A run of cronbot's own still reads as itself.
-    expect(row(w, 'b').find('.status-dot').attributes('aria-label')).toBe('needed you');
     w.unmount();
   });
 

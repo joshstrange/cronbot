@@ -26,7 +26,7 @@
 
     <div class="conversation-page__body">
       <div v-if="run" class="conversation-page__meta">
-        <StatusChip :state="run.state" :legacy="run.legacy" />
+        <StatusChip :state="run.state" />
         <time class="cb-caption" :datetime="run.started_at">{{ when(run.started_at) }}</time>
       </div>
 

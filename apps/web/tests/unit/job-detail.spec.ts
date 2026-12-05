@@ -80,7 +80,6 @@ function run(id: string, state: Run['state'], over: Partial<Run> = {}): Run {
     agent_name: null,
     tab_label: null,
     brief_path: null,
-    legacy: false,
     acknowledged_at: null,
     tab_closed_at: null,
     waiting: false,
@@ -518,30 +517,6 @@ describe('Job detail', () => {
     w.unmount();
   });
 
-  it('imported runs have their own group after the others', async () => {
-    setup({
-      runs: [
-        run('l2', 'needs_you', { legacy: true, reason: null }),
-        run('f1', 'failed'),
-        run('l1', 'nothing', { legacy: true, reason: null }),
-      ],
-    });
-    const w = await mountJob();
-    const imported = w.find('[data-history="imported"]');
-    expect(imported.find('h3').text()).toBe('Imported from claude-reminders');
-    expect(imported.findAll('[data-run]').map((r) => r.attributes('data-run'))).toEqual([
-      'l2',
-      'l1',
-    ]);
-    const other = w.find('[data-history="other"]');
-    expect(other.findAll('[data-run]').map((r) => r.attributes('data-run'))).toEqual(['f1']);
-    // After the other runs.
-    const groups = w.findAll('[data-history]').map((g) => g.attributes('data-history'));
-    expect(groups.indexOf('imported')).toBeGreaterThan(groups.indexOf('other'));
-    expect(w.find('[data-history="quiet"]').exists()).toBe(false);
-    w.unmount();
-  });
-
   it('a first load that fails shows the banner with Retry, not a skeleton under it', async () => {
     setup();
     // Nothing cached either: the list fails too.
@@ -568,16 +543,6 @@ describe('Job detail', () => {
     await vi.waitFor(() => expect(w.find('.run-now').exists()).toBe(true));
     await flushPromises();
     expect(w.find('.job-page [data-test="load-error"]').exists()).toBe(false);
-    w.unmount();
-  });
-
-  it('a legacy run says it opened a tab, not that it needed you', async () => {
-    setup({ runs: [run('l1', 'needs_you', { legacy: true, reason: null })] });
-    const w = await mountJob();
-    const legacy = w.find('[data-run="l1"]');
-    expect(legacy.text()).toContain('Opened a tab');
-    expect(legacy.text()).toContain('imported');
-    expect(w.find('[data-history="needed-you"]').exists()).toBe(false);
     w.unmount();
   });
 

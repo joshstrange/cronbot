@@ -17,20 +17,13 @@
 import type { RunState } from '@cronbot/protocol';
 import { computed } from 'vue';
 import { STATUS } from '../outcomes';
-import { runStatus } from '../runs';
 
 const props = defineProps<{
   /** The most recent outcomes, newest first, as `jobRunsSummary` returns them. */
   states: RunState[];
-  /** Per outcome, in the same order: the run was imported from claude-reminders. */
-  legacy?: boolean[];
 }>();
 
-const cells = computed(() =>
-  props.states
-    .map((state, i) => ({ state, ...STATUS[runStatus(state, props.legacy?.[i] ?? false)] }))
-    .reverse(),
-);
+const cells = computed(() => props.states.map((state) => ({ state, ...STATUS[state] })).reverse());
 const summary = computed(
   () =>
     `Last ${props.states.length} runs, oldest first: ${cells.value.map((c) => c.label).join(', ')}`,

@@ -33,7 +33,7 @@
     </div>
 
     <!-- The last outcome: a dot carrying its word as its label. The column stays when there is none. -->
-    <span class="job-row__outcome"><StatusDot :state="lastOutcome" :legacy="lastLegacy" /></span>
+    <span class="job-row__outcome"><StatusDot :state="lastOutcome" /></span>
   </router-link>
 </template>
 
@@ -51,8 +51,6 @@ const props = withDefaults(
     /** The server's clock, for "today". */
     now: string;
     lastOutcome: RunState | null;
-    /** The last run was imported from claude-reminders: it reads as imported, never as needing you. */
-    lastLegacy?: boolean;
     /** Whether the time column names the day; unset, only when it is not today. */
     showDay?: boolean | undefined;
     /** The configured default agent; null until known. */
@@ -61,7 +59,7 @@ const props = withDefaults(
     /** The job open beside the list. */
     active?: boolean;
   }>(),
-  { lastLegacy: false, showDay: undefined, active: false },
+  { showDay: undefined, active: false },
 );
 
 /** What sits in the time column of a job that will not run on its own. */

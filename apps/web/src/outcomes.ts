@@ -1,10 +1,10 @@
-import type { RunStatus } from './runs';
+import type { RunState } from '@cronbot/protocol';
 
 /** The colour family a status reads in: each is a `--cb-<token>` custom property in app.scss. */
 export type StatusToken = 'attention' | 'quiet' | 'danger' | 'neutral' | 'accent';
 
 /** How each run status reads everywhere: its word and its colour token. */
-export const STATUS: Record<RunStatus, { label: string; token: StatusToken }> = {
+export const STATUS: Record<RunState, { label: string; token: StatusToken }> = {
   needs_you: { label: 'needed you', token: 'attention' },
   nothing: { label: 'quiet', token: 'quiet' },
   snoozed: { label: 'snoozed', token: 'neutral' },
@@ -13,5 +13,4 @@ export const STATUS: Record<RunStatus, { label: string; token: StatusToken }> = 
   failed: { label: 'failed', token: 'danger' },
   skipped: { label: 'skipped', token: 'neutral' },
   running: { label: 'running', token: 'accent' },
-  imported: { label: 'imported', token: 'neutral' },
 };

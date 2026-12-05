@@ -18,7 +18,7 @@
         <div v-if="described.detail" class="cb-caption run-row__detail">{{ described.detail }}</div>
       </div>
       <div class="run-row__side">
-        <StatusChip :state="run.state" :legacy="run.legacy" />
+        <StatusChip :state="run.state" />
         <time class="cb-caption run-row__when" :datetime="run.started_at">{{
           when(run.started_at)
         }}</time>

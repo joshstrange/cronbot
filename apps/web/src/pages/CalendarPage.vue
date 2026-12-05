@@ -74,7 +74,6 @@
           :label="store.label"
           :selected="selected"
           :compact="!wide"
-          :is-legacy="isLegacy"
           @select="selectDay"
         />
       </div>
@@ -85,7 +84,6 @@
           :by-day="store.byDay"
           :label="store.label"
           :only="selected"
-          :is-legacy="isLegacy"
         />
         <div v-else-if="loading" class="calendar__skeleton" aria-hidden="true">
           <q-skeleton v-for="n in 3" :key="n" type="text" class="calendar__skeleton-line" />
@@ -108,12 +106,7 @@
           <q-skeleton type="text" class="calendar__skeleton-line" />
         </div>
       </div>
-      <AgendaList
-        v-else-if="store.data"
-        :by-day="store.byDay"
-        :label="store.label"
-        :is-legacy="isLegacy"
-      />
+      <AgendaList v-else-if="store.data" :by-day="store.byDay" :label="store.label" />
     </div>
   </div>
 </template>
@@ -131,7 +124,7 @@ import PageHeader from '../components/ui/PageHeader.vue';
 import SegmentedControl from '../components/ui/SegmentedControl.vue';
 import { usePolling } from '../composables/usePolling';
 import { useSessionStore } from '../stores/session';
-import { currentMonth, localDayKey, useCalendarStore, type Entry } from '../stores/calendar';
+import { currentMonth, localDayKey, useCalendarStore } from '../stores/calendar';
 import { storeToRefs } from 'pinia';
 
 type View = 'month' | 'agenda';
@@ -174,15 +167,6 @@ const agendaPane = ref<HTMLElement | null>(null);
 // The agenda opens at today in the current month and at the top of any other: on first load, on
 // switching to it, on a new month and on Today. A poll of the same month never moves it.
 let pendingScroll = true;
-
-/** Runs imported from claude-reminders: the store's entries do not carry the flag. */
-const legacyRuns = computed(
-  () =>
-    new Set(
-      (store.data?.runs ?? []).filter((r) => r.legacy).map((r) => `${r.job_id}@${r.started_at}`),
-    ),
-);
-const isLegacy = (e: Entry) => e.kind === 'run' && legacyRuns.value.has(`${e.job_id}@${e.at}`);
 
 // A failed load is a banner with Retry, not a toast every poll. A lapsed session still goes to
 // sign-in through the polling's error handler.

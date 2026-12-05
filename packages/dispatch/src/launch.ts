@@ -120,17 +120,10 @@ export function agentNotFound(agent: AgentName, config: Config): string {
   );
 }
 
-/** The address of a live terminal already holding this tab label (current or legacy labels). */
+/** The address of a live terminal already holding this tab label. */
 async function openTab(tabLabel: string, ctx: Ctx): Promise<string | null> {
-  const guards: Record<string, string>[] = [
-    { cronbot: '1', 'cronbot.tab': tabLabel },
-    { remind: '1', 'remind.tab': tabLabel },
-  ];
-  for (const labels of guards) {
-    const hits = await ctx.herdr.terminals(labels);
-    if (hits[0]) return hits[0].address;
-  }
-  return null;
+  const hits = await ctx.herdr.terminals({ cronbot: '1', 'cronbot.tab': tabLabel });
+  return hits[0]?.address ?? null;
 }
 
 /** The live terminal hc started for this run, if any, found by its `cronbot.run` label. */
@@ -165,7 +158,7 @@ export function recordEnd(
  * hc terminal with only cronbot labels, so the Herdr window never sees it.
  * No notification. Needs only hc, never the window.
  *
- * - An open terminal with the same tab label (or the legacy `remind.tab`) → skipped.
+ * - An open terminal with the same tab label → skipped.
  * - A cwd the job's agent has not trusted → degraded, with the agent's help text.
  * - An agent program not found on PATH → degraded (never a run that cannot start).
  * - Herdr unreachable → defer, and no run is kept. When starting the terminal itself fails

@@ -26,7 +26,6 @@ const run = (over: Partial<Run> = {}): Run => ({
   agent_name: null,
   tab_label: null,
   brief_path: null,
-  legacy: false,
   acknowledged_at: null,
   tab_closed_at: null,
   waiting: false,
@@ -51,20 +50,19 @@ beforeEach(() => {
 });
 
 describe('RunRow', () => {
-  it('describes a legacy run in words and keeps its machine reason out of the row', async () => {
-    const legacy = run({
-      legacy: true,
+  it('describes a run in words and keeps its machine reason out of the row', async () => {
+    const r = run({
       reason: 'space=a tab=b terminal=c',
       terminal: 't-9',
       session_id: 's-7',
     });
-    api.getRunDetail.mockResolvedValue(detailOf(legacy));
-    const w = mountRow({ run: legacy });
+    api.getRunDetail.mockResolvedValue(detailOf(r));
+    const w = mountRow({ run: r });
 
     expect(w.attributes('data-run')).toBe('r1');
-    expect(w.text()).toContain('Opened a tab');
-    expect(w.find('.status-chip').text()).toBe('imported');
-    expect(w.find('.status-chip').classes()).toContain('status-neutral');
+    expect(w.text()).toContain('Needed you');
+    expect(w.find('.status-chip').text()).toBe('needed you');
+    expect(w.find('.status-chip').classes()).toContain('status-attention');
     expect(w.text()).not.toContain('space=a');
 
     await w.trigger('click');

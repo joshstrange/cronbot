@@ -9,7 +9,6 @@ export * from './conversation.js';
 export * from './options.js';
 export * from './report.js';
 export * from './errors.js';
-export * from './compat.js';
 export * from './calendar.js';
 export * from './ui.js';
 

@@ -114,7 +114,7 @@ cronbot next                      the soonest one
 cronbot show <id>                 full record as JSON
 cronbot edit <id> --text ...      change one in place, keeping its id
 cronbot snooze <id> 1w            push the whole series further out
-cronbot daemon                    the resident service (cronbot serve is an old alias)
+cronbot daemon                    the resident service
 cronbot ui                        sign-in link for the web UI
 cronbot done <id>                 mark it done without running it
 cronbot rm <id>...                cancel it

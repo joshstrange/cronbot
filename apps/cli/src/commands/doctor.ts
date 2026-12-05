@@ -18,6 +18,7 @@ import {
   type DoctorDeps,
   herdrChecks,
   serviceChecks,
+  stateDirChecks,
 } from '@cronbot/dispatch';
 import { herdr } from '@cronbot/herdr';
 import { getPlatform, setupPath } from '@cronbot/platform';
@@ -70,6 +71,8 @@ export const doctor: Register = (program, env) => {
         config = undefined;
       }
       const cfg = config ?? loadConfig(join(paths().configDir, '.cronbot-no-such-config'));
+
+      for (const c of stateDirChecks()) line(c.level, c.name, c.detail);
 
       // Read-only: doctor looks at the store and never creates or migrates it.
       let db: Db | null = null;

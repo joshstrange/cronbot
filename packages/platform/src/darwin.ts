@@ -8,7 +8,6 @@ import type {
 } from './types.js';
 
 const DAEMON_LABEL = 'com.cronbot.daemon';
-const LEGACY_LABELS = ['com.cronbot.serve', 'com.cronbot.tick'];
 export const TERMINAL_NOTIFIERS = [
   '/opt/homebrew/bin/terminal-notifier',
   '/usr/local/bin/terminal-notifier',
@@ -103,14 +102,6 @@ export function darwinPlatform(deps: PlatformDeps): Platform {
 
     uninstallCommands(): string[][] {
       return [['launchctl', 'bootout', `${domain()}/${DAEMON_LABEL}`]];
-    },
-
-    legacyServicePaths(): string[] {
-      return LEGACY_LABELS.map((l) => join(agentsDir(), `${l}.plist`));
-    },
-
-    legacyUninstallCommands(): string[][] {
-      return LEGACY_LABELS.map((l) => ['launchctl', 'bootout', `${domain()}/${l}`]);
     },
 
     async serviceLoaded(): Promise<boolean> {

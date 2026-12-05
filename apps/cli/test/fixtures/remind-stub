@@ -1,9 +1,0 @@
-# A stand-in for claude-reminders' bin/remind (no .py suffix, like the real one).
-# `cronbot import --verify-with` only calls resolve(record).
-import datetime
-from zoneinfo import ZoneInfo
-
-
-def resolve(r):
-    """Wall clock + zone -> an instant."""
-    return datetime.datetime.fromisoformat(r["due"]).replace(tzinfo=ZoneInfo(r["tz"]))

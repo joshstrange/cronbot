@@ -60,8 +60,6 @@ export interface Run {
    * that it is waiting (see `applyReport`). Null when no hold is pending.
    */
   promote_after: string | null;
-  /** A run synthesised from a claude-reminders `fires[]` entry. */
-  legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
   hook_reported: boolean;
   /**
@@ -141,12 +139,10 @@ const FINISHES_ONE_OFF: ReadonlySet<RunState> = new Set([
 
 /**
  * Whether a run is waiting on the user: asking for them (promoted, or
- * needs-you) and neither dismissed nor its tab closed. Imported legacy runs
- * never are. `RunStore.waiting` is the SQL twin of this.
+ * needs-you) and neither dismissed nor its tab closed. `RunStore.waiting` is the SQL twin of this.
  */
 export function isWaiting(run: Run): boolean {
   return (
-    !run.legacy &&
     run.acknowledged_at === null &&
     run.tab_closed_at === null &&
     (run.promoted_at !== null || run.state === 'needs_you')
@@ -164,7 +160,6 @@ function toRun(row: RunsTable): Run {
     ...row,
     agent: row.agent as AgentName,
     state: row.state as RunState,
-    legacy: row.legacy !== 0,
     hook_reported: row.hook_reported !== 0,
     consume: row.consume !== 0,
   };
@@ -273,7 +268,6 @@ export class RunStore {
         tab_closed_at: null,
         close_after: null,
         promote_after: null,
-        legacy: 0,
         hook_reported: 0,
         consume: consume ? 1 : 0,
       };
@@ -406,7 +400,6 @@ export class RunStore {
     return this.db
       .selectFrom('runs')
       .selectAll()
-      .where('legacy', '=', 0)
       .where('acknowledged_at', 'is', null)
       .where('tab_closed_at', 'is', null)
       .where((eb) => eb.or([eb('promoted_at', 'is not', null), eb('state', '=', 'needs_you')]))

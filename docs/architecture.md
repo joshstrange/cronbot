@@ -33,8 +33,7 @@ dependencies external.
   tick has started for 3 minutes of awake time or one tick has run for more than
   15 minutes. It measures with the monotonic clock, so a sleeping laptop is not
   a stall.
-- `cronbot serve` is a deprecated alias of `cronbot daemon`. `cronbot tick`
-  remains for `--dry-run` and manual runs; it shares the tick's lock, so it never
+- `cronbot tick` remains for `--dry-run` and manual runs; it shares the tick's lock, so it never
   overlaps the daemon's.
 - Every other CLI command is a thin client of the HTTP API.
 
@@ -49,7 +48,7 @@ dependencies external.
 | `packages/agents` | the Claude Code and Codex adapters: launch arguments, hook wiring, trust checks. |
 | `packages/platform` | launchd and systemd, desktop notifications, PATH repair. |
 | `packages/dispatch` | brief, launch, promote, degrade, tick, fire, applying reports, the report mailbox. |
-| `packages/server` | the Hono app: routes, sessions and the web UI mount, optional claude-reminders compatibility, listen. |
+| `packages/server` | the Hono app: routes, sessions, the MCP endpoint and the web UI mount, listen. |
 | `apps/web` | the web UI: Quasar, Vue 3, Vite, Pinia. Built to static files that the daemon serves. |
 | `packages/testkit` | private, test-only: temp state, stub `hc`, stub Herdr app, stub agent. |
 | `apps/cli` | the `cronbot` command. Wires everything together. |

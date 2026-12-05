@@ -103,9 +103,7 @@ describe('theme', () => {
   });
 
   it('dead code from before the makeover is gone', () => {
-    expect(existsSync(resolve(SRC, 'components/OutcomeChip.vue'))).toBe(
-      false,
-    );
+    expect(existsSync(resolve(SRC, 'components/OutcomeChip.vue'))).toBe(false);
     expect(Object.keys(outcomes)).toEqual(['STATUS']);
     expect(Object.keys(format)).not.toContain('kindIcon');
   });

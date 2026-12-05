@@ -30,7 +30,6 @@ const run = (over: Partial<Run>): Run => ({
   agent_name: null,
   tab_label: null,
   brief_path: null,
-  legacy: false,
   acknowledged_at: null,
   tab_closed_at: null,
   waiting: false,
@@ -177,12 +176,6 @@ describe('calendar words', () => {
       planned: false,
     });
     expect(entryLook(e('run', 'needs_you'))).toMatchObject({ token: 'attention', planned: false });
-    // A legacy run never takes the attention colour.
-    expect(entryLook(e('run', 'needs_you'), true)).toEqual({
-      token: 'neutral',
-      word: 'imported',
-      planned: false,
-    });
     expect(entryLook(e('repeat'))).toEqual({ token: 'accent', word: 'repeats', planned: true });
     expect(entryLook(e('once'))).toEqual({ token: 'accent', word: 'runs once', planned: true });
     expect(entryLook(e('retry'))).toEqual({ token: 'neutral', word: 'retry', planned: true });
@@ -475,19 +468,15 @@ describe('CalendarPage', () => {
     expect(scrolled).toHaveLength(1);
   });
 
-  it('a past run in the agenda carries its status chip; a legacy one reads imported', async () => {
+  it('a past run in the agenda carries its status chip', async () => {
     stubApi(
       response({
-        runs: [
-          run({ id: 'a', started_at: at(2026, 11, 10, 9), state: 'needs_you' }),
-          run({ id: 'b', started_at: at(2026, 11, 11, 9), state: 'needs_you', legacy: true }),
-        ],
+        runs: [run({ id: 'a', started_at: at(2026, 11, 10, 9), state: 'needs_you' })],
       }),
     );
     const { w } = await mountPage(false);
     const chips = w.findAll('.agenda-row .status-chip');
-    expect(chips.map((c) => c.text())).toEqual(['needed you', 'imported']);
-    expect(chips[1]!.classes()).toContain('status-neutral');
+    expect(chips.map((c) => c.text())).toEqual(['needed you']);
   });
 
   it('opens the job from an agenda row by route name', async () => {
@@ -620,15 +609,6 @@ describe('MonthGrid', () => {
     expect(look('2026-11-12')).not.toContain('is-planned');
     expect(look('2026-11-13')).toContain('is-planned');
     expect(look('2026-11-12').sort()).not.toEqual(look('2026-11-13').sort());
-  });
-
-  it('a legacy run never takes the attention colour', () => {
-    const w = mountGrid(new Map([['2026-11-12', [e('run', 'needs_you')]]]), {
-      isLegacy: () => true,
-    });
-    const entry = w.find('[data-day="2026-11-12"] [data-test="day-entry"]');
-    expect(entry.classes()).toContain('status-neutral');
-    expect(entry.attributes('title')).toContain('imported');
   });
 
   it('compact cells show up to four dots and say what they hold', () => {

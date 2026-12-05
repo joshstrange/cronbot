@@ -1,7 +1,9 @@
 <template>
   <!-- Beside the list in Upcoming and Activity (master-detail), a full page under Calendar; either way a plain block, not a q-page. -->
   <div ref="root" class="job-page">
-    <PageHeader :title="job ? job.label : `Job ${id}`" :back="{ name: parent.route }"
+    <PageHeader
+      :title="job ? job.label : `Job ${id}`"
+      :back="{ name: parent.route }"
       :in-pane="route.name !== 'calendar-job'"
     />
 
@@ -61,7 +63,11 @@
             :disable="busy || job.status !== 'pending'"
             @click="snoozing = true"
           />
-          <q-btn outline label="Edit" class="edit" :to="{ name: 'job-edit', params: { id }, query: { from: String(route.name) } }"
+          <q-btn
+            outline
+            label="Edit"
+            class="edit"
+            :to="{ name: 'job-edit', params: { id }, query: { from: String(route.name) } }"
           />
           <q-btn outline icon="more_horiz" aria-label="More actions" class="more">
             <q-menu anchor="bottom right" self="top right">
@@ -114,7 +120,7 @@
         <!-- History -->
         <section class="job-section">
           <h2 class="cb-section job-section__title">History</h2>
-          <HistoryStrip :states="summary?.last ?? []" :legacy="stripLegacy" class="job-strip" />
+          <HistoryStrip :states="summary?.last ?? []" class="job-strip" />
 
           <div v-if="neededYou.length" class="run-group" data-history="needed-you">
             <h3 class="run-group__title cb-caption">Needed you</h3>
@@ -142,12 +148,6 @@
           <div v-if="otherRuns.length" class="run-group" data-history="other">
             <h3 class="run-group__title cb-caption">Other runs</h3>
             <RunRow v-for="run in otherRuns" :key="run.id" :run="run" />
-          </div>
-
-          <!-- Runs carried over from claude-reminders, which opened a tab for every run. -->
-          <div v-if="importedRuns.length" class="run-group" data-history="imported">
-            <h3 class="run-group__title cb-caption">Imported from claude-reminders</h3>
-            <RunRow v-for="run in importedRuns" :key="run.id" :run="run" />
           </div>
 
           <q-btn
@@ -313,32 +313,16 @@ const runs = computed(() => {
   const seen = new Set(recent.value.map((r) => r.id));
   return [...recent.value, ...older.value.filter((r) => !seen.has(r.id))];
 });
-// An imported run says nothing about whether the job needed you or was quiet: it has its own
-// group after the others, never under Needed you.
-const neededYou = computed(() =>
-  runs.value.filter((r) => !r.legacy && NEEDED_YOU.includes(r.state)),
-);
-const quiet = computed(() => runs.value.filter((r) => !r.legacy && r.state === 'nothing'));
+const neededYou = computed(() => runs.value.filter((r) => NEEDED_YOU.includes(r.state)));
+const quiet = computed(() => runs.value.filter((r) => r.state === 'nothing'));
 const latestQuiet = computed(() => quiet.value[0] ?? null);
 const otherRuns = computed(() =>
-  runs.value.filter((r) => !r.legacy && r.state !== 'nothing' && !NEEDED_YOU.includes(r.state)),
+  runs.value.filter((r) => r.state !== 'nothing' && !NEEDED_YOU.includes(r.state)),
 );
-const importedRuns = computed(() => runs.value.filter((r) => r.legacy));
 /** All quiet runs, counting those not loaded yet. */
 const quietTotal = computed(() => Math.max(summary.value?.counts.nothing ?? 0, quiet.value.length));
 /** Quiet runs beyond the one shown (the latest, when it is loaded). */
 const moreQuietCount = computed(() => quietTotal.value - Math.min(1, quiet.value.length));
-
-/**
- * Which strip cells are imported runs. The summary's states and the first page of runs come newest
- * first in the same order, so a cell is matched to the loaded run at its index.
- */
-const stripLegacy = computed(() =>
-  (summary.value?.last ?? []).map((state, i) => {
-    const r = recent.value[i];
-    return !!r && r.state === state && r.legacy;
-  }),
-);
 
 async function loadOlder(): Promise<void> {
   if (!nextBefore.value) return;

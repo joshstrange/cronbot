@@ -572,16 +572,6 @@ test('the daemon answers GET /v1/doctor with real checks and keeps its store ope
   }
 });
 
-test('cronbot serve says it is deprecated and runs the daemon', async () => {
-  const d = startDaemon('serve');
-  try {
-    await healthy(d);
-    assert.match(d.output(), /^cronbot serve is deprecated; running cronbot daemon$/m);
-  } finally {
-    await stopDaemon(d);
-  }
-});
-
 function cli(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--import', 'tsx', MAIN, ...args], {

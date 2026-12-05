@@ -259,7 +259,7 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
 
   // 202 and detached, because a dispatch can block for minutes. The outcome
   // lands in the job's runs; poll them. `consume` defaults to true (plan
-  // ruling P1): the compat route and older clients rely on a fire consuming.
+  // ruling P1): a fire consumes the occurrence unless a client says otherwise.
   route(app, '/v1/jobs/:ref/fire', {
     POST: async (c) => {
       const raw = await readJson(c);

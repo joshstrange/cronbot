@@ -1,3 +1,4 @@
+import { chmodSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
@@ -57,4 +58,24 @@ export function paths(): Paths {
     inbox: join(stateDir, 'inbox'),
     daemonLock: join(stateDir, 'daemon.lock'),
   };
+}
+
+/**
+ * Create cronbot's state dir as mode 0700, and tighten it to 0700 when group
+ * or others can enter it. It holds job text, briefs, run summaries and the
+ * token, so only its owner may read it, whatever the umask or the mode of
+ * the home dir above it. Returns the dir.
+ */
+export function ensureStateDir(): string {
+  const dir = paths().stateDir;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (statSync(dir).mode & 0o077) chmodSync(dir, 0o700);
+  return dir;
+}
+
+/** True when `file` is the state dir or inside it. */
+export function inStateDir(file: string): boolean {
+  const dir = paths().stateDir;
+  const abs = resolve(file);
+  return abs === dir || abs.startsWith(dir + '/');
 }

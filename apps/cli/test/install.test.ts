@@ -4,14 +4,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
-  rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -60,14 +56,6 @@ async function freePort(): Promise<number> {
 }
 
 const shim = (): string => join(paths().binDir, 'cronbot');
-const lstatExists = (p: string): boolean => {
-  try {
-    lstatSync(p);
-    return true;
-  } catch {
-    return false;
-  }
-};
 const serviceFiles = () =>
   getPlatform().serviceFiles({ nodePath: '', cliPath: '', stateDir: '', env: {} });
 
@@ -122,38 +110,6 @@ test('install writes the shim, service files and token, prints the commands, and
   assert.equal(readFileSync(paths().token, 'utf8').trim(), token);
 });
 
-test('install --alias remind symlinks ~/.local/bin/remind to the shim, and re-running is fine', async () => {
-  for (let i = 0; i < 2; i++) {
-    const r = await cli(['install', '--alias', 'remind']);
-    assert.equal(r.code, 0, r.stderr);
-  }
-  const link = join(testHome, '.local', 'bin', 'remind');
-  assert.ok(lstatSync(link).isSymbolicLink());
-  assert.equal(readlinkSync(link), shim());
-
-  const bad = await cli(['install', '--alias', 'other']);
-  assert.equal(bad.code, 1);
-  assert.match(bad.stderr, /unsupported alias/);
-});
-
-test('install --alias never repoints a symlink to another tool, but replaces a dangling one', async () => {
-  const link = join(testHome, '.local', 'bin', 'remind');
-  const other = join(testHome, 'other-remind');
-  writeFileSync(other, '#!/bin/sh\n');
-  rmSync(link, { force: true });
-  symlinkSync(other, link);
-  const r = await cli(['install', '--alias', 'remind']);
-  assert.equal(r.code, 1);
-  assert.ok(r.stderr.includes(`${link} already points at ${other}`), r.stderr);
-  assert.equal(readlinkSync(link), other, 'left alone');
-
-  rmSync(link);
-  symlinkSync(join(testHome, 'gone-remind'), link);
-  const dangling = await cli(['install', '--alias', 'remind']);
-  assert.equal(dangling.code, 0, dangling.stderr);
-  assert.equal(readlinkSync(link), shim());
-});
-
 test('doctor prints every check, in order, and passes once everything is in place', async () => {
   await cli(['install']);
   listening = await listenAll(createApp(ctx, ensureToken()), ['127.0.0.1'], port, {
@@ -165,6 +121,7 @@ test('doctor prints every check, in order, and passes once everything is in plac
   for (const l of lines) assert.match(l, /^(ok {2}|warn|FAIL) {2}/, l);
   const names = [
     'config',
+    'state dir',
     'database integrity',
     'jobs',
     'timezones',
@@ -269,35 +226,6 @@ test('doctor FAILs when the server is down', async () => {
   assert.match(r.stdout, /FAIL {2}server\s/);
 });
 
-const legacyPaths = () => getPlatform().legacyServicePaths();
-function plantLegacy(): void {
-  for (const p of legacyPaths()) {
-    mkdirSync(join(p, '..'), { recursive: true });
-    writeFileSync(p, 'old\n');
-  }
-}
-
-test('install migrates the old services', async () => {
-  plantLegacy();
-  const r = await cli(['install']);
-  assert.equal(r.code, 0, r.stderr);
-  for (const c of getPlatform().legacyUninstallCommands()) {
-    assert.ok(r.stdout.includes(`$ ${c.join(' ')}\n`), `${c.join(' ')} in ${r.stdout}`);
-  }
-  for (const p of legacyPaths()) assert.equal(existsSync(p), false, p);
-  assert.match(r.stdout, /^removed the old serve and tick services$/m);
-  // The old ones go before the new one is written.
-  assert.ok(
-    r.stdout.indexOf('removed the old serve and tick services') <
-      r.stdout.indexOf(`wrote ${serviceFiles()[0]!.path}`),
-    r.stdout,
-  );
-
-  const again = await cli(['install']);
-  assert.equal(again.code, 0, again.stderr);
-  assert.doesNotMatch(again.stdout, /old serve and tick/, 'nothing left to migrate');
-});
-
 test('install writes only the daemon service', async () => {
   const r = await cli(['install']);
   assert.equal(r.code, 0, r.stderr);
@@ -307,27 +235,6 @@ test('install writes only the daemon service', async () => {
   assert.match(readFileSync(files[0]!.path, 'utf8'), /daemon/);
   const wrote = r.stdout.split('\n').filter((l) => l.startsWith('wrote '));
   assert.deepEqual(wrote, [`wrote ${shim()}`, `wrote ${files[0]!.path}`]);
-  for (const p of legacyPaths()) assert.equal(existsSync(p), false, p);
-});
-
-test('uninstall removes both the daemon service and the old services', async () => {
-  await cli(['install']);
-  plantLegacy();
-  const r = await cli(['uninstall']);
-  assert.equal(r.code, 0, r.stderr);
-  for (const c of [
-    ...getPlatform().legacyUninstallCommands(),
-    ...getPlatform().uninstallCommands(),
-  ]) {
-    assert.ok(r.stdout.includes(`$ ${c.join(' ')}\n`), `${c.join(' ')} in ${r.stdout}`);
-  }
-  for (const p of [...legacyPaths(), ...serviceFiles().map((f) => f.path)]) {
-    assert.equal(existsSync(p), false, p);
-  }
-  assert.match(r.stdout, /^removed the old serve and tick services$/m);
-  // Put back what the next test expects.
-  const back = await cli(['install', '--alias', 'remind']);
-  assert.equal(back.code, 0, back.stderr);
 });
 
 test('uninstall removes the service files and the shim but keeps the database and config', async () => {
@@ -339,21 +246,9 @@ test('uninstall removes the service files and the shim but keeps the database an
   assert.ok(existsSync(paths().db));
   assert.ok(existsSync(paths().configFile));
   assert.ok(existsSync(testStateDir));
-  const alias = join(testHome, '.local', 'bin', 'remind');
-  assert.equal(
-    existsSync(alias) || lstatExists(alias),
-    false,
-    'the remind alias went with the shim',
-  );
-  assert.ok(r.stdout.includes(`removed ${alias}`));
-
-  // A remind that is not cronbot's is not uninstall's to remove.
-  const other = join(testHome, 'other-remind');
-  symlinkSync(other, alias);
-  const again = await cli(['uninstall']);
-  assert.equal(again.code, 0, again.stderr);
-  assert.equal(readlinkSync(alias), other);
-  rmSync(alias);
+  for (const c of getPlatform().uninstallCommands()) {
+    assert.ok(r.stdout.includes(`$ ${c.join(' ')}\n`), `${c.join(' ')} in ${r.stdout}`);
+  }
 });
 
 test('install pins the resolved state and config dirs into the services and the shim', async () => {

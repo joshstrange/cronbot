@@ -88,7 +88,8 @@ function conversationOf(ctx: Ctx, run: Run): ConversationResponse {
   if (run.session_id === null) {
     return {
       conversation: null,
-      reason: "This run has no Claude session. Runs imported from claude-reminders don't keep one.",
+      reason:
+        'This run has no Claude session: it was skipped, or ended before its agent started one.',
     };
   }
   const adapter = ctx.agents(run.agent);

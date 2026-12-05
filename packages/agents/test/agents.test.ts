@@ -137,7 +137,6 @@ describe('claude launch', () => {
       'claude',
       '--permission-mode',
       'manual',
-      '--chrome',
       '--session-id',
       sessionId,
       '--settings',
@@ -148,13 +147,12 @@ describe('claude launch', () => {
     ]);
   });
 
-  test('--chrome arrives through config args and can be removed', () => {
+  test('config args, such as --chrome, come right after the mode', () => {
     const c = config((c) => {
       c.agents.claude.args = ['--model', 'opus'];
       c.agents.claude.command = '/home/test/bin/claude';
     });
     const { argv } = getAdapter('claude', c).launch(launchOpts());
-    assert.ok(!argv.includes('--chrome'));
     assert.deepEqual(argv.slice(0, 5), [
       '/home/test/bin/claude',
       '--permission-mode',
@@ -169,6 +167,7 @@ describe('claude launch', () => {
     assert.ok(!off.includes('--allow-dangerously-skip-permissions'));
     const c = config((c) => {
       c.agents.claude.allow_bypass = true;
+      c.agents.claude.args = ['--chrome'];
     });
     const on = getAdapter('claude', c).launch(launchOpts()).argv;
     assert.deepEqual(on.slice(1, 5), [

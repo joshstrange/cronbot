@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { type Compilable, Kysely, SqliteDialect } from 'kysely';
-import { paths } from './paths.js';
+import { ensureStateDir, inStateDir, paths } from './paths.js';
 
 export const BUSY_TIMEOUT_MS = 5000;
 
@@ -51,8 +51,6 @@ export interface RunsTable {
   tab_label: string | null;
   brief_path: string | null;
   promote_deferrals: number;
-  /** 0 or 1. */
-  legacy: number;
   /** 0 or 1. */
   hook_reported: number;
   /** 0 or 1: whether this run's outcome may change its job (0 for a test fire). */
@@ -200,6 +198,14 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE runs ADD COLUMN promote_after TEXT;
   `,
+  // 8: runs imported from claude-reminders are no longer a kind of their own.
+  // They become ordinary history: never waiting on the user, tab long gone.
+  `
+  UPDATE runs SET acknowledged_at = COALESCE(acknowledged_at, started_at),
+    tab_closed_at = COALESCE(tab_closed_at, started_at)
+    WHERE legacy = 1;
+  ALTER TABLE runs DROP COLUMN legacy;
+  `,
 ];
 
 function migrate(raw: Database.Database): void {
@@ -221,7 +227,10 @@ function migrate(raw: Database.Database): void {
  * on, and every pending migration applied.
  */
 export function openDb(file: string = paths().db): Db {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  if (file !== ':memory:') {
+    if (inStateDir(file)) ensureStateDir();
+    mkdirSync(dirname(file), { recursive: true });
+  }
   const raw = new Database(file, { timeout: BUSY_TIMEOUT_MS });
   raw.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
   raw.pragma('journal_mode = WAL');

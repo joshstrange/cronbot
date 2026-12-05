@@ -2,6 +2,7 @@ import { testRoot, testStateDir } from '@cronbot/testkit/env';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -129,11 +130,53 @@ test('the runs table has every spec column plus the dispatcher bookkeeping', () 
     'tab_label',
     'brief_path',
     'promote_deferrals',
-    'legacy',
     'hook_reported',
   ]) {
     assert.ok(cols.includes(c), c);
   }
+});
+
+test('migration 8 turns imported runs into acknowledged history and drops the flag', async () => {
+  const file = freshDbFile();
+  const { default: Database } = await import('better-sqlite3');
+  const raw = new Database(file);
+  for (const m of MIGRATIONS.slice(0, 7)) raw.exec(m);
+  raw.pragma('user_version = 7');
+  raw.exec(`
+    INSERT INTO jobs (id, text, label, due, tz, cwd, workspace, created_at)
+      VALUES ('j1', 'check', 'check', '2026-09-01T09:00:00', 'UTC', '/tmp', 'w', '2026-08-31T09:00:00Z');
+    INSERT INTO runs (id, job_id, agent, occurrence, started_at, state, promoted_at, legacy)
+      VALUES ('old', 'j1', 'claude', '2026-09-01T09:00:00', '2026-09-01T09:00:05Z', 'needs_you',
+              '2026-09-01T09:00:06Z', 1),
+             ('new', 'j1', 'claude', '2026-09-02T09:00:00', '2026-09-02T09:00:05Z', 'needs_you',
+              '2026-09-02T09:00:06Z', 0);
+  `);
+  raw.close();
+
+  const db = openDb(file);
+  assert.equal(db.raw.pragma('user_version', { simple: true }), MIGRATIONS.length);
+  const cols = db.raw
+    .prepare('PRAGMA table_info(runs)')
+    .all()
+    .map((r) => (r as { name: string }).name);
+  assert.ok(!cols.includes('legacy'));
+  const rows = db.raw
+    .prepare('SELECT id, acknowledged_at, tab_closed_at FROM runs ORDER BY id')
+    .all() as { id: string; acknowledged_at: string | null; tab_closed_at: string | null }[];
+  assert.deepEqual(rows, [
+    { id: 'new', acknowledged_at: null, tab_closed_at: null },
+    { id: 'old', acknowledged_at: '2026-09-01T09:00:05Z', tab_closed_at: '2026-09-01T09:00:05Z' },
+  ]);
+  db.raw.close();
+});
+
+test('the state dir is created, and tightened, to mode 0700', () => {
+  const dir = paths().stateDir;
+  mkdirSync(dir, { recursive: true });
+  chmodSync(dir, 0o755);
+  const db = openDb();
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  db.raw.close();
 });
 
 test('openDb defaults to the state dir', () => {

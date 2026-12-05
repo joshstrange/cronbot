@@ -1,7 +1,6 @@
 // How the calendar names its days and colours its entries. Pure, so the grid and the agenda agree.
 import { formatTime } from './format';
 import { STATUS, type StatusToken } from './outcomes';
-import { runStatus } from './runs';
 import type { Entry } from './stores/calendar';
 
 const WEEKDAYS = [
@@ -57,17 +56,14 @@ const KINDS: Record<Exclude<Entry['kind'], 'run'>, { token: StatusToken; word: s
 };
 
 /**
- * An entry's colour token and its word. A run that happened reads as its status (a legacy run as
- * imported, never the attention colour); a planned occurrence reads as its kind and is `planned`,
- * which the screens draw as an outline rather than a fill.
+ * An entry's colour token and its word. A run that happened reads as its status; a planned
+ * occurrence reads as its kind and is `planned`, which the screens draw as an outline rather than a
+ * fill.
  */
-export function entryLook(
-  e: Entry,
-  legacy = false,
-): { token: StatusToken; word: string; planned: boolean } {
+export function entryLook(e: Entry): { token: StatusToken; word: string; planned: boolean } {
   if (e.kind === 'run') {
     if (!e.state) return { token: 'neutral', word: 'run', planned: false };
-    const look = STATUS[runStatus(e.state, legacy)];
+    const look = STATUS[e.state];
     return { token: look.token, word: look.label, planned: false };
   }
   return { ...KINDS[e.kind], planned: true };

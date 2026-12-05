@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DateTime } from 'luxon';
-import { paths } from './paths.js';
+import { ensureStateDir, inStateDir, paths } from './paths.js';
 
 export const LOG_MAX_BYTES = 1024 * 1024;
 export const LOG_KEEP_LINES = 2000;
@@ -24,6 +24,7 @@ export function rotateLog(file: string = paths().log): void {
 /** Append one `YYYY-MM-DDTHH:MM:SS message` line (local time). Never throws. */
 export function log(message: string, file: string = paths().log): void {
   try {
+    if (inStateDir(file)) ensureStateDir();
     mkdirSync(dirname(file), { recursive: true });
     rotateLog(file);
     const stamp = DateTime.now().setLocale('en-US').toFormat("yyyy-MM-dd'T'HH:mm:ss");

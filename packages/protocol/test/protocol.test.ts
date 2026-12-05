@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  CompatReminderSchema,
   ConversationResponseSchema,
   RunResponseSchema,
   CreateJobSchema,
@@ -112,29 +111,6 @@ test('ReportSchema rejects any other outcome', () => {
   assert.ok(!ReportSchema.safeParse({ outcome: 'nothing', for: '1d' }).success);
 });
 
-test('CompatReminderSchema parses a legacy record', () => {
-  const legacy = {
-    id: 'r-20260101-abc123',
-    text: 'water the plants',
-    context: '',
-    label: 'water-the-plants',
-    due: '2026-01-02T09:00:00',
-    tz: 'UTC',
-    every: null,
-    until: null,
-    cwd: '/home/test/house',
-    workspace: 'Reminders',
-    status: 'done',
-    origin: { tool: 'cli', cwd: '/home/test', session_id: null, git_branch: null },
-    created_at: '2026-01-01T08:00:00',
-    claim: { pid: 4242, at: '2026-01-02T09:00:01' },
-    deferrals: 0,
-    fires: [{ at: '2026-01-02T09:00:02', outcome: 'tab', detail: 'opened' }],
-    derived: { due_instant: '2026-01-02T09:00:00+00:00', cwd_exists: false, cwd_trusted: false },
-  };
-  assert.equal(CompatReminderSchema.parse(legacy).fires[0]?.outcome, 'tab');
-});
-
 test('RunSchema parses a run', () => {
   const run = RunSchema.parse({
     id: 'run1',
@@ -153,7 +129,6 @@ test('RunSchema parses a run', () => {
     agent_name: null,
     tab_label: null,
     brief_path: null,
-    legacy: false,
     acknowledged_at: null,
     tab_closed_at: null,
     waiting: false,
@@ -203,7 +178,6 @@ const runSample = {
   agent_name: null,
   tab_label: null,
   brief_path: null,
-  legacy: false,
   acknowledged_at: null,
   tab_closed_at: null,
   waiting: false,

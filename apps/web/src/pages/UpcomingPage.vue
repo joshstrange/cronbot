@@ -278,7 +278,6 @@ function rowProps(job: Job, group: JobGroup) {
     now: now.value,
     showDay: SHOW_DAY[group],
     lastOutcome: jobs.lastOutcome[job.id] ?? null,
-    lastLegacy: jobs.lastLegacy[job.id] ?? false,
     defaultAgent: defaultAgent.value,
     to: { name: 'job', params: { id: job.id } },
     active: wide.value && jobOpen.value && route.params.id === job.id,

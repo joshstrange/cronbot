@@ -126,8 +126,8 @@ export const CreateJobSchema = z.strictObject({
   /**
    * Where the request came from. The CLI is an HTTP client, so it sends its
    * own `{ tool: 'cli', cwd, session_id, git_branch }` to have it recorded
-   * faithfully. Absent: the server records `{ tool: 'http' }`. Not nullable:
-   * only legacy records lack an origin. Clients choose `tool` freely, so it
+   * faithfully. Absent: the server records `{ tool: 'http' }`. Not nullable.
+   * Clients choose `tool` freely, so it
    * must never decide whether a job needs approval.
    */
   origin: OriginSchema.optional(),

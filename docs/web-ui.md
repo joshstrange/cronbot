@@ -125,10 +125,6 @@ together with the terminal and session ids. An expanded run also shows the
 summary, when it started and ended, when it was promoted, and the resume command
 with a copy button.
 
-Runs imported from claude-reminders are marked "imported" and titled "Opened a
-tab". claude-reminders opened a tab for every run, so those runs say nothing
-about whether the job needed you, and they never take the attention colour.
-
 ### A run's conversation
 
 An expanded run shows a **Conversation** link when the run has a Claude
@@ -150,7 +146,7 @@ waiting on you), and beside "The conversation ends here" once it has ended (a
 quiet run's agent may still be finishing its turn before its terminal closes).
 
 The page can be empty, and then it says why instead of showing a thread: the
-run was imported from claude-reminders and has no Claude session, it ran under
+run has no Claude session (it was skipped, or ended before its agent started), it ran under
 Codex (not shown yet), or Claude's session file is gone. A transcript that
 cannot be read gives the same kind of reason, never an error page.
 
@@ -180,5 +176,3 @@ have not dismissed and whose tab is not known to be closed.
   clears the run within about a minute.
 - A run that never got a tab (a promotion that failed) stays until you dismiss
   it.
-- Runs imported from claude-reminders are never listed here, so a cutover does
-  not flood the page.

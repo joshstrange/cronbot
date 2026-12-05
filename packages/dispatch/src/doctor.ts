@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { DateTime } from 'luxon';
 import {
   AGENTS,
@@ -50,6 +50,28 @@ const check = (name: string, level: CheckLevel, detail = ''): Check => ({ name, 
 function relative(iso: string, now: DateTime): string {
   const at = DateTime.fromISO(iso, { setZone: true });
   return at.isValid ? (at.toRelative({ base: now }) ?? iso) : iso;
+}
+
+/** cronbot's state dir must be private to its owner (it holds job text and run summaries). */
+export function stateDirChecks(): Check[] {
+  const dir = paths().stateDir;
+  let mode: number;
+  try {
+    mode = statSync(dir).mode & 0o777;
+  } catch {
+    return [check('state dir', 'warn', `${dir} does not exist yet (created on first use)`)];
+  }
+  if (mode & 0o077) {
+    const octal = mode.toString(8).padStart(3, '0');
+    return [
+      check(
+        'state dir',
+        'warn',
+        `${dir} is mode ${octal}, so other users can read it; run: chmod 700 ${dir}`,
+      ),
+    ];
+  }
+  return [check('state dir', 'ok', dir)];
 }
 
 export function databaseChecks(d: DoctorDeps): Check[] {
@@ -249,16 +271,6 @@ export async function serviceChecks(d: DoctorDeps): Promise<Check[]> {
   } catch (e) {
     out.push(check('daemon loaded', 'FAIL', message(e)));
   }
-  const legacy = d.platform.legacyServicePaths().filter((p) => existsSync(p));
-  if (legacy.length) {
-    out.push(
-      check(
-        'old serve/tick services still installed',
-        'warn',
-        `${legacy.join(', ')}; run: cronbot install to replace them`,
-      ),
-    );
-  }
   return out;
 }
 
@@ -300,6 +312,7 @@ export function agentChecks(d: DoctorDeps): Check[] {
 /** Every check, in order. The caller owns `d.db`; this never closes it. */
 export async function runDoctor(d: DoctorDeps): Promise<Check[]> {
   return [
+    ...stateDirChecks(),
     ...databaseChecks(d),
     ...(await serviceChecks(d)),
     ...daemonChecks(d),

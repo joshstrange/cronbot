@@ -9,17 +9,10 @@ import { STATUS } from '../../src/outcomes';
 describe('StatusChip', () => {
   it('shows the status word with its colour token', () => {
     for (const [state, look] of Object.entries(STATUS)) {
-      if (state === 'imported') continue;
       const w = mount(StatusChip, { props: { state: state as RunState } });
       expect(w.text()).toBe(look.label);
       expect(w.classes()).toEqual(expect.arrayContaining(['status-chip', `status-${look.token}`]));
     }
-  });
-
-  it('shows a legacy run as imported, never in the attention colour', () => {
-    const w = mount(StatusChip, { props: { state: 'needs_you', legacy: true } });
-    expect(w.text()).toBe('imported');
-    expect(w.classes()).toContain('status-neutral');
   });
 
   it('renders nothing without a run', () => {
@@ -35,10 +28,7 @@ describe('StatusDot', () => {
     expect(w.classes()).toContain('status-danger');
   });
 
-  it('is imported for a legacy run, and absent without a run', () => {
-    expect(
-      mount(StatusDot, { props: { state: 'nothing', legacy: true } }).attributes('aria-label'),
-    ).toBe('imported');
+  it('is absent without a run', () => {
     expect(mount(StatusDot, { props: { state: null } }).html()).not.toContain('status-dot');
   });
 });

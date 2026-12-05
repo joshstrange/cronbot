@@ -40,7 +40,7 @@ const text = z.string().min(1, 'must not be empty');
 const ClaudeAgentSchema = z
   .strictObject({
     command: text.default('claude'),
-    args: z.array(z.string()).default(() => ['--chrome']),
+    args: z.array(z.string()).default(() => []),
     permission_mode: z.enum(PERMISSION_ORDER.claude).default('auto'),
     allow_bypass: z.boolean().default(false),
   })
@@ -75,7 +75,6 @@ const ConfigSchema = z.strictObject({
     .prefault({}),
   push_command: text.nullable().default(null),
   notes_file: text.nullable().default(null),
-  compat: z.strictObject({ claude_reminders_api: z.boolean().default(false) }).prefault({}),
   user_name: text.nullable().default(null),
   agents: z
     .strictObject({

@@ -93,17 +93,6 @@ describe('darwin service files', () => {
     assert.equal(p.restartHint(), 'launchctl kickstart -k gui/501/com.cronbot.daemon');
   });
 
-  test('legacy paths and commands match the piece-1 services', () => {
-    assert.deepEqual(p.legacyServicePaths(), [
-      '/home/test/Library/LaunchAgents/com.cronbot.serve.plist',
-      '/home/test/Library/LaunchAgents/com.cronbot.tick.plist',
-    ]);
-    assert.deepEqual(p.legacyUninstallCommands(), [
-      ['launchctl', 'bootout', 'gui/501/com.cronbot.serve'],
-      ['launchctl', 'bootout', 'gui/501/com.cronbot.tick'],
-    ]);
-  });
-
   test('serviceLoaded is true on exit 0 and false otherwise', async () => {
     const { calls, deps } = stubs();
     assert.equal(await getPlatform('darwin', deps).serviceLoaded(), true);
@@ -150,18 +139,6 @@ describe('linux service files', () => {
       ['systemctl', '--user', 'daemon-reload'],
     ]);
     assert.equal(p.restartHint(), 'systemctl --user restart cronbot.service');
-  });
-
-  test('legacy paths and commands match the piece-1 services', () => {
-    assert.deepEqual(p.legacyServicePaths(), [
-      '/home/test/.config/systemd/user/cronbot-serve.service',
-      '/home/test/.config/systemd/user/cronbot-tick.service',
-      '/home/test/.config/systemd/user/cronbot-tick.timer',
-    ]);
-    assert.deepEqual(p.legacyUninstallCommands(), [
-      ['systemctl', '--user', 'disable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
-      ['systemctl', '--user', 'daemon-reload'],
-    ]);
   });
 
   test('serviceLoaded is true on exit 0 and false otherwise', async () => {

@@ -1,5 +1,5 @@
-// Store records as the wire shapes in @cronbot/protocol. Routes (and the
-// claude-reminders compat routes) build every job and run they return here.
+// Store records as the wire shapes in @cronbot/protocol. Routes build every
+// job and run they return here.
 import { statSync } from 'node:fs';
 import { isWaiting, type Job, relative, resolve, type Run } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
@@ -118,7 +118,6 @@ export function serializeRun(
     agent_name: run.agent_name,
     tab_label: run.tab_label,
     brief_path: run.brief_path,
-    legacy: run.legacy,
     acknowledged_at: run.acknowledged_at,
     tab_closed_at: run.tab_closed_at,
     waiting: isWaiting(run),

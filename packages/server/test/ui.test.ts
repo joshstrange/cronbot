@@ -68,8 +68,6 @@ function harness(opts: { web?: boolean } = {}): Harness {
       installCommands: () => [],
       uninstallCommands: () => [],
       restartHint: () => '',
-      legacyServicePaths: () => [],
-      legacyUninstallCommands: () => [],
       serviceLoaded: async () => true,
       notify: async () => {},
     },

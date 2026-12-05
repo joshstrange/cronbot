@@ -31,8 +31,6 @@ function deps(
     installCommands: () => [],
     uninstallCommands: () => [],
     restartHint: () => '',
-    legacyServicePaths: () => [],
-    legacyUninstallCommands: () => [],
     serviceLoaded: async () => true,
     notify: async () => {},
     ...p,
@@ -180,17 +178,6 @@ test('serviceChecks reports daemon loaded false as FAIL', async () => {
 test('serviceChecks reports daemon loaded true as ok', async () => {
   const checks = await serviceChecks(deps());
   assert.equal(find(checks, 'daemon loaded')?.level, 'ok');
-});
-
-test('legacy services warn', async () => {
-  const dir = mkdtempSync(join(testRoot, 'legacy-'));
-  const old = join(dir, 'com.cronbot.serve.plist');
-  writeFileSync(old, '');
-  const checks = await serviceChecks(deps({ platform: { legacyServicePaths: () => [old] } }));
-  const c = find(checks, 'old serve/tick services still installed');
-  assert.equal(c?.level, 'warn');
-  const none = await serviceChecks(deps());
-  assert.equal(find(none, 'old serve/tick services still installed'), undefined);
 });
 
 test('runDoctor does not close the db', async () => {

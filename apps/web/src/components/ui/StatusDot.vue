@@ -13,13 +13,10 @@
 import type { RunState } from '@cronbot/protocol';
 import { computed } from 'vue';
 import { STATUS } from '../../outcomes';
-import { runStatus } from '../../runs';
 
-const props = defineProps<{ state: RunState | null; legacy?: boolean }>();
+const props = defineProps<{ state: RunState | null }>();
 
-const look = computed(() =>
-  props.state ? STATUS[runStatus(props.state, props.legacy ?? false)] : null,
-);
+const look = computed(() => (props.state ? STATUS[props.state] : null));
 </script>
 
 <style scoped>

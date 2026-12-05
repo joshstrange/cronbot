@@ -59,19 +59,6 @@ export function linuxPlatform(deps: PlatformDeps): Platform {
       ];
     },
 
-    legacyServicePaths(): string[] {
-      return ['cronbot-serve.service', 'cronbot-tick.service', 'cronbot-tick.timer'].map((n) =>
-        join(unitDir(), n),
-      );
-    },
-
-    legacyUninstallCommands(): string[][] {
-      return [
-        ['systemctl', '--user', 'disable', '--now', 'cronbot-serve.service', 'cronbot-tick.timer'],
-        ['systemctl', '--user', 'daemon-reload'],
-      ];
-    },
-
     async serviceLoaded(): Promise<boolean> {
       try {
         await deps.execFile('systemctl', ['--user', 'is-active', '--quiet', 'cronbot.service']);

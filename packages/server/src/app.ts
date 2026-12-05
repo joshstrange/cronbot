@@ -5,7 +5,6 @@ import type { ErrorResponse, Health } from '@cronbot/protocol';
 import { authenticate } from './auth.js';
 import { HttpError, isBusy, route } from './http.js';
 import { calendarRoutes } from './routes/calendar.js';
-import { mountCompat } from './routes/compat.js';
 import { type Doctor, doctorRoutes } from './routes/doctor.js';
 import { jobRoutes, type SpawnDetached, spawnDetachedShell } from './routes/jobs.js';
 import { mcpRoutes } from './routes/mcp.js';
@@ -82,7 +81,6 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   runRoutes(app, ctx, options.resumeCommand ?? resumeCommand);
   calendarRoutes(app, ctx);
   doctorRoutes(app, ctx, options.doctor ?? noChecks);
-  if (ctx.config.compat.claude_reminders_api) mountCompat(app, ctx);
   uiRoutes(app, sessions);
   // Last: it answers every /ui/* path the routes above did not.
   staticRoutes(app, options.webDir);

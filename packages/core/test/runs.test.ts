@@ -117,7 +117,6 @@ test('start records a running run for the occurrence, with every field', () => {
     tab_closed_at: null,
     close_after: null,
     promote_after: null,
-    legacy: false,
     hook_reported: false,
     consume: true,
   });
@@ -911,14 +910,12 @@ test('waiting includes promoted and needs_you runs', () => {
   );
 });
 
-test('waiting excludes acknowledged, tab-closed and legacy runs', () => {
+test('waiting excludes acknowledged and tab-closed runs', () => {
   const h = harness();
   const { mk } = fixture(h);
   const kept = mk({ state: 'needs_you' });
   mk({ state: 'needs_you', acknowledged_at: '2026-09-01T15:00:00Z' });
   mk({ state: 'needs_you', tab_closed_at: '2026-09-01T15:00:00Z' });
-  mk({ state: 'needs_you', legacy: 1 });
-  mk({ promoted_at: '2026-09-01T14:00:00Z', terminal: null, legacy: 1 });
   assert.deepEqual(
     h.runs.waiting().map((r) => r.id),
     [kept.id],
@@ -931,14 +928,13 @@ test('isWaiting agrees with waiting() for every fixture run', () => {
   mk({ state: 'needs_you' });
   mk({ state: 'needs_you', acknowledged_at: '2026-09-01T15:00:00Z' });
   mk({ state: 'needs_you', tab_closed_at: '2026-09-01T15:00:00Z' });
-  mk({ state: 'needs_you', legacy: 1 });
-  mk({ promoted_at: '2026-09-01T14:00:00Z', legacy: 1 });
   mk({ promoted_at: '2026-09-01T14:00:00Z' });
+  mk({ promoted_at: '2026-09-01T14:00:00Z', acknowledged_at: '2026-09-01T15:00:00Z' });
   mk({ state: 'nothing' });
   mk({});
   const waiting = new Set(h.runs.waiting().map((r) => r.id));
   const every = h.runs.list({ limit: 100 });
-  assert.equal(every.length, 8);
+  assert.equal(every.length, 7);
   for (const run of every) assert.equal(isWaiting(run), waiting.has(run.id), run.id);
 });
 

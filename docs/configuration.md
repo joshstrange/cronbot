@@ -5,7 +5,8 @@ A missing file means all defaults. An unknown key or a bad value is an error
 naming the file and the key, so a typo never silently does nothing.
 
 State (database, token, log, briefs) lives in
-`${XDG_STATE_HOME:-~/.local/state}/cronbot/`. `CRONBOT_CONFIG_DIR` and
+`${XDG_STATE_HOME:-~/.local/state}/cronbot/`, which cronbot keeps at mode 0700
+because it holds job text and run summaries. `CRONBOT_CONFIG_DIR` and
 `CRONBOT_STATE_DIR` override both locations.
 Set `CRONBOT_NOTIFY=off` to silence desktop notifications (the test suite
 does this).
@@ -34,12 +35,9 @@ notes_file = "/path/to/notes.md"     # an entry is inserted here, newest first
 port = 7477
 hosts = ["127.0.0.1"]
 
-[compat]
-claude_reminders_api = false  # also answer claude-reminders' old HTTP API
-
 [agents.claude]
 command = "claude"
-args = ["--chrome"]           # extra flags. Set to [] to drop --chrome.
+args = []                     # extra flags, e.g. ["--chrome"]; see below
 permission_mode = "auto"
 allow_bypass = false          # must be true for permission_mode = "bypassPermissions"
 
@@ -61,6 +59,20 @@ dispatcher resolves the agent's `command` to an absolute path, searching its
 added. A command found nowhere is not launched: the job is degraded at once
 with "agent binary not found". If yours lives elsewhere, set `command` to its
 absolute path. `cronbot doctor` checks the same resolution.
+
+## Letting Claude use your browser
+
+`args` is passed to the agent after its permission flags. A common one for
+Claude is `--chrome`, which lets a run use Claude in Chrome: your real browser,
+signed in as you. It is off by default, because a scheduled run is
+unattended: pages it reads can carry instructions, and nothing stops a run from
+acting on them in your signed-in sessions. Turn it on when you want runs that
+check dashboards or web pages:
+
+```toml
+[agents.claude]
+args = ["--chrome"]
+```
 
 ## When a run cannot be shown
 
@@ -93,10 +105,10 @@ Every job runs an agent on your machine with your access, and quiet runs are
 never seen unless you look at the history. The permission mode is therefore a
 per-agent setting, never hard-coded. Choices, strictest to loosest:
 
-| Agent | Default | Choices |
-|---|---|---|
-| Claude | `auto` | `plan`, `dontAsk`, `manual`, `acceptEdits`, `auto`, `bypassPermissions` |
-| Codex | `approve-for-me` | `read-only`, `ask`, `approve-for-me`, `bypass` |
+| Agent  | Default          | Choices                                                                 |
+| ------ | ---------------- | ----------------------------------------------------------------------- |
+| Claude | `auto`           | `plan`, `dontAsk`, `manual`, `acceptEdits`, `auto`, `bypassPermissions` |
+| Codex  | `approve-for-me` | `read-only`, `ask`, `approve-for-me`, `bypass`                          |
 
 - `bypassPermissions` also requires `allow_bypass = true`, which adds
   `--allow-dangerously-skip-permissions`.
@@ -110,6 +122,14 @@ looser is refused ("a job may only tighten permissions"). Otherwise anything
 able to create a job could ask for bypass. To run a job looser, change the
 agent's configured mode in `config.toml`; that is deliberately a change only you
 can make.
+
+### A run can schedule runs
+
+Every agent runs as you, so it can read the token in the state directory and
+use the whole API, including adding jobs. That is how "check again tomorrow"
+works, and it also means a run that was talked into something by a page or a
+file can schedule more of it. Keep the configured modes as strict as your jobs
+allow, and look at `cronbot list` now and then.
 
 ### Reporting under the stricter modes
 

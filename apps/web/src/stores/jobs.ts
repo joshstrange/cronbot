@@ -31,8 +31,6 @@ export const useJobsStore = defineStore('jobs', {
     now: null as string | null,
     /** The newest run's state per job id, from the most recent runs. */
     lastOutcome: {} as Record<string, RunState>,
-    /** Whether that newest run was imported from claude-reminders, per job id. */
-    lastLegacy: {} as Record<string, boolean>,
   }),
   getters: {
     byId(state): (id: string) => Job | undefined {
@@ -47,16 +45,13 @@ export const useJobsStore = defineStore('jobs', {
       ]);
       // Runs come newest first: the first one seen for a job is its last outcome.
       const last: Record<string, RunState> = {};
-      const legacy: Record<string, boolean> = {};
       for (const run of page.runs) {
         if (run.job_id in last) continue;
         last[run.job_id] = run.state;
-        legacy[run.job_id] = run.legacy;
       }
       this.jobs = list.jobs;
       this.now = list.now;
       this.lastOutcome = last;
-      this.lastLegacy = legacy;
     },
 
     /**

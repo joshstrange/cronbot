@@ -67,8 +67,6 @@ const props = defineProps<{
   selected?: string | null;
   /** Phones: dots instead of text. */
   compact?: boolean;
-  /** Whether a run entry was imported from claude-reminders. */
-  isLegacy?: (e: Entry) => boolean;
 }>();
 const emit = defineEmits<{ select: [day: string] }>();
 
@@ -89,7 +87,7 @@ const cells = computed(() => {
       time: cellTime(e.at),
       fullTime: formatTime(e.at),
       label: props.label(e.job_id),
-      look: entryLook(e, props.isLegacy?.(e) ?? false),
+      look: entryLook(e),
     }));
     out.push({
       key,

@@ -93,8 +93,6 @@ function harness(
       installCommands: () => [],
       uninstallCommands: () => [],
       restartHint: () => '',
-      legacyServicePaths: () => [],
-      legacyUninstallCommands: () => [],
       serviceLoaded: async () => true,
       notify: async () => {},
     },
@@ -282,7 +280,7 @@ test('create records the origin the caller sends', async () => {
   assert.deepEqual(job.origin, origin);
 });
 
-test('create refuses a null origin (only legacy records lack one)', async () => {
+test('create refuses a null origin', async () => {
   const h = harness();
   const body = { text: 'x', in: '1h', cwd: h.cwd, origin: null };
   const err = fails(await call(h, 'POST', '/v1/jobs', { body }), 400, 'bad_request');

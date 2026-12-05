@@ -31,8 +31,6 @@ function harness() {
       installCommands: () => [],
       uninstallCommands: () => [],
       restartHint: () => '',
-      legacyServicePaths: () => [],
-      legacyUninstallCommands: () => [],
       serviceLoaded: async () => true,
       notify: async () => {},
     },
