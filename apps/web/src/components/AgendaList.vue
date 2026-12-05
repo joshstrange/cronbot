@@ -64,6 +64,9 @@ const days = computed(() => {
 </script>
 
 <style scoped>
+.agenda {
+  container: agenda / inline-size;
+}
 .agenda-day__heading {
   /* Below whatever the page keeps stuck above the list. */
   --cb-group-header-top: var(--cal-sticky-top, 0px);
@@ -98,9 +101,31 @@ const days = computed(() => {
   min-width: 0;
 }
 .agenda-row__label {
+  /* Two lines before it gives up: the calendar's side panel is narrow. */
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: break-word;
+}
+/* In a narrow column (the calendar's side panel) the chip goes under the label,
+   so the label keeps the width. */
+@container agenda (max-width: 440px) {
+  .agenda-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 4px;
+  }
+  .agenda-row > :deep(.time-cell) {
+    grid-row: span 2;
+    align-self: center;
+  }
+  .agenda-row > :deep(.status-chip) {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 .agenda-day__none {
   margin: 0;
