@@ -342,6 +342,7 @@ function runFromFire(job: JobsTable, fire: Fire): Omit<RunsTable, 'id'> {
     acknowledged_at: null,
     tab_closed_at: null,
     close_after: null,
+    promote_after: null,
     legacy: 1,
     hook_reported: 0,
     consume: 1,

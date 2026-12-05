@@ -123,16 +123,17 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('claude launch', () => {
-  test('argv is env + command, mode, config args, session, settings, system prompt, prompt', () => {
+  test('argv is command, mode, config args, session, settings, system prompt, prompt', () => {
     const o = launchOpts({ permissionMode: 'manual' });
-    const { argv, sessionId } = getAdapter('claude', config()).launch(o);
+    const { argv, env, sessionId } = getAdapter('claude', config()).launch(o);
     assert.match(
       sessionId ?? '',
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
+    // The agent itself comes first, never an `env` wrapper: Herdr names a
+    // terminal's agent after the program it starts.
+    assert.deepEqual(env, { CRONBOT_RUN: RUN });
     assert.deepEqual(argv, [
-      '/usr/bin/env',
-      `CRONBOT_RUN=${RUN}`,
       'claude',
       '--permission-mode',
       'manual',
@@ -154,7 +155,7 @@ describe('claude launch', () => {
     });
     const { argv } = getAdapter('claude', c).launch(launchOpts());
     assert.ok(!argv.includes('--chrome'));
-    assert.deepEqual(argv.slice(2, 7), [
+    assert.deepEqual(argv.slice(0, 5), [
       '/home/test/bin/claude',
       '--permission-mode',
       'auto',
@@ -170,7 +171,7 @@ describe('claude launch', () => {
       c.agents.claude.allow_bypass = true;
     });
     const on = getAdapter('claude', c).launch(launchOpts()).argv;
-    assert.deepEqual(on.slice(3, 7), [
+    assert.deepEqual(on.slice(1, 5), [
       '--permission-mode',
       'auto',
       '--allow-dangerously-skip-permissions',
@@ -213,7 +214,7 @@ describe('claude launch', () => {
       const { argv } = getAdapter(agent, config()).launch(
         launchOpts({ permissionMode: mode, command: '/opt/test/bin/agent' }),
       );
-      assert.equal(argv[2], '/opt/test/bin/agent', agent);
+      assert.equal(argv[0], '/opt/test/bin/agent', agent);
     }
   });
 
@@ -222,12 +223,17 @@ describe('claude launch', () => {
     assert.throws(() => a.launch(launchOpts({ permissionMode: 'approve-for-me' })), Invalid);
   });
 
-  test('settings file wires Stop and Notification hooks to report --if-unreported', () => {
+  test('settings file wires Stop, Notification and AskUserQuestion to report --if-unreported', () => {
     const o = launchOpts();
     getAdapter('claude', config()).launch(o);
     const settings = JSON.parse(readFileSync(join(o.runDir, 'claude-settings.json'), 'utf8'));
     const expected = [{ hooks: [{ type: 'command', command: HOOK_CMD }] }];
-    assert.deepEqual(settings.hooks, { Stop: expected, Notification: expected });
+    assert.deepEqual(settings.hooks, {
+      Stop: expected,
+      Notification: expected,
+      // Only before AskUserQuestion: asking is waiting on the user.
+      PreToolUse: [{ matcher: 'AskUserQuestion', ...expected[0] }],
+    });
   });
 
   test('settings file allows exactly one command: cronbot report, by the prefix the brief uses', () => {
@@ -272,22 +278,22 @@ describe('claude launch', () => {
     ]);
   });
 
-  test('the argv runs: env sets CRONBOT_RUN and the agent gets the args', async () => {
+  test('the argv runs with its env: CRONBOT_RUN is set and the agent gets the args', async () => {
     const log = join(freshDir('stub'), 'agent.log');
     const c = config((c) => {
       c.agents.claude.command = STUB_AGENT;
     });
     const o = launchOpts();
-    const { argv } = getAdapter('claude', c).launch(o);
+    const { argv, env } = getAdapter('claude', c).launch(o);
     const child = spawn(argv[0]!, argv.slice(1), {
-      env: { ...process.env, STUB_AGENT_LOG: log },
+      env: { ...process.env, STUB_AGENT_LOG: log, ...env },
       stdio: 'ignore',
     });
     try {
       for (let i = 0; i < 100 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 50));
       const seen = JSON.parse(readFileSync(log, 'utf8').trim());
       assert.equal(seen.cronbot_run, RUN);
-      assert.deepEqual(seen.argv, argv.slice(3));
+      assert.deepEqual(seen.argv, argv.slice(1));
       assert.equal(child.exitCode, null, 'the stub agent keeps running until killed');
     } finally {
       child.kill();
@@ -391,16 +397,15 @@ function overrides(argv: string[]): Record<string, unknown> {
 }
 
 describe('codex launch', () => {
-  test('argv is env + command, mode flags, config args, overrides, prompt; no session id', () => {
+  test('argv is command, mode flags, config args, overrides, prompt; no session id', () => {
     const c = config((c) => {
       c.agents.codex.args = ['--model', 'x'];
     });
     const o = launchOpts({ permissionMode: 'approve-for-me' });
-    const { argv, sessionId } = getAdapter('codex', c).launch(o);
+    const { argv, env, sessionId } = getAdapter('codex', c).launch(o);
     assert.equal(sessionId, null);
-    assert.deepEqual(argv.slice(0, 8), [
-      '/usr/bin/env',
-      `CRONBOT_RUN=${RUN}`,
+    assert.deepEqual(env, { CRONBOT_RUN: RUN });
+    assert.deepEqual(argv.slice(0, 6), [
       'codex',
       '--approve-for-me',
       '--add-dir',
@@ -408,32 +413,33 @@ describe('codex launch', () => {
       '--model',
       'x',
     ]);
+    assert.equal(argv[6], '-c');
+    assert.match(argv[7]!, /^developer_instructions=/);
     assert.equal(argv[8], '-c');
-    assert.match(argv[9]!, /^developer_instructions=/);
-    assert.equal(argv[10], '-c');
-    assert.match(argv[11]!, /^notify=/);
+    assert.match(argv[9]!, /^notify=/);
     assert.equal(argv.at(-1), o.prompt);
     // The CRONBOT_RUN shell_environment_policy.set override follows notify.
-    assert.equal(argv[12], '-c');
-    assert.equal(argv.length, 15);
+    assert.equal(argv[10], '-c');
+    assert.equal(argv.length, 13);
   });
 
   test('codex launch passes every CRONBOT_* env var via -c shell_environment_policy.set.<NAME>', () => {
     const env = { CRONBOT_STATE_DIR: '/state/dir', CRONBOT_CONFIG_DIR: '/config/dir' };
-    const { argv } = getAdapter('codex', config()).launch(
+    const started = getAdapter('codex', config()).launch(
       launchOpts({ permissionMode: 'ask', env }),
     );
+    const argv = started.argv;
     const cs = valuesOf(argv, '-c');
     assert.ok(cs.includes(`shell_environment_policy.set.CRONBOT_RUN="${RUN}"`));
     assert.ok(cs.includes('shell_environment_policy.set.CRONBOT_STATE_DIR="/state/dir"'));
     assert.ok(cs.includes('shell_environment_policy.set.CRONBOT_CONFIG_DIR="/config/dir"'));
-    // The /usr/bin/env prefix stays.
-    assert.deepEqual(argv.slice(0, 4), [
-      '/usr/bin/env',
-      `CRONBOT_RUN=${RUN}`,
-      'CRONBOT_STATE_DIR=/state/dir',
-      'CRONBOT_CONFIG_DIR=/config/dir',
-    ]);
+    // And the process environment, which the notify command needs too.
+    assert.deepEqual(started.env, {
+      CRONBOT_RUN: RUN,
+      CRONBOT_STATE_DIR: '/state/dir',
+      CRONBOT_CONFIG_DIR: '/config/dir',
+    });
+    assert.equal(argv[0], 'codex');
   });
 
   test('codex env values are TOML-escaped', () => {
@@ -492,9 +498,9 @@ describe('codex launch', () => {
         c.agents.codex.permission_mode = 'bypass';
       });
       const { argv } = getAdapter('codex', c).launch(launchOpts({ permissionMode: mode }));
-      assert.deepEqual(argv.slice(3, 3 + flags.length), flags);
+      assert.deepEqual(argv.slice(1, 1 + flags.length), flags);
       const all = ['-s', '-a', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox'];
-      const rest = argv.slice(3 + flags.length);
+      const rest = argv.slice(1 + flags.length);
       for (const f of all) assert.ok(!rest.includes(f), `${f} appears only in the mode flags`);
     });
   }

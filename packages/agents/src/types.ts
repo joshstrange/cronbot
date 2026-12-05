@@ -2,7 +2,7 @@ import type { AgentName } from '@cronbot/core';
 
 export interface LaunchOptions {
   runId: string;
-  /** The directory the agent starts in. The caller (hc run --cwd) sets it; argv does not. */
+  /** The directory the agent starts in. The caller (hc's terminal.run `cwd`) sets it; argv does not. */
   cwd: string;
   /** The user prompt, passed last in argv. */
   prompt: string;
@@ -37,8 +37,10 @@ export interface LaunchOptions {
 }
 
 export interface LaunchResult {
-  /** The full program argv, starting with '/usr/bin/env', 'CRONBOT_RUN=<id>', then `env`. */
+  /** The program argv, starting with the agent itself (never an `env` wrapper). */
   argv: string[];
+  /** Environment to start it with, on top of Herdr's: `CRONBOT_RUN=<id>`, then the caller's `env`. */
+  env: Record<string, string>;
   /** The agent session id, when the agent lets it be set up front. */
   sessionId: string | null;
 }

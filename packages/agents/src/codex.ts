@@ -79,7 +79,7 @@ import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import {
   checkMode,
-  envPrefix,
+  agentEnv,
   isRecord,
   listTrusted,
   matchesTrusted,
@@ -197,7 +197,6 @@ export function codexAdapter(config: Config): AgentAdapter {
       ];
       return {
         argv: [
-          ...envPrefix(o.runId, o.env),
           o.command ?? agent.command,
           ...flags,
           ...(SANDBOXED_WRITE.has(o.permissionMode) ? ['--add-dir', o.inboxDir] : []),
@@ -209,6 +208,7 @@ export function codexAdapter(config: Config): AgentAdapter {
           ...envOverrides(o.runId, o.env),
           o.prompt,
         ],
+        env: agentEnv(o.runId, o.env),
         sessionId: null,
       };
     },

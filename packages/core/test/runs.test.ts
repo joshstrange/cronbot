@@ -13,6 +13,7 @@ import {
   assertMayMutate,
   CLOSE_RETRY_MS,
   KILL_DELAY_MS,
+  PROMOTE_HOLD_MINUTES,
   QUIET_CLOSE_BACKSTOP_MINUTES,
   type Report,
   type Run,
@@ -115,6 +116,7 @@ test('start records a running run for the occurrence, with every field', () => {
     acknowledged_at: null,
     tab_closed_at: null,
     close_after: null,
+    promote_after: null,
     legacy: false,
     hook_reported: false,
     consume: true,
@@ -218,9 +220,13 @@ test('waitingToShow: unpromoted needs-you/no-report runs, and running ones with 
   const gaveUp = mk({ state: 'needs_you' });
   assert.equal(h.runs.markGaveUp(gaveUp), true);
   assert.equal(h.runs.markGaveUp(gaveUp), false, 'once');
+  // A held needs-you waits out its hold; one whose hold has passed is shown.
+  const now = h.clock.now;
+  mk({ state: 'needs_you', promote_after: instant(now.plus({ seconds: 1 })) });
+  const holdPassed = mk({ state: 'needs_you', promote_after: instant(now) });
   assert.deepEqual(
-    h.runs.waitingToShow().map((r) => r.id),
-    [needs, noReport, deferredFire],
+    h.runs.waitingToShow(now).map((r) => r.id),
+    [needs, noReport, deferredFire, holdPassed],
   );
 });
 
@@ -311,7 +317,7 @@ test('setLaunch, setSession, markPromoted and bumpPromoteDeferral record dispatc
 
 // --- applyReport ------------------------------------------------------------------
 
-test('needs_you_on_running: state needs_you, effects [promote], recurring job untouched', () => {
+test('needs_you_on_running: state needs_you, promotion held, recurring job untouched', () => {
   const h = harness();
   const job = h.recurring();
   const run = h.started(job);
@@ -319,9 +325,51 @@ test('needs_you_on_running: state needs_you, effects [promote], recurring job un
   assert.equal(out.run.state, 'needs_you');
   assert.equal(out.run.summary, 'two PRs want review');
   assert.equal(out.run.ended_at, null, 'the agent carries on after needs-you');
-  assert.deepEqual(out.effects, [{ kind: 'promote' }]);
+  // Not shown yet: the agent reports before it writes its summary or asks.
+  assert.deepEqual(out.effects, []);
+  assert.equal(out.run.promote_after, instant(h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES })));
   assert.deepEqual(out.job, job);
   assert.deepEqual(h.jobs.get(job.id), job);
+});
+
+test('a held needs-you is promoted by the agent waiting signal, once', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  const held = h.report(run, { outcome: 'needs_you', summary: 'pick a box' }).run;
+  h.clock.now = h.clock.now.plus({ seconds: 12 });
+  const out = h.report(run, { outcome: 'if_unreported', session_id: 'sess-1' });
+  assert.deepEqual(out.effects, [{ kind: 'promote' }]);
+  assert.deepEqual(out.run, { ...held, promote_after: null, session_id: 'sess-1' });
+  assert.equal(out.run.reason, null, 'the agent did report; the hook only shows it');
+  assert.equal(out.run.hook_reported, false);
+  // A second signal (Stop after the question) finds nothing left to do.
+  assert.deepEqual(h.report(run, { outcome: 'if_unreported' }).effects, []);
+});
+
+test('a repeated needs-you keeps the first hold', () => {
+  const h = harness();
+  const run = h.started(h.recurring());
+  const first = h.report(run, { outcome: 'needs_you' }).run;
+  h.clock.now = h.clock.now.plus({ minutes: 1 });
+  const again = h.report(run, { outcome: 'needs_you', summary: 'more' });
+  assert.deepEqual(again.effects, []);
+  assert.equal(again.run.promote_after, first.promote_after);
+});
+
+test('a held needs-you taken back with nothing or snooze closes quietly, hold cleared', () => {
+  const h = harness();
+  const job = h.recurring();
+  for (const second of [
+    { outcome: 'nothing', reason: 'found it after all' },
+    { outcome: 'snooze', for: '1d', reason: 'later' },
+  ] as Report[]) {
+    const run = h.started(job);
+    h.report(run, { outcome: 'needs_you' });
+    const out = h.report(run, second);
+    assert.deepEqual(out.effects, [{ kind: 'closing' }]);
+    assert.equal(out.run.promote_after, null);
+    assert.ok(!h.runs.waitingToShow(h.clock.now.plus({ hours: 1 })).some((r) => r.id === run.id));
+  }
 });
 
 test('nothing_on_running_oneoff: state nothing, ended_at set, job done, effects [closing]', () => {
@@ -431,8 +479,8 @@ test("if_unreported_on_running: state needs_you, reason 'agent stopped without r
 test('if_unreported_on_reported_run: no change, no effects', () => {
   const h = harness();
   const job = h.recurring();
+  // A needs-you is shown by its if_unreported: see the held needs-you tests.
   for (const first of [
-    { outcome: 'needs_you', summary: 'asked' },
     { outcome: 'nothing', reason: 'quiet' },
     { outcome: 'snooze', for: '1d', reason: 'later' },
   ] as Report[]) {
@@ -441,15 +489,13 @@ test('if_unreported_on_reported_run: no change, no effects', () => {
     const jobBefore = h.jobRow(job.id);
     h.clock.now = h.clock.now.plus({ minutes: 1 });
     let out = h.report(run, { outcome: 'if_unreported' });
-    if (first.outcome !== 'needs_you') {
-      // The Stop that ends a quiet run's turn closes it; the close stays
-      // pending until the caller confirms the terminal gone.
-      const retry = instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS }));
-      assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
-      assert.deepEqual(out.run, { ...before.run, close_after: retry });
-      h.runs.clearClose(run.id);
-      out = h.report(run, { outcome: 'if_unreported' });
-    }
+    // The Stop that ends a quiet run's turn closes it; the close stays
+    // pending until the caller confirms the terminal gone.
+    const retry = instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS }));
+    assert.deepEqual(out.effects, [{ kind: 'kill', delayMs: 1500 }]);
+    assert.deepEqual(out.run, { ...before.run, close_after: retry });
+    h.runs.clearClose(run.id);
+    out = h.report(run, { outcome: 'if_unreported' });
     assert.deepEqual(out.run, { ...before.run, close_after: null });
     assert.deepEqual(out.effects, []);
     assert.deepEqual(h.jobRow(job.id), jobBefore);
@@ -459,7 +505,9 @@ test('if_unreported_on_reported_run: no change, no effects', () => {
 test('if_unreported on a reported run fills in a missing session id and nothing else', () => {
   const h = harness();
   const run = h.started(h.recurring());
-  const before = h.report(run, { outcome: 'needs_you' }).run;
+  h.report(run, { outcome: 'needs_you' });
+  h.runs.markPromoted(run.id);
+  const before = h.runs.get(run.id);
   const out = h.report(run, { outcome: 'if_unreported', session_id: 'sess-9' });
   assert.deepEqual(out.run, { ...before, session_id: 'sess-9' });
   assert.deepEqual(out.effects, []);
@@ -573,7 +621,7 @@ test('second_report_after_promotion_snooze_applies_without_kill', () => {
   const job = h.oneOff();
   const run = h.started(job);
   const first = h.report(run, { outcome: 'needs_you', summary: 'which branch?' });
-  assert.deepEqual(first.effects, [{ kind: 'promote' }]);
+  assert.deepEqual(first.effects, [], 'held until the agent waits');
   h.runs.markPromoted(run.id);
   h.clock.now = h.clock.now.plus({ minutes: 10 });
   const out = h.report(run, { outcome: 'snooze', for: '2d', reason: 'user said Thursday' });
@@ -617,10 +665,7 @@ test('a quiet report arms the close: close_after = now + 5 min, effects [closing
   const h = harness();
   assert.equal(QUIET_CLOSE_BACKSTOP_MINUTES, 5);
   const want = instant(h.clock.now.plus({ minutes: 5 }));
-  for (const r of [
-    { outcome: 'nothing' },
-    { outcome: 'snooze', for: '1d' },
-  ] as Report[]) {
+  for (const r of [{ outcome: 'nothing' }, { outcome: 'snooze', for: '1d' }] as Report[]) {
     const out = h.report(h.started(h.recurring()), r);
     assert.equal(out.run.close_after, want);
     assert.deepEqual(out.effects, [{ kind: 'closing' }]);
@@ -687,8 +732,7 @@ test('an explicit report while the close is pending is refused and changes nothi
   ] as Report[]) {
     assert.throws(
       () => h.report(run, r),
-      (e) =>
-        e instanceof Invalid && /already reported nothing; a run reports once/.test(e.message),
+      (e) => e instanceof Invalid && /already reported nothing; a run reports once/.test(e.message),
     );
   }
   assert.deepEqual(h.runs.get(run.id), runBefore);

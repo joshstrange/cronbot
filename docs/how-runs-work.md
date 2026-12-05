@@ -18,7 +18,14 @@ The agent has `CRONBOT_RUN` set to its run id, and the dispatcher's own
 server. The agent program is resolved to an absolute path first; one that
 cannot be found degrades the job instead of launching.
 
-If `hc run` times out or answers garbled after the terminal did start, the
+The terminal is started through hc's API (`terminal.run` over `hc connect`),
+which takes those variables as an `env` map, and not with `hc run`, which can't
+set the environment. The agent is the program the terminal starts. Herdr
+decides which agent a terminal runs from the program it starts, so wrapping it
+as `/usr/bin/env K=V claude` would show up as "env" and never appear in
+Herdr's Agents list, even after promotion.
+
+If `terminal.run` times out or answers garbled after the terminal did start, the
 dispatcher finds that terminal by its run label and carries on with it. If
 nothing started, the job is deferred to the next tick and no run is recorded.
 
@@ -41,8 +48,15 @@ cronbot report snooze 1d --reason "PR still in review"
   time moved to now plus D. A recurring job gets a retry at now plus D and its
   series is untouched. If the retry would land at or after the next regular
   occurrence it is dropped, and the reason says so.
-- **needs-you**: the run is promoted (below). The agent then carries on and asks
-  its questions, all together.
+- **needs-you**: the run will be promoted (below), but not yet. The agent
+  reports before it writes its summary or asks its questions, so the
+  promotion, tab and notification are held until the agent is actually
+  waiting on you: its turn ends (Stop hook, or Codex's `notify`), it calls
+  AskUserQuestion, or it hits a permission prompt. That way the tab opens with
+  the question already on it. If no such signal comes, the first tick at
+  least **2 minutes** after the report shows it anyway. A held run that then
+  reports `nothing` or `snooze` was never shown, so it closes quietly like any
+  other quiet run.
 
 While a quiet report's close is pending, a further explicit report on that run
 is refused ("run X already reported nothing; a run reports once").
@@ -102,8 +116,8 @@ tab, waits for the window to adopt the terminal, names the tab
   terminal is closed, but when the agent had started the notice includes its
   resume command (`cd <dir> && claude --resume <id>`, or `codex resume <id>`
   once Codex has reported its session id), so the session is not lost.
-- Only one process promotes a run: the server (after a `needs-you`) and the
-  tick never both show it.
+- Only one process promotes a run: the server (on the agent's turn-end or
+  waiting signal after a `needs-you`) and the tick never both show it.
 - Closing a promoted tab is not an outcome. The run keeps its state. It does
   stop the run being "waiting on you" (below).
 
@@ -138,10 +152,15 @@ this to Thursdays".
 
 ## Per-agent signals, and what cannot be caught
 
-| Signal                        | Claude Code         | Codex    |
-| ----------------------------- | ------------------- | -------- |
-| Stopped without reporting     | `Stop` hook         | `notify` |
-| Waiting for input or approval | `Notification` hook | **none** |
+| Signal                        | Claude Code                         | Codex    |
+| ----------------------------- | ----------------------------------- | -------- |
+| Stopped without reporting     | `Stop` hook                         | `notify` |
+| Waiting for input or approval | `Notification` hook                 | **none** |
+| Asking you a question         | `PreToolUse` hook (AskUserQuestion) | **none** |
+
+The same signals show a run held after `needs-you`. A signal on a run that
+never reported promotes it as "agent stopped without reporting". On a held run
+it just shows the run, and the agent's own summary stands.
 
 Three limits worth knowing, all specific to Codex:
 

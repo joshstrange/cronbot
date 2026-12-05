@@ -819,7 +819,7 @@ test('runs routes: per job newest first, filtered across jobs, and one by id', a
   fails(await call(h, 'GET', '/v1/runs?since=yesterday'), 400, 'bad_request');
 });
 
-test('report needs_you responds, then promotes', async () => {
+test('report needs_you holds the promotion; the turn-end signal responds, then promotes', async () => {
   const h = harness();
   const job = await make(h);
   const run = startRun(h, job.id);
@@ -833,6 +833,17 @@ test('report needs_you responds, then promotes', async () => {
   assert.equal(r.run.summary, 'need a decision');
   assert.equal(r.run.promoted_at, null);
   const labels = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label');
+  // The agent is still writing its summary or question: nothing is shown yet.
+  await new Promise((res) => setTimeout(res, 300));
+  assert.equal(labels().length, 0, 'held until the agent waits on the user');
+
+  // Its turn ends (or it asks): the hook's report shows it.
+  const signal = ok(
+    await call(h, 'POST', `/v1/runs/${run.id}/report`, { body: { outcome: 'if_unreported' } }),
+    RunResponseSchema,
+  );
+  assert.equal(signal.run.state, 'needs_you');
+  assert.equal(signal.run.summary, 'need a decision');
   assert.equal(labels().length, 0, 'promotion starts only after the response');
   await waitFor(() => h.ctx.runs.get(run.id).promoted_at !== null);
   assert.equal(labels()[0]?.[2], 't1');

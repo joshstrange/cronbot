@@ -29,6 +29,7 @@ import {
   loadConfig,
   openDb,
   paths,
+  PROMOTE_HOLD_MINUTES,
   type Run,
 } from '@cronbot/core';
 import type { NotifyOptions, Platform } from '@cronbot/platform';
@@ -136,26 +137,31 @@ function harness(opts: { config?: string; claudeCommand?: string } = {}): Harnes
     job: (id) => ctx.jobs.get(id),
     set: (id, fields) => update('jobs', id, fields),
     setRun: (id, fields) => update('runs', id, fields),
-    hcRuns: () => stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'run'),
+    hcRuns: () =>
+      stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'connect' && c[2] === 'terminal.run'),
     appCalls: () => stubs.calls().filter((c) => c[0] === 'herdr-app'),
   };
 }
 
-function labelsOf(call: string[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (let i = 0; i < call.length && call[i] !== '--'; i++) {
-    if (call[i] === '--label') {
-      const kv = call[i + 1] as string;
-      out[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
-    }
-  }
-  return out;
+interface RunParams {
+  argv: string[];
+  cwd: string;
+  env: Record<string, string>;
+  labels: Record<string, string>;
+  name: string;
+  no_parent: boolean;
+  outlive_parent: boolean;
+  rm: boolean;
+  keep?: boolean;
 }
+
+/** What a logged `terminal.run` call asked hc for. */
+const runOf = (call: string[] | undefined): RunParams =>
+  JSON.parse((call as string[])[3] as string) as RunParams;
 
 /** Notification titles so far (a function, so earlier asserts don't narrow the array). */
 const titles = (h: Harness): string[] => h.notes.map((n) => n.title);
 const argOf = (call: string[], flag: string) => call[call.indexOf(flag) + 1];
-const agentArgv = (call: string[]) => call.slice(call.indexOf('--') + 1);
 
 async function until(cond: () => boolean, ms = 5000): Promise<void> {
   const end = Date.now() + ms;
@@ -197,12 +203,13 @@ test('hidden_launch_has_no_herdr_window_labels_and_sends_no_notification', async
   const [call, ...more] = h.hcRuns();
   assert.ok(call);
   assert.equal(more.length, 0);
-  for (const flag of ['--bg', '--json', '--no-parent', '--outlive-parent', '--rm']) {
-    assert.ok(call.includes(flag), flag);
-  }
-  assert.ok(!call.includes('--keep'));
-  assert.equal(argOf(call, '--cwd'), h.cwd);
-  assert.deepEqual(labelsOf(call), {
+  const params = runOf(call);
+  assert.equal(params.no_parent, true);
+  assert.equal(params.outlive_parent, true);
+  assert.equal(params.rm, true);
+  assert.ok(!params.keep);
+  assert.equal(params.cwd, h.cwd);
+  assert.deepEqual(params.labels, {
     cronbot: '1',
     'cronbot.job': job.id,
     'cronbot.run': run.id,
@@ -232,28 +239,23 @@ test('launch_works_with_the_window_closed (hidden needs only hc)', async () => {
   assert.equal(h.hcRuns().length, 1);
 });
 
-test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async () => {
+test('launch_argv_starts_with_the_jobs_agent_and_CRONBOT_RUN_is_in_its_env', async () => {
   const h = harness({ config: 'default_agent = "codex"' });
 
   // agent null → config.default_agent (codex), at its configured mode.
   const codex = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
-  const codexArgv = agentArgv(h.hcRuns()[0] as string[]);
+  const codexRun = runOf(h.hcRuns()[0]);
+  const codexArgv = codexRun.argv;
   // The run id, and the dirs this dispatcher resolved, so the agent's `report`
   // reaches this instance's server with its token whatever env hc starts it in.
-  const pinned = [
-    `CRONBOT_STATE_DIR=${paths().stateDir}`,
-    `CRONBOT_CONFIG_DIR=${paths().configDir}`,
-  ];
-  assert.deepEqual(codexArgv.slice(0, 6), [
-    '/usr/bin/env',
-    `CRONBOT_RUN=${codex.run?.id}`,
-    ...pinned,
-    AGENT_STUB,
-    '--approve-for-me',
-  ]);
+  // They go in hc's env, not an `env K=V` prefix: argv[0] must be the agent,
+  // or Herdr sees "env" and leaves the run out of its Agents list.
+  const pinned = { CRONBOT_STATE_DIR: paths().stateDir, CRONBOT_CONFIG_DIR: paths().configDir };
+  assert.deepEqual(codexRun.env, { CRONBOT_RUN: codex.run?.id, ...pinned });
+  assert.deepEqual(codexArgv.slice(0, 2), [AGENT_STUB, '--approve-for-me']);
   assert.equal(codex.run?.agent, 'codex');
   // Its sandbox can't reach the server, so its report mailbox is made writable.
-  assert.deepEqual(codexArgv.slice(6, 8), ['--add-dir', paths().inbox]);
+  assert.deepEqual(codexArgv.slice(2, 4), ['--add-dir', paths().inbox]);
   assert.equal(statSync(paths().inbox).mode & 0o777, 0o700);
 
   // The job's own agent, at the job's own (tighter) permission mode.
@@ -263,22 +265,20 @@ test('launch_argv_starts_with_env_CRONBOT_RUN_and_uses_the_jobs_agent', async ()
     h.ctx,
     { promote: false, consume: true },
   );
-  const claudeArgv = agentArgv(h.hcRuns()[1] as string[]);
-  assert.deepEqual(claudeArgv.slice(0, 7), [
-    '/usr/bin/env',
-    `CRONBOT_RUN=${claude.run?.id}`,
-    ...pinned,
-    AGENT_STUB,
-    '--permission-mode',
-    'plan',
-  ]);
+  const claudeRun = runOf(h.hcRuns()[1]);
+  const claudeArgv = claudeRun.argv;
+  assert.deepEqual(claudeRun.env, { CRONBOT_RUN: claude.run?.id, ...pinned });
+  assert.deepEqual(claudeArgv.slice(0, 3), [AGENT_STUB, '--permission-mode', 'plan']);
   assert.equal(claude.run?.agent, 'claude');
 
-  // The argv really starts the agent, with the run id in its environment.
+  // The argv really starts the agent, with the run id in its environment once
+  // hc layers `env` over its own (which has none of cronbot's variables).
   const agentLog = join(h.dir, 'agent.jsonl');
   const herdrEnv: NodeJS.ProcessEnv = { ...process.env, STUB_AGENT_LOG: agentLog };
   delete herdrEnv['CRONBOT_STATE_DIR'];
   delete herdrEnv['CRONBOT_CONFIG_DIR'];
+  delete herdrEnv['CRONBOT_RUN'];
+  Object.assign(herdrEnv, claudeRun.env);
   const child = spawn(claudeArgv[0] as string, claudeArgv.slice(1), {
     cwd: h.cwd,
     env: herdrEnv,
@@ -314,8 +314,7 @@ test('the agent command is resolved to an absolute path on the dispatcher PATH',
     process.env['PATH'] = saved;
   }
   // hc starts the program with Herdr's own PATH, so argv must never carry a bare name.
-  const argv = agentArgv(h.hcRuns()[0] as string[]);
-  assert.equal(argv[4], link);
+  assert.equal(runOf(h.hcRuns()[0]).argv[0], link);
   assert.equal(h.ctx.runs.listForJob(job.id)[0]?.state, 'running');
 });
 
@@ -408,7 +407,7 @@ test('missing_cwd_falls_back_to_home_with_note', async () => {
   rmSync(gone, { recursive: true });
   const res = await launch(job, START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
-  assert.equal(argOf(h.hcRuns()[0] as string[], '--cwd'), testHome);
+  assert.equal(runOf(h.hcRuns()[0]).cwd, testHome);
   const brief = readFileSync(res.run?.brief_path as string, 'utf8');
   assert.ok(brief.includes(`The directory this job was created in (\`${gone}\`) no longer exists`));
 });
@@ -418,7 +417,7 @@ test('name_taken_retries_once_with_suffix', async () => {
   process.env['STUB_HC_NAME_TAKEN'] = '1';
   const res = await launch(h.due(), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
-  const names = h.hcRuns().map((c) => argOf(c, '--name'));
+  const names = h.hcRuns().map((c) => runOf(c).name);
   assert.deepEqual(names, ['cron-mirror-11140900', 'cron-mirror-11140900-2']);
   assert.equal(res.run?.agent_name, 'cron-mirror-11140900-2');
 });
@@ -449,7 +448,7 @@ test('hc_name_keeps_a_17_char_slug_and_the_retry_still_fits_32', async () => {
   process.env['STUB_HC_NAME_TAKEN'] = '1';
   const res = await launch(h.due({ label }), START, h.ctx, { promote: false, consume: true });
   assert.equal(res.outcome, 'running');
-  const names = h.hcRuns().map((c) => argOf(c, '--name'));
+  const names = h.hcRuns().map((c) => runOf(c).name);
   assert.deepEqual(names, ['cron-abcdefghijklmnopq-11140900', 'cron-abcdefghijklmnop-11140900-2']);
   for (const n of names) assert.match(n as string, NAME_RE);
   assert.equal(res.run?.agent_name, 'cron-abcdefghijklmnop-11140900-2');
@@ -541,7 +540,7 @@ test('promote_labels_terminal_keeps_it_names_tab_and_notifies_with_focus', async
 
   assert.equal(await promote(run.id, h.ctx), 'promoted');
 
-  const hc = h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] !== 'run' && c[1] !== 'ls');
+  const hc = h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] !== 'connect' && c[1] !== 'ls');
   const label = hc[0] as string[];
   assert.equal(label[1], 'label');
   assert.equal(label[2], 't42');
@@ -769,6 +768,7 @@ test('an unpromoted needs-you run whose terminal died is degraded once, then lef
   const h = harness();
   const run = await hiddenRun(h, { every: '1w' });
   applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you', reason: 'which branch?' });
+  h.clock.now = h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES });
   // Window closed: the promotion defers, then herdr-core restarts and the terminal is gone.
   process.env['STUB_HERDR_MODE'] = 'unreachable';
   assert.equal(await promote(run.id, h.ctx), 'deferred');
@@ -802,6 +802,7 @@ test('a promotion that gave up is never retried, even when its terminal survived
   const h = harness();
   const run = await hiddenRun(h, { every: '1w' });
   applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
+  h.clock.now = h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES });
   const full = Array.from({ length: 8 }, (_, i) => ({
     address: `p${i}`,
     labels: { cronbot: '1', 'herdr.space': 'spTest' },
@@ -1455,19 +1456,63 @@ test('a quiet report relabels the terminal and does not kill it', async () => {
 const closeAfter = (h: Harness, run: Run): string | null => h.ctx.runs.get(run.id).close_after;
 
 function stopReport(h: Harness, run: Run): Promise<void> {
-  return handleReport(h.ctx, run.id, { outcome: 'if_unreported' }, { deferEffects: false })
-    .runEffects();
+  return handleReport(
+    h.ctx,
+    run.id,
+    { outcome: 'if_unreported' },
+    { deferEffects: false },
+  ).runEffects();
 }
+
+// --- needs-you hold -------------------------------------------------------------
+
+const labelCalls = (h: Harness): string[][] =>
+  h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label');
+
+test('a needs-you run stays hidden until the agent waits, then the signal shows it', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  const reported = handleReport(
+    h.ctx,
+    run.id,
+    { outcome: 'needs_you', summary: 'pick a box' },
+    { deferEffects: false },
+  );
+  await reported.runEffects();
+  // The agent is still writing its message: no tab, no notification, and a
+  // tick inside the hold leaves it alone.
+  h.clock.now = h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES - 1 });
+  assert.deepEqual((await tick(h.ctx)).promotions, []);
+  assert.equal(labelCalls(h).length, 0);
+  assert.deepEqual(h.notes, []);
+
+  await stopReport(h, run);
+  const shown = h.ctx.runs.get(run.id);
+  assert.notEqual(shown.promoted_at, null);
+  assert.equal(shown.promote_after, null);
+  assert.equal(shown.state, 'needs_you');
+  assert.deepEqual(titles(h), ['⏰ ready']);
+  assert.equal(labelCalls(h).length, 1);
+});
+
+test('a held needs-you whose agent never signals is shown by the tick once the hold passes', async () => {
+  const h = harness();
+  const run = await hiddenRun(h, { every: '1w' });
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
+  h.clock.now = h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES });
+  const report = await tick(h.ctx);
+  assert.deepEqual(report.promotions, [{ runId: run.id, outcome: 'promoted' }]);
+  assert.notEqual(h.ctx.runs.get(run.id).promoted_at, null);
+});
 
 test('the Stop report keeps the close pending until the kill is confirmed', async () => {
   const h = harness();
   const run = await quietReported(h);
   await stopReport(h, run);
   // A restart inside the kill delay must still leave the close for a tick.
-  assert.equal(
-    closeAfter(h, run),
-    instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })),
-  );
+  assert.equal(closeAfter(h, run), instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })));
   assert.equal(killCalls(h).length, 0);
   await until(() => killCalls(h).length > 0);
   assert.deepEqual(killCalls(h)[0], ['hc', 'kill', 't42']);
@@ -1508,10 +1553,7 @@ test('a failed relabel falls back to the 1.5 s close, keeping the close pending 
     h.logs.some((l) => l.includes('relabel t42 failed')),
     h.logs.join('\n'),
   );
-  assert.equal(
-    closeAfter(h, run),
-    instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })),
-  );
+  assert.equal(closeAfter(h, run), instant(h.clock.now.plus({ milliseconds: CLOSE_RETRY_MS })));
   await until(() => h.logs.some((l) => l.includes(`close of run ${run.id} still pending`)));
   assert.notEqual(closeAfter(h, run), null);
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useStubs } from '@cronbot/testkit';
-import { callJson, herdr, HerdrError } from '../src/index.ts';
+import { callJson, callRpc, herdr, HerdrError } from '../src/index.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'cronbot-herdr-'));
 function script(name: string, body: string): string {
@@ -67,6 +67,69 @@ test('JSON on stdout with exit 0 is returned', async () => {
   assert.deepEqual(await callJson(bin, [], 5000), { a: 1 });
 });
 
+// --- callRpc (hc connect) ----------------------------------------------------
+
+/** An `hc connect` that reads one request and answers with `body` for its id. */
+function rpcScript(name: string, body: string): string {
+  return script(
+    name,
+    `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s);` +
+      `process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,...${body}})+'\\n')})`,
+  );
+}
+
+test('callRpc sends one JSON-RPC request to `connect` and returns its result', async () => {
+  const bin = script(
+    'rpc-echo',
+    `if(process.argv[2]!=='connect')process.exit(9);let s='';process.stdin.on('data',d=>s+=d)` +
+      `.on('end',()=>{const r=JSON.parse(s);process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result:{got:r}})+'\\n')})`,
+  );
+  const res = await callRpc(bin, 'terminal.run', { argv: ['x'] }, 5000);
+  assert.deepEqual(res['got'], {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'terminal.run',
+    params: { argv: ['x'] },
+  });
+});
+
+test('callRpc maps an error to its data.kind', async () => {
+  const bin = rpcScript(
+    'rpc-taken',
+    `{error:{code:-32000,message:'already named that',data:{kind:'name_taken',hint:''}}}`,
+  );
+  await assert.rejects(callRpc(bin, 'terminal.run', {}, 5000), (e: unknown) => {
+    assert.ok(e instanceof HerdrError);
+    assert.equal(e.code, 'name_taken');
+    assert.equal(e.message, 'already named that');
+    return true;
+  });
+});
+
+test('callRpc: hc error JSON on stderr gives code=kind', async () => {
+  const bin = script(
+    'rpc-nocore',
+    `process.stderr.write(JSON.stringify({error:{kind:'unreachable',message:'no core',hint:''}}));process.exit(1)`,
+  );
+  assert.equal(await codeOf(callRpc(bin, 'terminal.run', {}, 5000)), 'unreachable');
+});
+
+test('callRpc: plain text and a nonzero exit gives unreachable', async () => {
+  const bin = script('rpc-down', `process.stderr.write('no core\\n');process.exit(2)`);
+  assert.equal(await codeOf(callRpc(bin, 'terminal.run', {}, 5000)), 'unreachable');
+});
+
+test('callRpc: garbled output with exit 0 gives unparseable', async () => {
+  const bin = script('rpc-garbled', `process.stdout.write('started (trunc')`);
+  assert.equal(await codeOf(callRpc(bin, 'terminal.run', {}, 5000)), 'unparseable');
+});
+
+test('callRpc: a timeout gives timeout, a missing binary no_herdr', async () => {
+  const slow = script('rpc-slow', `process.stdin.resume();setTimeout(()=>{},10000)`);
+  assert.equal(await codeOf(callRpc(slow, 'terminal.run', {}, 200)), 'timeout');
+  assert.equal(await codeOf(callRpc(join(dir, 'nope'), 'x', {}, 5000)), 'no_herdr');
+});
+
 test('spaceId finds the space by exact name and ignores machine spaces', async () => {
   useStubs();
   process.env['STUB_HERDR_SPACES'] = JSON.stringify([
@@ -92,34 +155,34 @@ const runArgs = {
   name: 'cb-job',
   cwd: '/home/test/proj',
   labels: { cronbot: '1', 'herdr.tab': 'tbX' },
-  argv: ['claude', '--flag'],
+  argv: ['/opt/bin/claude', '--flag'],
+  env: { CRONBOT_RUN: 'r1' },
   rm: true,
 };
 
-test('run builds the hc argv and returns the address and name', async () => {
+/** The params of each terminal.run the stub hc was sent. */
+const runParams = (calls: string[][]): Record<string, unknown>[] =>
+  calls
+    .filter((c) => c[1] === 'connect' && c[2] === 'terminal.run')
+    .map((c) => JSON.parse(c[3] as string) as Record<string, unknown>);
+
+test('run starts the agent itself through terminal.run, env beside argv', async () => {
   const stubs = useStubs();
   assert.deepEqual(await herdr.run(runArgs), { address: 't42', name: 'cb-job' });
-  assert.deepEqual(stubs.calls(), [
-    [
-      'hc',
-      'run',
-      '--bg',
-      '--json',
-      '--no-parent',
-      '--outlive-parent',
-      '--rm',
-      '--name',
-      'cb-job',
-      '--cwd',
-      '/home/test/proj',
-      '--label',
-      'cronbot=1',
-      '--label',
-      'herdr.tab=tbX',
-      '--',
-      'claude',
-      '--flag',
-    ],
+  assert.equal(stubs.calls().length, 1);
+  // argv[0] is the agent, never an `env` wrapper: Herdr names the terminal's
+  // agent after the program it starts.
+  assert.deepEqual(runParams(stubs.calls()), [
+    {
+      argv: ['/opt/bin/claude', '--flag'],
+      cwd: '/home/test/proj',
+      env: { CRONBOT_RUN: 'r1' },
+      labels: { cronbot: '1', 'herdr.tab': 'tbX' },
+      name: 'cb-job',
+      no_parent: true,
+      outlive_parent: true,
+      rm: true,
+    },
   ]);
 });
 
@@ -130,11 +193,12 @@ test('run retries once with -2 on name_taken, and says which name it used', asyn
     address: 't42',
     name: 'cb-job-2',
   });
-  const runs = stubs.calls().filter((c) => c[1] === 'run');
-  assert.equal(runs.length, 2);
-  assert.equal(runs[0]?.[runs[0].indexOf('--name') + 1], 'cb-job');
-  assert.equal(runs[1]?.[runs[1].indexOf('--name') + 1], 'cb-job-2');
-  assert.ok(!runs[0]?.includes('--rm'));
+  const runs = runParams(stubs.calls());
+  assert.deepEqual(
+    runs.map((r) => r['name']),
+    ['cb-job', 'cb-job-2'],
+  );
+  assert.equal(runs[0]?.['rm'], false);
 });
 
 test('run uses the caller retryName on name_taken when given', async () => {
@@ -144,11 +208,10 @@ test('run uses the caller retryName on name_taken when given', async () => {
     address: 't42',
     name: 'cb-jo-2',
   });
-  const names = stubs
-    .calls()
-    .filter((c) => c[1] === 'run')
-    .map((c) => c[c.indexOf('--name') + 1]);
-  assert.deepEqual(names, ['cb-job', 'cb-jo-2']);
+  assert.deepEqual(
+    runParams(stubs.calls()).map((r) => r['name']),
+    ['cb-job', 'cb-jo-2'],
+  );
 });
 
 test('terminals passes every label as --label k=v', async () => {
@@ -187,7 +250,7 @@ test('label, keep, kill, alive, rename, focusCommand, serverStatus', async () =>
   assert.deepEqual(herdr.focusCommand('t1').slice(1), ['do', 'agent.focus', '--terminal', 't1']);
 });
 
-test('waitAdopted sees a tab adopted from a logged hc run', async () => {
+test('waitAdopted sees a tab adopted from a logged terminal.run', async () => {
   useStubs();
   assert.equal(await herdr.waitAdopted('tbA', 2, 10), false);
   await herdr.run({ ...runArgs, labels: { 'herdr.space': 'spTest', 'herdr.tab': 'tbA' } });

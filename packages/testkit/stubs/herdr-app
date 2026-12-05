@@ -5,8 +5,8 @@
 //   STUB_HERDR_MODE    "unreachable": no window, exactly as the real one says it -
 //                      plain text on stderr, exit 2, nothing parseable anywhere
 //   STUB_HERDR_SPACES  JSON list of spaces replacing the defaults
-//   STUB_LOG           shared with stub-hc. Calls are appended, and every `hc run`
-//                      or `hc label` already in it that carries herdr.space /
+//   STUB_LOG           shared with stub-hc. Calls are appended, and every
+//                      `terminal.run` or `hc label` already in it that carries herdr.space /
 //                      herdr.tab shows up in `ls` as an adopted tab
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 
@@ -28,18 +28,6 @@ const calls = () =>
 
 if (logPath) appendFileSync(logPath, JSON.stringify(['herdr-app', ...argv]) + '\n');
 
-function runLabels(args) {
-  const out = {};
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--') break;
-    if (args[i] === '--label' && i + 1 < args.length) {
-      const s = args[i + 1];
-      const eq = s.indexOf('=');
-      out[s.slice(0, eq)] = s.slice(eq + 1);
-    }
-  }
-  return out;
-}
 function kvLabels(args) {
   const out = {};
   for (const kv of args) {
@@ -61,7 +49,7 @@ if (argv[0] === 'ls') {
     if (call[0] !== 'hc') continue;
     let lab = null;
     let terminal = 't42';
-    if (call[1] === 'run') lab = runLabels(call.slice(2));
+    if (call[1] === 'connect' && call[2] === 'terminal.run') lab = JSON.parse(call[3]).labels || {};
     else if (call[1] === 'label') {
       lab = kvLabels(call.slice(3));
       terminal = call[2];

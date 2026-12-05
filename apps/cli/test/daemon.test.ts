@@ -612,7 +612,9 @@ test('a manual cronbot tick while the daemon runs reports busy or runs, never ov
         n: number;
       }
     ).n;
-  const hcRuns = () => stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'run').length;
+  const hcRuns = () =>
+    stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'connect' && c[2] === 'terminal.run')
+      .length;
   const hcRunsBefore = hcRuns();
 
   // A tick in progress (as the daemon's would be) holds the lock: a manual

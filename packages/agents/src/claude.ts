@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { readClaudeConversation } from './claude-conversation.js';
 import {
   checkMode,
-  envPrefix,
+  agentEnv,
   isRecord,
   listTrusted,
   matchesTrusted,
@@ -79,13 +79,16 @@ export function claudeAdapter(config: Config): AgentAdapter {
 
     launch(o: LaunchOptions): LaunchResult {
       checkMode('claude', o.permissionMode, agent.permission_mode);
-      const hook = [
-        { hooks: [{ type: 'command', command: reportCommand(o.cronbotBin, o.runId) }] },
-      ];
+      const report = { type: 'command', command: reportCommand(o.cronbotBin, o.runId) };
+      const hook = [{ hooks: [report] }];
+      // Asking the user is waiting on them, though the turn has not ended: this
+      // shows a run held after its needs-you report with the question on screen.
+      // The report never exits 2, so it can't block the question.
+      const asking = [{ matcher: 'AskUserQuestion', hooks: [report] }];
       const settingsFile = join(o.runDir, CLAUDE_SETTINGS_FILE);
       mkdirSync(o.runDir, { recursive: true });
       const settings = {
-        hooks: { Stop: hook, Notification: hook },
+        hooks: { Stop: hook, Notification: hook, PreToolUse: asking },
         // Exactly the reporting command, written as the brief writes it, so a
         // run under a stricter mode (manual, acceptEdits, dontAsk) can still
         // end quietly. Nothing broader; the user's own settings are untouched.
@@ -95,7 +98,6 @@ export function claudeAdapter(config: Config): AgentAdapter {
       const sessionId = randomUUID();
       return {
         argv: [
-          ...envPrefix(o.runId, o.env),
           o.command ?? agent.command,
           '--permission-mode',
           o.permissionMode,
@@ -109,6 +111,7 @@ export function claudeAdapter(config: Config): AgentAdapter {
           o.systemPrompt,
           o.prompt,
         ],
+        env: agentEnv(o.runId, o.env),
         sessionId,
       };
     },

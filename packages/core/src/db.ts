@@ -67,6 +67,8 @@ export interface RunsTable {
   tab_closed_at: string | null;
   /** UTC instant the backstop closes a quiet run's terminal; null when no close is pending. */
   close_after: string | null;
+  /** UTC instant a held needs-you run is shown anyway; null when no hold is pending. */
+  promote_after: string | null;
 }
 
 export interface SessionsTable {
@@ -192,6 +194,11 @@ export const MIGRATIONS: readonly string[] = [
   // this is when the backstop closes it anyway.
   `
   ALTER TABLE runs ADD COLUMN close_after TEXT;
+  `,
+  // 7: a needs-you report holds the run's promotion until the agent is waiting
+  // on the user (its turn ends, or it asks); this is when it is shown anyway.
+  `
+  ALTER TABLE runs ADD COLUMN promote_after TEXT;
   `,
 ];
 

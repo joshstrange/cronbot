@@ -206,7 +206,7 @@ async function tickLocked(ctx: Ctx, now: DateTime): Promise<TickReport> {
 
   const cutoff = now.minus({ minutes: RUN_TIMEOUT_MINUTES });
   const overdue = ctx.runs.running().filter((run) => isOlderThan(run, cutoff));
-  const waiting = () => ctx.runs.waitingToShow();
+  const waiting = () => ctx.runs.waitingToShow(now);
   const withTab = ctx.runs.waitingWithTab();
   // Only ask hc which terminals live when some run needs the answer.
   let live: Set<string> | null = null;

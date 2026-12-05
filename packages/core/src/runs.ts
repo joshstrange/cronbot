@@ -55,6 +55,11 @@ export interface Run {
   tab_closed_at: string | null;
   /** UTC instant the backstop closes a quiet run's terminal. Null when no close is pending. */
   close_after: string | null;
+  /**
+   * UTC instant a held needs-you run is shown even if the agent never signals
+   * that it is waiting (see `applyReport`). Null when no hold is pending.
+   */
+  promote_after: string | null;
   /** A run synthesised from a claude-reminders `fires[]` entry. */
   legacy: boolean;
   /** The agent's stop/waiting hook reported for it (it never reported itself). */
@@ -90,9 +95,15 @@ export interface Report {
 
 /** Work the caller does after replying: show the run, or close its hidden terminal. */
 export type Effect =
-  | { kind: 'promote' }
-  | { kind: 'kill'; delayMs: typeof KILL_DELAY_MS }
-  | { kind: 'closing' };
+  { kind: 'promote' } | { kind: 'kill'; delayMs: typeof KILL_DELAY_MS } | { kind: 'closing' };
+
+/**
+ * How long a needs-you report may hold a hidden run's promotion while the
+ * agent finishes its turn (writes its summary, asks its questions). The run
+ * is shown as soon as the agent signals it is waiting, or by a tick once this
+ * passes, whichever is first.
+ */
+export const PROMOTE_HOLD_MINUTES = 2;
 
 /** How long a quiet run's terminal may outlive its report before the backstop closes it. */
 export const QUIET_CLOSE_BACKSTOP_MINUTES = 5;
@@ -261,6 +272,7 @@ export class RunStore {
         acknowledged_at: null,
         tab_closed_at: null,
         close_after: null,
+        promote_after: null,
         legacy: 0,
         hook_reported: 0,
         consume: consume ? 1 : 0,
@@ -502,7 +514,7 @@ export class RunStore {
     transaction(this.db, () => {
       const run = mustRun(this.db, id);
       const at = run.promoted_at ?? instant(now);
-      patchRun(this.db, run, { promoted_at: at, promoting_at: null });
+      patchRun(this.db, run, { promoted_at: at, promoting_at: null, promote_after: null });
     });
   }
 
@@ -550,9 +562,11 @@ export class RunStore {
   /**
    * Unpromoted runs still waiting to be shown, oldest first: a needs-you or
    * no-report outcome, or a run still `running` whose promotion was asked
-   * for and deferred (a fire with the window closed). Not one given up on.
+   * for and deferred (a fire with the window closed). Not one given up on,
+   * and not a needs-you run whose hold (`promote_after`) is still running at
+   * `now`: its agent is still writing, and its turn end shows it.
    */
-  waitingToShow(): Run[] {
+  waitingToShow(now: DateTime): Run[] {
     return all(
       this.db,
       this.db
@@ -561,6 +575,9 @@ export class RunStore {
         .where('promoted_at', 'is', null)
         .where('gave_up_at', 'is', null)
         .where('terminal', 'is not', null)
+        .where((eb) =>
+          eb.or([eb('promote_after', 'is', null), eb('promote_after', '<=', instant(now))]),
+        )
         .where((eb) =>
           eb.or([
             eb('state', 'in', ['needs_you', 'no_report']),
@@ -606,7 +623,11 @@ function checkReport(r: Report): void {
  * Record an agent's report on its run and apply what it means for the job, in
  * one transaction. Returns the effects the caller runs after replying:
  *
- * - `promote` for needs-you (or a stop without a report) on an unpromoted, open run;
+ * - `promote` for a stop or wait without a report on an unpromoted, open run;
+ * - nothing yet for needs-you on an unpromoted, open run: its promotion is held
+ *   (`promote_after`, PROMOTE_HOLD_MINUTES out) until the agent's stop or
+ *   waiting signal, which then yields `promote`; a tick shows it once the hold
+ *   passes. So the tab appears with the agent's summary or question on it;
  * - `closing` for nothing/snooze on an unpromoted, open run: the close is
  *   deferred to the agent's turn end (see `close_after`), and the run reports once;
  * - `kill` for the Stop report that ends that turn, so the hidden agent goes away.
@@ -638,6 +659,16 @@ export function applyReport(
     }
 
     if (r.outcome === 'if_unreported' && run.state !== 'running') {
+      if (run.state === 'needs_you' && run.promote_after !== null && hidden) {
+        // The agent reported needs-you earlier and is now waiting on the user
+        // (its turn ended, or it is asking): show it, with its words on screen.
+        const fill = r.session_id && run.session_id === null ? { session_id: r.session_id } : {};
+        return {
+          run: patchRun(db, run, { ...fill, promote_after: null }),
+          job,
+          effects: [{ kind: 'promote' }],
+        };
+      }
       if (run.close_after !== null && run.promoted_at === null) {
         // The turn ended after a quiet report: now the hidden terminal can go.
         // The close stays pending until the kill is confirmed (a restart in
@@ -667,10 +698,18 @@ export function applyReport(
         if (r.outcome === 'if_unreported') {
           patch.reason = UNREPORTED_REASON;
           patch.hook_reported = 1;
+          // The agent is stopping or waiting right now: show it at once.
+          if (hidden) effects.push({ kind: 'promote' });
         } else {
           patch.reason = r.reason ?? null;
+          // The agent reports before it writes its summary or asks, so hold
+          // the promotion until it signals it is waiting (if_unreported,
+          // above) or the hold runs out (a tick). A repeat keeps the first hold.
+          if (hidden) {
+            patch.promote_after =
+              run.promote_after ?? instant(now.plus({ minutes: PROMOTE_HOLD_MINUTES }));
+          }
         }
-        if (hidden) effects.push({ kind: 'promote' });
         job = finishOneOff(db, job, run, 'needs_you');
         break;
       }
@@ -680,6 +719,8 @@ export function applyReport(
         if (open) patch.ended_at = instant(now);
         if (hidden) {
           patch.close_after = instant(now.plus({ minutes: QUIET_CLOSE_BACKSTOP_MINUTES }));
+          // A needs-you the agent took back before anyone saw it.
+          patch.promote_after = null;
           effects.push({ kind: 'closing' });
         }
         job = finishOneOff(db, job, run, 'nothing');
@@ -714,6 +755,8 @@ export function applyReport(
         if (open) patch.ended_at = instant(now);
         if (hidden) {
           patch.close_after = instant(now.plus({ minutes: QUIET_CLOSE_BACKSTOP_MINUTES }));
+          // A needs-you the agent took back before anyone saw it.
+          patch.promote_after = null;
           effects.push({ kind: 'closing' });
         }
         break;

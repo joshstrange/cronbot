@@ -94,3 +94,85 @@ export async function callJson(
   }
   return {};
 }
+
+/** The JSON-RPC error `hc connect` answers with; `data.kind` is hc's error kind. */
+function rpcError(e: unknown, method: string): HerdrError {
+  if (typeof e !== 'object' || e === null)
+    return new HerdrError(`${method}: ${String(e)}`, 'error');
+  const eo = e as Record<string, unknown>;
+  const data = eo['data'];
+  const kind =
+    typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['kind'] : null;
+  const message = typeof eo['message'] === 'string' ? eo['message'] : `${method} failed`;
+  return new HerdrError(message, typeof kind === 'string' && kind ? kind : 'error');
+}
+
+/**
+ * Call one method of hc's API over `hc connect` (JSON-RPC, a line each way)
+ * and return its result. This reaches what the CLI doesn't expose, such as
+ * `terminal.run`'s `env`. Errors map to HerdrError codes as callJson's do: the
+ * error's kind, else `timeout` / `no_herdr` / `unreachable` / `unparseable`.
+ */
+export function callRpc(
+  bin: string,
+  method: string,
+  params: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<Record<string, unknown>> {
+  const name = basename(bin);
+  const request = { jsonrpc: '2.0', id: 1, method, params };
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      bin,
+      ['connect'],
+      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' },
+      (err, stdout, stderr) => {
+        const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+        if (e?.code === 'ENOENT') return reject(new HerdrError(`${name} not on PATH`, 'no_herdr'));
+        if (e?.killed) return reject(new HerdrError(`${name} timed out: ${method}`, 'timeout'));
+        const answer = stdout
+          .split('\n')
+          .map((l) => parseJson(l.trim()))
+          .find(
+            (m): m is Record<string, unknown> =>
+              typeof m === 'object' && m !== null && (m as Record<string, unknown>)['id'] === 1,
+          );
+        if (answer === undefined) {
+          // hc's own errors (no core to connect to) come as callJson's do.
+          const fallback = parseJson(stderr.trim());
+          if (typeof fallback === 'object' && fallback !== null && 'error' in fallback) {
+            const fe = (fallback as Record<string, unknown>)['error'];
+            if (typeof fe === 'object' && fe !== null) {
+              const k = (fe as Record<string, unknown>)['kind'];
+              const m = (fe as Record<string, unknown>)['message'];
+              return reject(
+                new HerdrError(String(m ?? `${name} error`), typeof k === 'string' ? k : 'error'),
+              );
+            }
+          }
+          const detail = (stderr.trim() || stdout.trim()).slice(0, 200) || 'no output';
+          return reject(
+            new HerdrError(
+              `\`${name} connect\` ${method}: ${detail}`,
+              e ? 'unreachable' : 'unparseable',
+            ),
+          );
+        }
+        if (answer['error'] !== undefined && answer['error'] !== null) {
+          return reject(rpcError(answer['error'], method));
+        }
+        const result = answer['result'];
+        if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+          return reject(
+            new HerdrError(`${method}: no result in ${JSON.stringify(answer)}`, 'unparseable'),
+          );
+        }
+        resolve(result as Record<string, unknown>);
+      },
+    );
+    child.stdin?.on('error', () => {
+      // hc exited before reading; its output (or exit) says why.
+    });
+    child.stdin?.end(`${JSON.stringify(request)}\n`);
+  });
+}

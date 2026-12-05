@@ -9,16 +9,14 @@ export function shellQuote(word: string): string {
 }
 
 /**
- * The start of every agent argv: the run id, then any `env` the caller pins,
- * in the environment. hc starts the program from Herdr's environment, so
- * nothing of the caller's own environment reaches the agent otherwise.
+ * The environment every agent starts with: the run id, then any `env` the
+ * caller pins. hc starts the program from Herdr's environment, so nothing of
+ * the caller's own environment reaches the agent otherwise. It is handed to hc
+ * beside argv, never as an `env K=V` prefix: Herdr names a terminal's agent
+ * after the program it starts, and would see "env" instead of the agent.
  */
-export function envPrefix(runId: string, env: Record<string, string> = {}): string[] {
-  return [
-    '/usr/bin/env',
-    `CRONBOT_RUN=${runId}`,
-    ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
-  ];
+export function agentEnv(runId: string, env: Record<string, string> = {}): Record<string, string> {
+  return { CRONBOT_RUN: runId, ...env };
 }
 
 /** The shell command an agent's stop / waiting signal runs. Its payload arrives on stdin. */

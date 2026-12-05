@@ -168,7 +168,7 @@ export function recordEnd(
  * - An open terminal with the same tab label (or the legacy `remind.tab`) → skipped.
  * - A cwd the job's agent has not trusted → degraded, with the agent's help text.
  * - An agent program not found on PATH → degraded (never a run that cannot start).
- * - Herdr unreachable → defer, and no run is kept. When `hc run` itself fails
+ * - Herdr unreachable → defer, and no run is kept. When starting the terminal itself fails
  *   transiently, a terminal it started anyway (found by its `cronbot.run`
  *   label) is adopted as this run's instead.
  * - Anything else that fails → degraded.
@@ -254,6 +254,7 @@ export async function launch(
         'cronbot.tab': tabLabel,
       },
       argv: started.argv,
+      env: started.env,
       rm: true,
     });
     address = terminal.address;
@@ -270,7 +271,7 @@ export async function launch(
       return { outcome: 'defer', detail: errorText(e) };
     }
     ctx.log(
-      `hc run for ${run.id} failed (${errorText(e)}), but ${orphan.address} started; adopted`,
+      `terminal.run for ${run.id} failed (${errorText(e)}), but ${orphan.address} started; adopted`,
     );
     address = orphan.address;
     name = orphan.name ?? hcNameFor(job.label, now);

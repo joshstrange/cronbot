@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { callJson } from './call.js';
+import { callJson, callRpc } from './call.js';
 import { HerdrError } from './call.js';
 
 export interface Terminal {
@@ -20,6 +20,8 @@ const appBin = (): string => process.env['CRONBOT_HERDR_APP_BIN'] || 'herdr-app'
 
 const hc = (args: string[], timeoutMs = 60000) => callJson(hcBin(), args, timeoutMs);
 const app = (args: string[], timeoutMs = 20000) => callJson(appBin(), args, timeoutMs);
+const rpc = (method: string, params: Record<string, unknown>, timeoutMs = 60000) =>
+  callRpc(hcBin(), method, params, timeoutMs);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -58,6 +60,14 @@ export const herdr = {
   },
 
   /**
+   * Start a program in a new terminal, outside any parent, that outlives us.
+   *
+   * It goes through hc's API (`terminal.run` over `hc connect`), not `hc run`,
+   * because only the API takes `env`. That matters: Herdr tells which agent a
+   * terminal runs from the program it starts, so an `/usr/bin/env K=V claude`
+   * wrapper reads as "env" and never appears in the window's Agents list.
+   * `env` is layered on the core's own environment.
+   *
    * On name_taken, retries once as `retryName` (default `<name>-2`); a caller
    * whose names run near hc's 32-char limit passes a retry name that fits.
    */
@@ -67,35 +77,34 @@ export const herdr = {
     cwd: string;
     labels: Record<string, string>;
     argv: string[];
+    env?: Record<string, string>;
     rm: boolean;
   }): Promise<{ address: string; name: string }> {
-    const build = (name: string): string[] => [
-      'run',
-      '--bg',
-      '--json',
-      '--no-parent',
-      '--outlive-parent',
-      ...(args.rm ? ['--rm'] : []),
-      '--name',
+    const params = (name: string): Record<string, unknown> => ({
+      argv: args.argv,
+      cwd: args.cwd,
+      env: args.env ?? {},
+      labels: args.labels,
       name,
-      '--cwd',
-      args.cwd,
-      ...labelArgs(args.labels),
-      '--',
-      ...args.argv,
-    ];
+      no_parent: true,
+      outlive_parent: true,
+      rm: args.rm,
+    });
     let name = args.name;
     let res: Record<string, unknown>;
     try {
-      res = await hc(build(name));
+      res = await rpc('terminal.run', params(name));
     } catch (e) {
       if (!(e instanceof HerdrError) || e.code !== 'name_taken') throw e;
       name = args.retryName ?? `${args.name}-2`;
-      res = await hc(build(name));
+      res = await rpc('terminal.run', params(name));
     }
     const address = res['address'];
     if (typeof address !== 'string' || !address) {
-      throw new HerdrError(`no address in hc run response: ${JSON.stringify(res)}`, 'no_address');
+      throw new HerdrError(
+        `no address in terminal.run response: ${JSON.stringify(res)}`,
+        'no_address',
+      );
     }
     return { address, name };
   },
