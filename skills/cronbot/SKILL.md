@@ -41,7 +41,7 @@ You know today's date. Convert what the user said into an absolute value:
 | "next Tuesday" | `--at YYYY-MM-DD` for the next Tuesday strictly after today |
 | "next week" | `--at YYYY-MM-DD` for the Monday of next week |
 | "end of the month" | `--at YYYY-MM-DD` for the last weekday of this month |
-| "check in on this every few days" | `--in 3d --every 3d` |
+| "check in on this every few days" | `--at <date in 3 days> --every 3d` |
 | "every Monday" | `--at <the next Monday> --every 1w` |
 | "every couple weeks until the launch" | `--in 2w --every 2w --until YYYY-MM-DD` |
 
@@ -55,8 +55,10 @@ no space: `m` minutes, `h` hours, `d` days, `w` weeks, `mo` months, `y` years
 (`30m`, `6h`, `3d`, `2w`, `1mo`). `--every` must be at least `1h`.
 
 `--until` takes a date, and a bare date means 09:00 that day, so a run due later
-that day does not happen. If the end ("the launch", "when the PR merges") has no
-date you know, ask for one or leave `--until` off and say so.
+that day does not happen. When the conversation has a natural end (an event's
+last day, a deadline, a release date), use it as `--until` rather than leaving
+the job open-ended. If the end ("the launch", "when the PR merges") has no date
+you know, ask for one or leave `--until` off and say so.
 
 When a phrase has two fair readings ("next Tuesday" said on a Sunday or
 Monday, "end of the month" on its last day), pick one and name the date in your
