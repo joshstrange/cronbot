@@ -120,6 +120,16 @@ export function agentNotFound(agent: AgentName, config: Config): string {
   );
 }
 
+/** The folders an ask's agent may pick from: the ones its agent trusts, most recent first. */
+function knownFolders(adapter: AgentAdapter, ctx: Ctx): string[] {
+  try {
+    return adapter.trustedDirs().map((d) => d.path);
+  } catch (e) {
+    ctx.log(`cannot list trusted folders for an ask: ${errorText(e)}`);
+    return [];
+  }
+}
+
 /** The address of a live terminal already holding this tab label. */
 async function openTab(tabLabel: string, ctx: Ctx): Promise<string | null> {
   const hits = await ctx.herdr.terminals({ cronbot: '1', 'cronbot.tab': tabLabel });
@@ -214,12 +224,15 @@ export async function launch(
       ...(note === undefined ? {} : { cwdNote: note }),
       cronbotBin: ctx.cronbotBin,
       userName,
+      ...(job.kind === 'ask'
+        ? { folders: knownFolders(adapter, ctx), skillPath: ctx.skillPath ?? null }
+        : {}),
     });
     started = adapter.launch({
       runId: run.id,
       cwd,
-      prompt: promptFor(brief),
-      systemPrompt: systemPrompt(agentName, userName),
+      prompt: promptFor(brief, job.kind),
+      systemPrompt: systemPrompt(agentName, userName, job.kind),
       cronbotBin: ctx.cronbotBin,
       runDir: join(paths().runsDir, run.id),
       permissionMode: permissionModeFor(job, ctx.config),

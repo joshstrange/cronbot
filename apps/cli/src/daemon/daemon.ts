@@ -13,7 +13,8 @@ import {
   parseHosts,
 } from '@cronbot/server';
 import { serviceOptions } from '../service-paths.js';
-import type { TickControl, TickMessage } from './tick-worker.js';
+import { skillSource } from '../skill.js';
+import type { TickControl, TickMessage, TickWorkerData } from './tick-worker.js';
 import { type TickTimes, WATCHDOG_CHECK_MS, watchdogVerdict } from './watchdog.js';
 
 /** What the daemon needs of its tick worker; tests pass a fake. */
@@ -37,9 +38,19 @@ export function tickWorkerSpec(): { url: URL; execArgv: string[] } {
   return { url: new URL('./tick-worker.js', import.meta.url), execArgv: [] };
 }
 
+function skillSourceOrNull(): string | null {
+  try {
+    return skillSource();
+  } catch {
+    return null;
+  }
+}
+
 function spawnTickWorker(): WorkerLike {
   const { url, execArgv } = tickWorkerSpec();
-  return new Worker(url, { execArgv });
+  // The skill an ask's brief points at, found here: a worker's argv is not the CLI's.
+  const workerData: TickWorkerData = { skillPath: skillSourceOrNull() };
+  return new Worker(url, { execArgv, workerData });
 }
 
 export interface DaemonOptions {

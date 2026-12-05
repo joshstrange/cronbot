@@ -1,4 +1,5 @@
 import { makeCtx, fire as fireJob } from '@cronbot/dispatch';
+import { skillSource } from '../skill.js';
 import type { Register } from './types.js';
 
 // Unlike the other commands, fire runs in-process through @cronbot/dispatch
@@ -13,7 +14,7 @@ export const fire: Register = (program, env) => {
     .option('--quiet', 'launch hidden instead of showing the tab')
     .action(async (ref: string, o: { consume?: boolean; quiet?: boolean }) => {
       // In-process, not over HTTP: the server's fire route spawns this very command.
-      const ctx = makeCtx();
+      const ctx = makeCtx({ skillPath: skillSource() });
       const id = ctx.jobs.get(ref).id;
       const res = await fireJob(id, ctx, { consume: o.consume === true, quiet: o.quiet === true });
       env.out(`${id}: ${res.outcome} ${res.detail}\n`);

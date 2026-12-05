@@ -30,6 +30,7 @@ function job(over: Partial<Job> = {}, next: string | null = at(0, 19, 30)): Job 
     permission_mode: null,
     retry_due: null,
     deleted_at: null,
+    kind: 'check',
     derived: {
       ...(next
         ? {

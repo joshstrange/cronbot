@@ -105,6 +105,7 @@ export function decorateJob(job: Job, ctx: Ctx): JobJson {
     permission_mode: job.permission_mode as PermissionMode | null,
     retry_due: job.retry_due,
     deleted_at: job.deleted_at,
+    kind: job.kind,
     derived: derive(job, ctx),
   };
 }

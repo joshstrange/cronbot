@@ -76,6 +76,12 @@ const ConfigSchema = z.strictObject({
   push_command: text.nullable().default(null),
   notes_file: text.nullable().default(null),
   user_name: text.nullable().default(null),
+  /** Where the agent that reads a plain-words request (`cronbot ask`) starts. */
+  ask: z
+    .strictObject({
+      cwd: text.default('~'),
+    })
+    .prefault({}),
   agents: z
     .strictObject({
       claude: ClaudeAgentSchema.prefault({}),

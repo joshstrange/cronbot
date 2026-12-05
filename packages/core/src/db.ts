@@ -30,6 +30,8 @@ export interface JobsTable {
   /** Naive wall clock in `tz`, like `due`. */
   retry_due: string | null;
   deleted_at: string | null;
+  /** `check` (an ordinary job) or `ask` (a run that turns a request into a job). */
+  kind: string;
 }
 
 export interface RunsTable {
@@ -205,6 +207,11 @@ export const MIGRATIONS: readonly string[] = [
     tab_closed_at = COALESCE(tab_closed_at, started_at)
     WHERE legacy = 1;
   ALTER TABLE runs DROP COLUMN legacy;
+  `,
+  // 9: a job's kind. An `ask` job's run does not check anything: it reads a
+  // request in plain words and schedules the job it describes.
+  `
+  ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'check' CHECK (kind IN ('check', 'ask'));
   `,
 ];
 

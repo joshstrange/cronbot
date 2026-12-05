@@ -53,6 +53,8 @@ async function freePort(): Promise<number> {
 let listening: Listening;
 let ctx: Ctx;
 let cwd: string;
+/** What the server would have started detached. Never the real spawner: it runs `cronbot fire`. */
+const spawned: string[] = [];
 
 before(async () => {
   useStubs();
@@ -60,7 +62,8 @@ before(async () => {
   writeFileSync(join(testConfigDir, 'config.toml'), `[serve]\nport = ${port}\n`);
   ctx = makeCtx({ config: loadConfig(), db: openDb() });
   cwd = mkdtempSync(join(testHome, 'cwd-'));
-  listening = await listenAll(createApp(ctx, ensureToken()), ['127.0.0.1'], port, {
+  const app = createApp(ctx, ensureToken(), { spawnDetached: (command) => spawned.push(command) });
+  listening = await listenAll(app, ['127.0.0.1'], port, {
     log: () => {},
   });
 });
@@ -125,6 +128,27 @@ test('add --context-stdin reads the context from stdin', async () => {
   );
   assert.equal(r.code, 0, r.stderr);
   assert.equal((JSON.parse(r.stdout) as { context: string }).context, 'background from a pipe');
+});
+
+test('ask sends the words and the cwd, and the server fires the ask hidden', async () => {
+  const r = await cli(['ask', 'check', 'the', 'deploy', 'tomorrow', '--cwd', cwd, '--json']);
+  assert.equal(r.code, 0, r.stderr);
+  const job = JSON.parse(r.stdout) as { id: string; kind: string; text: string; cwd: string };
+  assert.equal(job.kind, 'ask');
+  assert.equal(job.text, 'check the deploy tomorrow');
+  assert.equal(job.cwd, cwd);
+  assert.ok(
+    spawned.some((c) => c.endsWith(` fire ${job.id} --consume --quiet`)),
+    spawned.join('\n'),
+  );
+
+  const plain = await cli(['ask', '--stdin', '--cwd', cwd], { stdin: 'look at the PR friday\n' });
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.match(plain.stdout, /^An agent is scheduling it now \(j-[0-9a-z-]+\)\./);
+
+  const none = await cli(['ask']);
+  assert.equal(none.code, 1);
+  assert.match(none.stderr, /say what to schedule/);
 });
 
 test('edit prints the summary, changed fields and the re-phase note', async () => {

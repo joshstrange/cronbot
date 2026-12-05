@@ -194,6 +194,41 @@ Three limits worth knowing, all specific to Codex:
   variables (`CRONBOT_RUN`, `CRONBOT_STATE_DIR`, ...) through
   `shell_environment_policy.set`, so your own `inherit` setting doesn't hide them.
 
+## Asks
+
+An **ask** is a request in plain words, sent with `cronbot ask`, the web UI's
+Ask page or `POST /v1/ask`:
+
+```bash
+curl -X POST http://127.0.0.1:7477/v1/ask \
+  -H "Authorization: Bearer $(cat ~/.local/state/cronbot/serve.token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "check whether the nightly build went green, tomorrow at 9"}'
+```
+
+The server makes a one-off job of kind `ask` and fires it at once, hidden (a
+`cronbot fire --consume --quiet`). It is also due two minutes later, so a tick
+runs it if that fire never started. Its run is like any other, but its brief is
+different: the agent is told to **schedule** the request, not to do it. It reads
+the cronbot skill, resolves the time against now, picks the folder from the
+ones its agent trusts (listed in the brief, most recent first), takes a short
+look at what the request names to write the context, and runs `cronbot add`.
+It ends with `report nothing --reason "Scheduled <label> for <when> (<id>)"`, so
+a clear request never bothers you. When a guess could schedule the wrong thing
+(which project, what to check, a time with readings far apart), it reports
+`needs-you` and asks, and its tab opens in Herdr like any run that needs you.
+
+- **Where it starts.** The `cwd` the request carries (`cronbot ask` sends the
+  current directory), else `ask.cwd` from the config, `~` by default. The agent
+  must trust that folder: an ask to an untrusted one is refused at once, with no
+  job made, since nobody is there to answer the trust prompt.
+- **Codex.** An ask's agent has to reach the server to run `cronbot add`, which
+  Codex's sandbox blocks. An ask to Codex in any mode but `bypass` is refused;
+  send `agent: "claude"`.
+- **Which job came from which ask.** A job created by an agent inside a run
+  records that run as `origin.run`, taken from the request's `X-Cronbot-Run`
+  header, never from the body.
+
 ## Manual firing and recurrence
 
 - `cronbot fire <id>` (and the UI's Run now) promotes at launch: the tab appears immediately, because

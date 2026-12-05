@@ -35,6 +35,9 @@ notes_file = "/path/to/notes.md"     # an entry is inserted here, newest first
 port = 7477
 hosts = ["127.0.0.1"]
 
+[ask]
+cwd = "~"                     # where an ask's agent starts when the request names no folder
+
 [agents.claude]
 command = "claude"
 args = []                     # extra flags, e.g. ["--chrome"]; see below

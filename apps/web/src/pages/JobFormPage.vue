@@ -3,6 +3,10 @@
     <PageHeader :title="editId ? 'Edit job' : 'New job'" :back="backTo" />
 
     <div class="form-page__body">
+      <p v-if="!editId" class="cb-caption form-page__ask" data-test="ask-link">
+        Rather just say it?
+        <router-link :to="{ name: 'ask' }">Ask instead</router-link>, and an agent fills this in.
+      </p>
       <div v-if="formError" class="cb-callout status-danger" role="alert" data-test="form-error">
         <q-icon name="error_outline" size="18px" class="cb-callout__icon" aria-hidden="true" />
         <span>{{ formError }}</span>
@@ -789,6 +793,10 @@ function leave(): void {
   width: 100%;
   max-width: calc(640px + 32px);
   padding: 16px 16px 32px;
+}
+
+.form-page__ask {
+  margin: 0;
 }
 
 .form-section,

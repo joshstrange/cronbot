@@ -6,6 +6,27 @@
         <template #actions>
           <q-btn
             v-if="wide"
+            flat
+            no-caps
+            color="primary"
+            icon="chat_bubble_outline"
+            label="Ask"
+            class="cb-btn"
+            :to="{ name: 'ask' }"
+            data-test="ask"
+          />
+          <q-btn
+            v-else
+            flat
+            round
+            icon="chat_bubble_outline"
+            aria-label="Ask"
+            class="upcoming__ask"
+            :to="{ name: 'ask' }"
+            data-test="ask"
+          />
+          <q-btn
+            v-if="wide"
             unelevated
             color="primary"
             icon="add"
@@ -286,6 +307,11 @@ function rowProps(job: Job, group: JobGroup) {
 </script>
 
 <style scoped>
+.upcoming__ask {
+  width: 44px;
+  height: 44px;
+  color: var(--cb-accent);
+}
 .upcoming__add {
   width: 44px;
   height: 44px;

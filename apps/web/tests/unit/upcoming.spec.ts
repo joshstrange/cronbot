@@ -45,6 +45,7 @@ function job(id: string, over: Partial<Job> = {}, next: string | null = at(0)): 
     permission_mode: null,
     retry_due: null,
     deleted_at: null,
+    kind: 'check',
     derived: {
       ...(next ? { next_fire_instant: next, next_fire_epoch_ms: Date.parse(next) } : {}),
       cwd_exists: true,

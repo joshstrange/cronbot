@@ -19,6 +19,8 @@ const routes: RouteRecordRaw[] = [
         children: [{ path: 'jobs/:id', name: 'job', component: JobPage }],
       },
       { path: 'jobs/new', name: 'job-new', component: JobFormPage },
+      // A request in plain words, which an agent turns into a job.
+      { path: 'ask', name: 'ask', component: () => import('../pages/AskPage.vue') },
       { path: 'jobs/:id/edit', name: 'job-edit', component: JobFormPage },
       { path: 'calendar', name: 'calendar', component: () => import('../pages/CalendarPage.vue') },
       // A sibling of `calendar`, not a child: the Calendar page has no pane for it, so the job
