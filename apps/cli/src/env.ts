@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
 import { DateTime } from 'luxon';
 import { CronbotClient } from '@cronbot/client';
 import { type Config, loadConfig, paths } from '@cronbot/core';
@@ -13,8 +14,24 @@ export interface Env {
   now(): DateTime;
   /** Everything on stdin, or '' when there is none. */
   stdin(): Promise<string>;
+  /**
+   * Ask a yes/no question on the terminal; Enter means yes. Null when nobody is
+   * there to answer (stdin or stdout is not a terminal).
+   */
+  confirm(question: string): Promise<boolean | null>;
   /** Process environment. */
   vars: NodeJS.ProcessEnv;
+}
+
+async function confirm(question: string): Promise<boolean | null> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return null;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await rl.question(`${question} [Y/n] `)).trim().toLowerCase();
+    return answer === '' || answer === 'y' || answer === 'yes';
+  } finally {
+    rl.close();
+  }
 }
 
 async function readStdin(): Promise<string> {
@@ -50,6 +67,7 @@ export function realEnv(): Env {
     err: (text) => void process.stderr.write(text),
     now: () => DateTime.now(),
     stdin: readStdin,
+    confirm,
     vars: process.env,
   };
 }

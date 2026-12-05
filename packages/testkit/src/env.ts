@@ -19,6 +19,12 @@ process.env.CRONBOT_STATE_DIR = testStateDir;
 delete process.env.XDG_CONFIG_HOME;
 delete process.env.XDG_STATE_HOME;
 delete process.env.CRONBOT_RUN;
+// Nor may it read the session that is running the tests, or link skills into the
+// real agents' config dirs.
+delete process.env.CLAUDE_CODE_SESSION_ID;
+delete process.env.CLAUDE_SESSION_ID;
+delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.CODEX_HOME;
 // Tests exercise degrade/promote paths that notify; never show those on the desktop.
 process.env.CRONBOT_NOTIFY = 'off';
 

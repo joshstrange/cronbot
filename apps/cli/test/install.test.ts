@@ -4,10 +4,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
+  rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -134,6 +138,7 @@ test('doctor prints every check, in order, and passes once everything is in plac
     'daemon heartbeat',
     'watchdog',
     'shim',
+    'skill',
     'hc server status',
     'herdr-app',
     'claude binary',
@@ -279,4 +284,98 @@ test('install pins the resolved state and config dirs into the services and the 
     { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } },
   );
   assert.equal(seen.stdout, `${state}\n${config}`);
+});
+
+// --- the skill ---------------------------------------------------------------
+
+/** The repo's skills/cronbot: what a checkout links (an installed package links its own copy). */
+const SKILL_SOURCE = fileURLToPath(new URL('../../../skills/cronbot', import.meta.url));
+const claudeSkill = (): string => join(testHome, '.claude', 'skills', 'cronbot');
+const codexSkill = (): string => join(testHome, '.codex', 'skills', 'cronbot');
+function freshAgentHomes(): void {
+  for (const dir of ['.claude', '.codex']) {
+    rmSync(join(testHome, dir), { recursive: true, force: true });
+    mkdirSync(join(testHome, dir), { recursive: true });
+  }
+}
+
+test('install without a terminal does not link the skill, and says how to', async () => {
+  freshAgentHomes();
+  const r = await cli(['install']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /skill: not linked \(no terminal to ask\); run cronbot install --skill/);
+  assert.equal(existsSync(claudeSkill()), false);
+});
+
+test('install --skill links the skill into Claude Code and Codex, and re-running is fine', async () => {
+  freshAgentHomes();
+  for (let i = 0; i < 2; i++) {
+    const r = await cli(['install', '--skill']);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  for (const link of [claudeSkill(), codexSkill()]) {
+    assert.ok(lstatSync(link).isSymbolicLink(), link);
+    assert.equal(readlinkSync(link), SKILL_SOURCE);
+    assert.ok(existsSync(join(link, 'SKILL.md')));
+  }
+  const again = await cli(['install']);
+  assert.match(again.stdout, /skill: ~\/\.claude\/skills\/cronbot is linked/);
+});
+
+test('install links only into the agents that are installed', async () => {
+  freshAgentHomes();
+  rmSync(join(testHome, '.codex'), { recursive: true, force: true });
+  const r = await cli(['install', '--skill']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(lstatSync(claudeSkill()).isSymbolicLink());
+  assert.equal(existsSync(join(testHome, '.codex')), false, 'never creates an agent dir');
+});
+
+test('install refreshes a stale skill link without asking, and leaves a real copy alone', async () => {
+  freshAgentHomes();
+  mkdirSync(join(testHome, '.claude', 'skills'), { recursive: true });
+  symlinkSync(join(testHome, 'old-node', 'cronbot', 'skills', 'cronbot'), claudeSkill());
+  mkdirSync(codexSkill(), { recursive: true });
+  writeFileSync(join(codexSkill(), 'SKILL.md'), 'my own\n');
+
+  const r = await cli(['install']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(readlinkSync(claudeSkill()), SKILL_SOURCE, 'the dangling link was repointed');
+  assert.match(
+    r.stdout,
+    /skill: ~\/\.codex\/skills\/cronbot exists and isn't cronbot's link; left alone/,
+  );
+  assert.equal(readFileSync(join(codexSkill(), 'SKILL.md'), 'utf8'), 'my own\n');
+});
+
+test('install --no-skill never links', async () => {
+  freshAgentHomes();
+  const r = await cli(['install', '--no-skill']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(existsSync(claudeSkill()), false);
+  assert.doesNotMatch(r.stdout, /skill:/);
+});
+
+test("doctor reports the skill link, and uninstall removes only cronbot's", async () => {
+  freshAgentHomes();
+  await cli(['install', '--skill']);
+  const ok = await cli(['doctor']);
+  assert.match(ok.stdout, /^ok {4}skill {2,}claude: linked; codex: linked$/m);
+
+  rmSync(codexSkill());
+  const missing = await cli(['doctor']);
+  assert.match(missing.stdout, /^warn {2}skill .*codex: not linked/m);
+
+  // A link to someone else's skill is not cronbot's to remove.
+  const other = join(testHome, 'elsewhere');
+  mkdirSync(other, { recursive: true });
+  symlinkSync(other, codexSkill());
+  const r = await cli(['uninstall']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(r.stdout.includes(`removed ${claudeSkill()}`));
+  assert.equal(existsSync(claudeSkill()), false);
+  assert.equal(readlinkSync(codexSkill()), other);
+  // Put back what other tests expect.
+  rmSync(codexSkill());
+  await cli(['install', '--no-skill']);
 });

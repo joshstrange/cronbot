@@ -108,7 +108,7 @@ test('add prints the one-line summary, then --json prints the job', async () => 
 
 test('add records the origin the CLI sends', async () => {
   const r = await cli(['add', 'origin probe', '--in', '1d', '--cwd', cwd, '--json'], {
-    env: { CLAUDE_SESSION_ID: 'sess-42' },
+    env: { CLAUDE_CODE_SESSION_ID: 'sess-42' },
   });
   const job = JSON.parse(r.stdout) as { origin: { tool: string; session_id: string; cwd: string } };
   assert.equal(job.origin.tool, 'cli');

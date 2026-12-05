@@ -64,7 +64,7 @@ are in [docs/how-runs-work.md](docs/how-runs-work.md).
 
 ```bash
 npm i -g cronbot
-cronbot install   # a launcher, an access token and one background service
+cronbot install   # a launcher, an access token, one background service, and the skill
 cronbot doctor    # what is and isn't working, with the fix for each
 ```
 
@@ -81,16 +81,18 @@ nobody is there to answer. Open Claude Code (or Codex) in each folder you will
 schedule jobs in, once, and accept the prompt. `cronbot doctor` lists any job
 whose folder is not trusted yet.
 
-### Teach Claude to schedule follow-ups
+### The skill: how your agents schedule follow-ups
 
-The package includes a Claude Code skill. With it, Claude turns "check back on
-this in a week" into a cronbot job, with a brief good enough for an agent that
-has none of today's context.
+cronbot ships a skill for Claude Code (and Codex). With it, Claude turns "check
+back on this in a week" into a cronbot job, with a brief good enough for an
+agent that has none of today's context.
 
-```bash
-mkdir -p ~/.claude/skills
-cp -R "$(npm root -g)/cronbot/skills/cronbot" ~/.claude/skills/
-```
+`cronbot install` offers to link it into `~/.claude/skills/cronbot` (and
+`~/.codex/skills/cronbot` when Codex is installed). It is a link to the copy
+inside the package, not a copy of it, so upgrading cronbot upgrades the skill.
+Use `cronbot install --skill` to link it without being asked (in a script, say)
+or `--no-skill` to skip it. `cronbot doctor` tells you whether it is linked, and
+`cronbot uninstall` removes the link.
 
 ### Schedule something
 
@@ -103,6 +105,11 @@ cronbot fire <id>   # don't wait: run it now, with its tab shown
 ```
 
 ## Four ways in
+
+cronbot is built to run headless. Day to day you talk to your agent, it
+schedules the follow-up, and you only hear back when a run needs you. The CLI
+is there for a look at what is pending, and the web UI is a companion for your
+phone.
 
 ### 1. From a Claude Code conversation (the skill)
 
@@ -137,9 +144,12 @@ Times are never parsed from English. `--at` takes `YYYY-MM-DD`,
 `m h d w mo y` (`--every` is at least `1h`). A bare date runs at 09:00. Times
 are wall clock, so 09:00 stays 09:00 across daylight saving.
 
-### 3. The web UI
+### 3. The web UI, mostly for your phone
 
-The daemon serves a web UI at `http://127.0.0.1:7477/ui/`:
+You don't need the web UI. It exists so that, away from your desk, you can see
+what is coming up, add a follow-up, or check on a run from your phone, over
+Tailscale or another private network. The daemon serves it at
+`http://127.0.0.1:7477/ui/`:
 
 - **Upcoming:** what runs next, and each job's recent outcomes.
 - **Calendar:** past runs and planned ones, by month.

@@ -1,13 +1,14 @@
 import { rmSync } from 'node:fs';
 import { getPlatform } from '@cronbot/platform';
 import { runCommands, shimPath } from './service.js';
+import { skillSource, skillTargets, unlinkSkill } from '../skill.js';
 import type { Register } from './types.js';
 
 export const uninstall: Register = (program, env) => {
   program
     .command('uninstall')
     .description(
-      'stop the daemon, remove the service files and the shim (keeps the database and config)',
+      'stop the daemon, remove the service files, the shim and the skill links (keeps the database and config)',
     )
     .action(() => {
       const platform = getPlatform();
@@ -17,6 +18,10 @@ export const uninstall: Register = (program, env) => {
       for (const f of files) {
         rmSync(f.path, { force: true });
         env.out(`removed ${f.path}\n`);
+      }
+      const source = skillSource();
+      for (const t of skillTargets(env.vars)) {
+        if (unlinkSkill(t.link, source)) env.out(`removed ${t.link}\n`);
       }
       rmSync(shimPath(), { force: true });
       env.out(`removed ${shimPath()}\n`);

@@ -69,7 +69,8 @@ export const add: Register = (program, env) => {
         origin: {
           tool: 'cli',
           cwd: process.cwd(),
-          session_id: env.vars['CLAUDE_SESSION_ID'] ?? null,
+          // Claude Code sets CLAUDE_CODE_SESSION_ID: the id of the session's transcript.
+          session_id: env.vars['CLAUDE_CODE_SESSION_ID'] || env.vars['CLAUDE_SESSION_ID'] || null,
           git_branch: gitBranch(cwd),
         },
       };

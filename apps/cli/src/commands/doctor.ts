@@ -25,6 +25,7 @@ import { getPlatform, setupPath } from '@cronbot/platform';
 import type { Env } from '../env.js';
 import { cliEntry, serviceOptions } from '../service-paths.js';
 import { shimPath } from './service.js';
+import { skillLinkState, skillSource, skillTargets } from '../skill.js';
 import type { Register } from './types.js';
 
 type Level = 'ok' | 'warn' | 'FAIL';
@@ -99,6 +100,7 @@ export const doctor: Register = (program, env) => {
         await group('services installed', line, () => serviceChecks(deps));
         await group('daemon heartbeat', line, () => daemonChecks(deps));
         checkShim(line);
+        checkSkill(line, env.vars);
         await group('hc server status', line, () => herdrChecks(deps));
         await group('agent binaries', line, () => agentChecks(deps));
       } finally {
@@ -123,6 +125,32 @@ async function checkServer(env: Env, cfg: Config, line: Line): Promise<void> {
   } catch (e) {
     line('FAIL', 'server', `${base}: ${message(e)}`);
   }
+}
+
+/** Whether cronbot's skill is linked into each agent installed here (see `cronbot install --skill`). */
+function checkSkill(line: Line, vars: NodeJS.ProcessEnv): void {
+  const source = skillSource();
+  if (source === null) return line('warn', 'skill', 'this build has no skills/cronbot');
+  const targets = skillTargets(vars);
+  if (targets.length === 0) return line('ok', 'skill', 'no Claude Code or Codex config dir here');
+  const fix = 'run: cronbot install --skill';
+  const notes: string[] = [];
+  let level: 'ok' | 'warn' = 'ok';
+  for (const t of targets) {
+    const state = skillLinkState(t.link, source);
+    if (state === 'linked') {
+      notes.push(`${t.agent}: linked`);
+    } else {
+      level = 'warn';
+      if (state === 'missing')
+        notes.push(`${t.agent}: not linked, so it can't schedule follow-ups; ${fix}`);
+      if (state === 'stale') notes.push(`${t.agent}: ${t.link} points at another cronbot; ${fix}`);
+      if (state === 'foreign') {
+        notes.push(`${t.agent}: ${t.link} is not cronbot's link, so it won't update with cronbot`);
+      }
+    }
+  }
+  line(level, 'skill', notes.join('; '));
 }
 
 function checkShim(line: Line): void {
