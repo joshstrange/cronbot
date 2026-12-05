@@ -4,17 +4,18 @@
 // - Stop / waiting signals: the `Stop` and `Notification` hooks, from a
 //   per-run settings file passed with --settings. Each runs
 //   `report --if-unreported`, which reads the hook JSON (with `session_id`)
-//   on stdin. A Stop or idle notice while the session still has background
-//   work running is marked busy (see claude-background.ts): the agent wakes
-//   when that work ends, so it is not waiting on the user yet. The same file allows the one `<cronbot> report` Bash command,
+//   on stdin. The same file allows the one `<cronbot> report` Bash command,
 //   so reporting needs no approval in the stricter modes.
+// - Background work: a Stop or idle notice while the session still has
+//   background work running is marked busy (see claude-background.ts). The
+//   agent wakes when that work ends, so it is not waiting on the user yet.
 // - Trust: ~/.claude.json `projects[<path>].hasTrustDialogAccepted`. That
 //   file is Claude Code's live state, rewritten by every running session, so
 //   it is only ever read here.
 import type { Config } from '@cronbot/core';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readPendingBackgroundTasks } from './claude-background.js';
 import { findClaudeSession, readClaudeConversation } from './claude-conversation.js';
@@ -49,6 +50,19 @@ function readProjects(): Record<string, unknown> | null {
   }
   if (!isRecord(doc)) return null;
   return isRecord(doc.projects) ? doc.projects : {};
+}
+
+/**
+ * The session's transcript: the hook's own `transcript_path` when it names
+ * this session's file, else a search of the config dir. The agent runs in
+ * Herdr's environment, so its CLAUDE_CONFIG_DIR may not be the server's.
+ */
+function transcriptFile(payload: Record<string, unknown>, sessionId: string): string | null {
+  const given = payload.transcript_path;
+  if (typeof given === 'string' && isAbsolute(given) && basename(given) === `${sessionId}.jsonl`) {
+    return given;
+  }
+  return findClaudeSession(sessionId, claudeConfigDir());
 }
 
 function claudeConfigDir(): string {
@@ -154,7 +168,7 @@ export function claudeAdapter(config: Config): AgentAdapter {
       const sessionId = typeof id === 'string' && id ? id : null;
       const input: HookInput = { sessionId, ignore: false };
       if (sessionId === null || !isRecord(payload) || !pausing(payload)) return input;
-      const file = findClaudeSession(sessionId, claudeConfigDir());
+      const file = transcriptFile(payload, sessionId);
       const pending = file ? readPendingBackgroundTasks(file) : [];
       if (pending.length > 0) {
         const n = pending.length;

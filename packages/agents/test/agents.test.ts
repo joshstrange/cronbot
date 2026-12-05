@@ -421,6 +421,17 @@ describe('claude trust', () => {
       // No transcript: nothing known, so the signal stands.
       const gone = JSON.stringify({ session_id: 'no-such-session', hook_event_name: 'Stop' });
       assert.deepEqual(a.parseHookInput(gone), { sessionId: 'no-such-session', ignore: false });
+      // The hook's transcript_path is read first, wherever it lives, if it is this session's file.
+      const elsewhere = join(freshDir('other-config'), `${sid}.jsonl`);
+      writeFileSync(elsewhere, `${JSON.stringify(started)}\n`);
+      rmSync(file);
+      const viaPath = hook({ hook_event_name: 'Stop', transcript_path: elsewhere });
+      assert.match(a.parseHookInput(viaPath).busy ?? '', /bhx/);
+      const wrongName = hook({
+        hook_event_name: 'Stop',
+        transcript_path: join(dirname(elsewhere), 'x.jsonl'),
+      });
+      assert.equal(a.parseHookInput(wrongName).busy, undefined);
     } finally {
       rmSync(join(testHome, '.claude'), { recursive: true, force: true });
     }

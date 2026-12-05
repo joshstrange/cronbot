@@ -17,7 +17,8 @@
 //   `<status>`: a user turn once it is delivered, or a `queue-operation`
 //   enqueue while it waits to be. A Monitor's per-event notices carry no
 //   status and so do not end it, except the one it sends when it expires,
-//   whose `<event>` starts "[Monitor expired";
+//   whose `<event>` starts "[Monitor expired". A notice delivered mid-turn
+//   can also appear as a `queued_command` attachment;
 // - a stop, as TaskStop's result: "Successfully stopped task: <id> (...)".
 //
 // Only ends are read from text. A start must come from a structured result, so
@@ -32,6 +33,7 @@ const TASK_ID = /<task-id>([^<\s]+)<\/task-id>/;
 const STATUS = /<status>([^<\s]+)<\/status>/;
 const EXPIRED = /<event>\s*\[Monitor expired/;
 const STOPPED = /^Successfully stopped task: (\S+)/;
+const MAYBE_RELEVANT = /toolUseResult|task-notification/;
 
 /** The background task a tool result started, or null. */
 function startedTask(result: Record<string, unknown>): string | null {
@@ -74,7 +76,8 @@ export function pendingBackgroundTasks(transcript: string): string[] {
   const open = new Set<string>();
   const ended = new Set<string>();
   for (const line of transcript.split('\n')) {
-    if (!line.trim()) continue;
+    // Most lines are none of these; skip them before paying for JSON.parse.
+    if (!MAYBE_RELEVANT.test(line)) continue;
     let entry: unknown;
     try {
       entry = JSON.parse(line);
@@ -85,6 +88,12 @@ export function pendingBackgroundTasks(transcript: string): string[] {
 
     if (entry.type === 'queue-operation' && entry.operation === 'enqueue') {
       for (const id of endedTasks(contentText(entry.content))) ended.add(id);
+      continue;
+    }
+    // A notice delivered mid-turn, as a queued command.
+    const attachment = entry.attachment;
+    if (entry.type === 'attachment' && isRecord(attachment)) {
+      for (const id of endedTasks(contentText(attachment.prompt))) ended.add(id);
       continue;
     }
     if (entry.type !== 'user') continue;

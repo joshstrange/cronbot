@@ -121,6 +121,14 @@ test('a Monitor that expires has ended, though its notice carries no status', ()
   assert.deepEqual(pendingBackgroundTasks(t), []);
 });
 
+test('a notice delivered mid-turn as a queued command ends its task', () => {
+  const queued = {
+    type: 'attachment',
+    attachment: { type: 'queued_command', prompt: notice('q1', 'completed') },
+  };
+  assert.deepEqual(pendingBackgroundTasks(jsonl(bashStarted('q1'), queued)), []);
+});
+
 test('async agents and workflows count; TaskStop ends a task', () => {
   const t = jsonl(agentStarted('a88'), workflowStarted('w0r'), bashStarted('b1'), stopped('b1'));
   assert.deepEqual(pendingBackgroundTasks(t), ['a88', 'w0r']);
