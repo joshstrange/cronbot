@@ -4,7 +4,9 @@
     <div class="shell" :class="wide ? 'shell--wide' : 'shell--phone'" data-test="shell">
       <!-- ≥ 1024 px: a left rail. Phones get the bottom bar instead. -->
       <nav v-if="wide" class="rail" aria-label="Main" data-test="rail">
-        <div class="rail__wordmark">cronbot</div>
+        <div class="rail__wordmark" data-test="wordmark">
+          <img :src="MASCOT_SRC" alt="" width="28" height="28" class="rail__mascot" />cronbot
+        </div>
 
         <ul class="rail__list">
           <li v-for="d in DESTINATIONS" :key="d.name">
@@ -100,6 +102,8 @@ import { useSessionStore } from '../stores/session';
 
 /** Doctor runs host subprocesses: the shell asks far less often than the pages poll. */
 const DOCTOR_INTERVAL_MS = 60_000;
+/** From public/: Vite serves it under the app base (/ui/), and only index.html gets rewritten. */
+const MASCOT_SRC = `${import.meta.env.BASE_URL}favicon.svg`;
 
 const $q = useQuasar();
 const route = useRoute();
@@ -229,12 +233,19 @@ watch(
   background: var(--cb-bg);
 }
 .rail__wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 0 12px 20px;
   font-size: 19px;
   line-height: 26px;
   font-weight: 720;
   letter-spacing: -0.02em;
   color: var(--cb-text);
+}
+.rail__mascot {
+  flex: none;
+  display: block;
 }
 .rail__list {
   display: flex;

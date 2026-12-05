@@ -132,6 +132,19 @@ describe('MainLayout', () => {
     w.unmount();
   });
 
+  it('puts the mascot beside the name in the rail, under the app base, on a deep route', async () => {
+    const w = await mountAt(1280, '/jobs/abc');
+    const wordmark = w.find('[data-test="wordmark"]');
+    expect(wordmark.text()).toBe('cronbot');
+    const img = wordmark.find('img');
+    // A bare relative src would resolve against /ui/jobs/; a bare /favicon.svg misses /ui/.
+    expect(img.attributes('src')).toBe(`${import.meta.env.BASE_URL}favicon.svg`);
+    expect(img.attributes('src')).toMatch(/^\//);
+    // Decorative: the name is right beside it.
+    expect(img.attributes('alt')).toBe('');
+    w.unmount();
+  });
+
   it('shows only the job on phones', async () => {
     const w = await mountAt(390, '/activity/jobs/abc');
     expect(w.text()).toContain('Job abc');
