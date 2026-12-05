@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,7 @@ import {
 import { type Stubs, useStubs } from '@cronbot/testkit';
 import type { Hono } from 'hono';
 import { createApp } from '../src/app.js';
+import { homeRelative } from '../src/serialize.js';
 import { ensureToken } from '../src/auth.js';
 import { bindLater, listenAll, parseHosts, serve } from '../src/listen.js';
 
@@ -537,6 +539,7 @@ test('derived is present and never stored', async () => {
   assert.equal(job.derived.overdue, false);
   assert.equal(job.derived.cwd_exists, true);
   assert.equal(job.derived.cwd_trusted, true);
+  assert.equal(job.derived.cwd_display, homeRelative(job.cwd));
   const cols = (h.db.raw.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map(
     (c) => c.name,
   );
@@ -1209,4 +1212,12 @@ test('serve drains the inbox on start, then on an interval', async () => {
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(h.ctx.runs.get(third.id).state, 'running');
   rmSync(paths().inbox, { recursive: true, force: true });
+});
+
+test('homeRelative writes the home dir as ~ and leaves other paths alone', () => {
+  const home = homedir();
+  assert.equal(homeRelative(home), '~');
+  assert.equal(homeRelative(`${home}/code/web-app`), '~/code/web-app');
+  assert.equal(homeRelative(`${home}-other/x`), `${home}-other/x`);
+  assert.equal(homeRelative('/srv/app'), '/srv/app');
 });

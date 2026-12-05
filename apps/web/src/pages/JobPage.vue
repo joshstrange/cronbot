@@ -108,7 +108,7 @@
               <dd v-if="row.label === 'Folder'" class="job-details__folder">
                 <span class="folder-path" dir="rtl"
                   ><bdi>{{ row.value }}</bdi
-                  ><q-tooltip>{{ row.value }}</q-tooltip></span
+                  ><q-tooltip>{{ job?.cwd ?? row.value }}</q-tooltip></span
                 >
                 <span v-if="row.warn" class="tag status-attention">{{ row.warn }}</span>
               </dd>
@@ -367,7 +367,7 @@ const details = computed(() => {
     },
     {
       label: 'Folder',
-      value: j.cwd,
+      value: j.derived.cwd_display ?? j.cwd,
       ...(!j.derived.cwd_exists
         ? { warn: FOLDER_WARN.missing }
         : !j.derived.cwd_trusted

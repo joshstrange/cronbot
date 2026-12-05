@@ -1,11 +1,10 @@
-import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import type { Hono } from 'hono';
 import { AGENTS, PERMISSION_ORDER, type AgentName, localTzName } from '@cronbot/core';
 import { type Ctx, errorText } from '@cronbot/dispatch';
 import type { CwdOption, Options, PermissionMode, WorkspaceOption } from '@cronbot/protocol';
 import { route } from '../http.js';
-import { nowStamp } from '../serialize.js';
+import { homeRelative, nowStamp } from '../serialize.js';
 
 /** How long one answer is reused: it reads two agent configs and asks Herdr. */
 export const OPTIONS_TTL_MS = 5000;
@@ -20,11 +19,6 @@ function short(path: string, level: number): string {
   if (level === 0) return path;
   const parts = path.split('/').filter(Boolean);
   return parts.slice(-level).join('/') || path;
-}
-
-function homeRelative(path: string): string {
-  const home = homedir();
-  return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 /**

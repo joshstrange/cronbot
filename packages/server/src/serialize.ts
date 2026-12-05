@@ -1,6 +1,7 @@
 // Store records as the wire shapes in @cronbot/protocol. Routes build every
 // job and run they return here.
 import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isWaiting, type Job, relative, resolve, type Run } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
 import type {
@@ -51,7 +52,7 @@ function isTrusted(job: Job, ctx: Ctx): boolean {
  * a list is unaffected.
  */
 export function derive(job: Job, ctx: Ctx): Derived {
-  let times: Omit<Derived, 'cwd_exists' | 'cwd_trusted'>;
+  let times: Omit<Derived, 'cwd_exists' | 'cwd_trusted' | 'cwd_display'>;
   try {
     const due = resolve(job.due, job.tz);
     const next = ctx.jobs.nextFire(job);
@@ -68,7 +69,18 @@ export function derive(job: Job, ctx: Ctx): Derived {
     const err = e instanceof Error ? e : new Error(String(e));
     times = { error: `${err.name}: ${err.message}` };
   }
-  return { ...times, cwd_exists: isDir(job.cwd), cwd_trusted: isTrusted(job, ctx) };
+  return {
+    ...times,
+    cwd_exists: isDir(job.cwd),
+    cwd_trusted: isTrusted(job, ctx),
+    cwd_display: homeRelative(job.cwd),
+  };
+}
+
+/** `path` with the home dir written as `~`, for showing. */
+export function homeRelative(path: string): string {
+  const home = homedir();
+  return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 /** A job as the API returns it: the stored fields, `claim` as `{ pid, at }`, and `derived`. */

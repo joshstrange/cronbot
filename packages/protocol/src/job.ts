@@ -52,6 +52,8 @@ export const DerivedSchema = z.object({
   error: z.string().optional(),
   cwd_exists: z.boolean(),
   cwd_trusted: z.boolean(),
+  /** `cwd` for showing: under the daemon user's home it starts with `~`. */
+  cwd_display: z.string().optional(),
 });
 export type Derived = z.infer<typeof DerivedSchema>;
 
