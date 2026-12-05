@@ -56,8 +56,9 @@ export function snoozedLine(job: Job, now: DateTime, prefix: string): string {
   return `${prefix}${job.label} snoozed to ${w.human} (${w.relative})`;
 }
 
+/** An instant as local time, `yyyy-MM-dd HH:mm`, like `list` shows times. */
 function stamp(iso: string): string {
-  const dt = DateTime.fromISO(iso, { setZone: true });
+  const dt = DateTime.fromISO(iso).toLocal();
   return dt.isValid ? dt.toFormat('yyyy-MM-dd HH:mm') : iso;
 }
 

@@ -639,6 +639,15 @@ export class JobStore {
       : input.at
         ? parseAt(input.at, { now, zone })
         : advance(now, input.in as string).setZone(zone);
+    // A first run earlier today is allowed (it runs at once; previews warn). One more
+    // than a day gone is almost always a wrong year or date, and would also run at
+    // once, so it is refused. `cronbot fire` is how to run something now.
+    if (input.at && due < now.minus({ days: 1 })) {
+      throw new Invalid(
+        `--at ${input.at} is more than a day in the past (${due.setZone(zone).toFormat('yyyy-MM-dd HH:mm')}); ` +
+          'check the date, or add it for later and run it now with cronbot fire',
+      );
+    }
     if (input.every) checkEvery(input.every);
     if (input.until) parseAt(input.until, { now, zone });
     const cwd = checkCwd(input.cwd);

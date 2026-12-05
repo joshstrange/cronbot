@@ -18,7 +18,13 @@ const DAY_MS = 86_400_000;
 const NAIVE_FORMAT = "yyyy-MM-dd'T'HH:mm:ss";
 
 export function parseDuration(s: string): { kind: DurKind; n: number } {
-  const m = DUR_RE.exec((s ?? '').trim().toLowerCase());
+  const raw = (s ?? '').trim();
+  // Units are case-insensitive except a bare capital M, which could mean a minute
+  // or a month: it is refused, never guessed.
+  if (/^\d+M$/.test(raw)) {
+    throw new Invalid(`"${raw}" is ambiguous. Use m for minutes (30m) or mo for months (1mo).`);
+  }
+  const m = DUR_RE.exec(raw.toLowerCase());
   if (!m) {
     throw new Invalid(
       `cannot parse duration "${s}". Use N + m|h|d|w|mo|y, e.g. 30m, 6h, 3d, 2w, 1mo, 1y.`,

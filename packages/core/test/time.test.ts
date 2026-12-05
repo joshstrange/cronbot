@@ -27,10 +27,16 @@ test('durations', () => {
   assert.deepEqual(parseDuration(' 1MO '), { kind: 'mo', n: 1 });
   assert.throws(() => parseDuration('1 week'), /cannot parse duration/);
   assert.throws(
+    () => parseDuration('1M'),
+    /ambiguous\. Use m for minutes \(30m\) or mo for months/,
+  );
+  assert.deepEqual(parseDuration('30m'), { kind: 'm', n: 30 });
+  assert.throws(
     () => parseDuration('1 week'),
     (e: unknown) =>
       e instanceof Invalid &&
-      e.message === 'cannot parse duration "1 week". Use N + m|h|d|w|mo|y, e.g. 30m, 6h, 3d, 2w, 1mo, 1y.',
+      e.message ===
+        'cannot parse duration "1 week". Use N + m|h|d|w|mo|y, e.g. 30m, 6h, 3d, 2w, 1mo, 1y.',
   );
   assert.equal(durationSeconds('mo', 1), 28 * 86400);
   assert.equal(durationSeconds('y', 2), 2 * 365 * 86400);

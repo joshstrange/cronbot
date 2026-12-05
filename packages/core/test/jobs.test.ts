@@ -289,6 +289,17 @@ test('exactly_one_of_at_in_required_on_create', () => {
   assert.deepEqual(h.store.list({ all: true }), []);
 });
 
+test('create refuses an --at more than a day gone, but allows earlier today', () => {
+  const h = harness(); // now: 2026-09-01 10:00 New York
+  assert.throws(
+    () => h.store.create({ text: 'x', cwd: h.cwd, at: '2025-09-02', tz: ZONE }),
+    (e: unknown) =>
+      e instanceof Invalid && /more than a day in the past \(2025-09-02 09:00\)/.test(e.message),
+  );
+  const today = h.store.create({ text: 'y', cwd: h.cwd, at: '2026-09-01 07:00', tz: ZONE });
+  assert.equal(today.job.due, '2026-09-01T07:00:00');
+});
+
 test('create validates text, every, until and tz', () => {
   const h = harness();
   assert.throws(() => h.store.create({ text: '  ', in: '1d', cwd: h.cwd }), /text is required/);
