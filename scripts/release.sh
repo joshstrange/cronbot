@@ -186,6 +186,10 @@ auto_message() {
 		if ((${#msg} + 2 + ${#t} + ${#suffix} > MESSAGE_MAX)); then break; fi
 		msg+="; $t"
 	done
+	((i < count)) || {
+		printf '%s' "$msg"
+		return 0
+	}
 	printf '%s; and %d more' "$msg" "$((count - i))"
 }
 
