@@ -191,8 +191,9 @@ auto_message() {
 
 tag_message() {
 	if $AUTO; then
+		local prev_name=${MSG_PREV#refs/tags/}
 		MESSAGE=$(auto_message "$MSG_TIP" "$MSG_PREV") ||
-			die "no pull request has merged since ${MSG_PREV:-the start of history}, so there is no message to build." \
+			die "no pull request has merged since ${prev_name:-the start of history}, so there is no message to build." \
 				"Say what's new yourself with -m."
 		say "  message: $MESSAGE"
 		return 0
