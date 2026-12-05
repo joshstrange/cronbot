@@ -34,6 +34,8 @@ export interface Ctx {
   db: Db;
   /** The clock the stores use; also the default `now` for a tick or a fire. */
   clock: () => DateTime;
+  /** The cronbot skill's SKILL.md, which an ask's brief points its agent at. */
+  skillPath?: string | null;
 }
 
 /** A word for sh inside double quotes, so it survives spaces and quotes in paths. */
@@ -89,5 +91,6 @@ export function makeCtx(overrides: Partial<Ctx> = {}): Ctx {
     log: overrides.log ?? ((message: string) => log(message)),
     db,
     clock,
+    skillPath: overrides.skillPath ?? null,
   };
 }

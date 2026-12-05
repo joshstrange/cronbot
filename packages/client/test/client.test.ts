@@ -199,6 +199,7 @@ test('the web UI methods use their routes', async () => {
     permission_mode: null,
     retry_due: null,
     deleted_at: null,
+    kind: 'check',
     derived: { cwd_exists: true, cwd_trusted: true },
   };
   const { fetch, seen } = fake((req) => {

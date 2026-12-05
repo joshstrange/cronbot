@@ -73,6 +73,7 @@ function job(over: Partial<Job> = {}): Job {
     permission_mode: null,
     retry_due: null,
     deleted_at: null,
+    kind: 'check',
     derived: { cwd_exists: true, cwd_trusted: true },
     ...over,
   };

@@ -170,6 +170,24 @@ test('migration 8 turns imported runs into acknowledged history and drops the fl
   db.raw.close();
 });
 
+test('migration 9 gives existing jobs the kind check, and refuses an unknown kind', async () => {
+  const file = freshDbFile();
+  const { default: Database } = await import('better-sqlite3');
+  const raw = new Database(file);
+  for (const m of MIGRATIONS.slice(0, 8)) raw.exec(m);
+  raw.pragma('user_version = 8');
+  raw.exec(`
+    INSERT INTO jobs (id, text, label, due, tz, cwd, workspace, created_at)
+      VALUES ('j1', 'check', 'check', '2026-09-01T09:00:00', 'UTC', '/tmp', 'w', '2026-08-31T09:00:00Z');
+  `);
+  raw.close();
+
+  const db = openDb(file);
+  assert.equal(db.raw.prepare("SELECT kind FROM jobs WHERE id = 'j1'").pluck().get(), 'check');
+  assert.throws(() => db.raw.prepare("UPDATE jobs SET kind = 'other' WHERE id = 'j1'").run());
+  db.raw.close();
+});
+
 test('the state dir is created, and tightened, to mode 0700', () => {
   const dir = paths().stateDir;
   mkdirSync(dir, { recursive: true });
@@ -1101,4 +1119,22 @@ test('snoozeOccurrence refuses done, past times and claimed jobs', () => {
   assert.ok(h.store.claim(pending.id, process.pid));
   assert.throws(() => h.store.snoozeOccurrence(pending.id, soon), Claimed);
   assert.equal(h.row(pending.id).due, pending.due);
+});
+
+// --- kinds --------------------------------------------------------------------
+
+test('a job is a check unless it is made as an ask', () => {
+  const h = harness();
+  assert.equal(h.add().kind, 'check');
+  const ask = h.add('remind me to look at the deploy', { kind: 'ask' });
+  assert.equal(ask.kind, 'ask');
+  assert.equal(h.row(ask.id)['kind'], 'ask');
+  assert.equal(h.store.get(ask.id).kind, 'ask');
+});
+
+test('an ask runs once: every and until are refused', () => {
+  const h = harness();
+  assert.throws(() => h.add('x', { kind: 'ask', every: '1d' }), Invalid);
+  assert.throws(() => h.add('x', { kind: 'ask', until: '2026-12-01' }), Invalid);
+  assert.throws(() => h.add('x', { kind: 'nope' }), Invalid);
 });

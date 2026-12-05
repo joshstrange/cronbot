@@ -19,6 +19,7 @@ import {
   UI_HEADER,
   UiSessionsResponseSchema,
   type AcceptedResponse,
+  type Ask,
   type CalendarResponse,
   type ConversationResponse,
   type CreateJob,
@@ -129,6 +130,14 @@ export class CronbotClient {
 
   createJob(body: CreateJob): Promise<JobResponse> {
     return this.#request('POST', '/v1/jobs', JobResponseSchema, { body });
+  }
+
+  /**
+   * Hand a request in plain words to an agent, which schedules the job it
+   * describes. Answers once the ask job exists (202); the agent runs after.
+   */
+  ask(body: Ask): Promise<JobResponse> {
+    return this.#request('POST', '/v1/ask', JobResponseSchema, { body });
   }
 
   editJob(ref: string, patch: EditJob, opts: { force?: boolean } = {}): Promise<JobResponse> {

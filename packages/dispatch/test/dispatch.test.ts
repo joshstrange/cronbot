@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -405,6 +406,22 @@ test('missing_cwd_falls_back_to_home_with_note', async () => {
   assert.equal(runOf(h.hcRuns()[0]).cwd, testHome);
   const brief = readFileSync(res.run?.brief_path as string, 'utf8');
   assert.ok(brief.includes(`The directory this job was created in (\`${gone}\`) no longer exists`));
+});
+
+test('an ask launches with the ask brief, the skill and the folders its agent trusts', async () => {
+  const h = harness();
+  h.ctx.skillPath = '/opt/cronbot/skills/cronbot/SKILL.md';
+  const job = h.due({ kind: 'ask', text: 'check the deploy tomorrow', label: 'ask-deploy' });
+  const claude = { projects: { [h.cwd]: { hasTrustDialogAccepted: true } } };
+  const res = await withAgentConfigs({ claude }, () =>
+    launch(job, START, h.ctx, { promote: false, consume: true }),
+  );
+  assert.equal(res.outcome, 'running');
+  const brief = readFileSync(res.run?.brief_path as string, 'utf8');
+  assert.ok(brief.startsWith('# Ask: schedule a follow-up'));
+  assert.ok(brief.includes('Read /opt/cronbot/skills/cronbot/SKILL.md'));
+  assert.ok(brief.includes(`- \`${realpathSync(h.cwd)}\``), brief);
+  assert.ok(runOf(h.hcRuns()[0]).argv.some((a) => a.includes('a request to schedule a follow-up')));
 });
 
 test('name_taken_retries_once_with_suffix', async () => {
