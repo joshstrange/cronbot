@@ -22,6 +22,10 @@ needs to pick the thread back up.
 Say "check back on this in a week" to Claude, and a week later an agent
 actually checks.
 
+<p align="center">
+  <img src="docs/images/upcoming.png" width="760" alt="The web UI's Upcoming page: jobs grouped by day, two runs waiting on you, and one job's details and history">
+</p>
+
 ## How a job runs
 
 ```mermaid
@@ -156,6 +160,24 @@ Tailscale or another private network. The daemon serves it at
 - **Activity:** every run, with **Waiting on you** pinned at the top.
 - **A job:** its history, edit, snooze, run now, and each Claude run's full
   conversation.
+
+<p align="center">
+  <img src="docs/images/phone-upcoming.png" width="250" alt="Upcoming on a phone">
+  &nbsp;
+  <img src="docs/images/phone-add.png" width="250" alt="Adding a job on a phone">
+</p>
+
+<p align="center">
+  <img src="docs/images/activity.png" width="760" alt="Activity: runs waiting on you, then the history of every run">
+</p>
+
+<p align="center">
+  <img src="docs/images/calendar.png" width="760" alt="The calendar: past runs and planned ones by month">
+</p>
+
+<p align="center">
+  <img src="docs/images/conversation.png" width="760" alt="A run's conversation: what the agent did and what it wrote up">
+</p>
 
 Sign in with `cronbot ui`. It prints a single-use link and a QR code (`--open`
 opens it in your browser). To use it from your phone over Tailscale, add the
