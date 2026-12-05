@@ -101,7 +101,13 @@ export function databaseChecks(d: DoctorDeps): Check[] {
     check(
       'timezones',
       badTz.length ? 'FAIL' : 'ok',
-      badTz.length ? badTz.join(', ') : `${jobs.length} checked`,
+      badTz.length
+        ? badTz.join(', ')
+        : jobs.length === 0
+          ? 'No jobs yet'
+          : jobs.length === 1
+            ? 'The one job resolves'
+            : `All ${jobs.length} jobs resolve`,
     ),
   );
 

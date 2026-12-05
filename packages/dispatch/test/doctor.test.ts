@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DateTime } from 'luxon';
-import { type Config, loadConfig, openDb, setDaemonState } from '@cronbot/core';
+import { type Config, JobStore, loadConfig, openDb, setDaemonState } from '@cronbot/core';
 import { getAdapter } from '@cronbot/agents';
 import { herdr } from '@cronbot/herdr';
 import type { Platform } from '@cronbot/platform';
@@ -69,6 +69,17 @@ test('database checks keep the CLI names', () => {
     'codex trusted cwds',
     'stuck runs',
   ]);
+});
+
+test('timezones detail counts jobs, not zones', () => {
+  const d = deps();
+  const detail = () => find(databaseChecks(d), 'timezones')?.detail;
+  assert.equal(detail(), 'No jobs yet');
+  const jobs = new JobStore(d.db!, () => NOW, d.config);
+  jobs.create({ text: 'one', in: '2d', cwd: testRoot });
+  assert.equal(detail(), 'The one job resolves');
+  jobs.create({ text: 'two', in: '3d', cwd: testRoot });
+  assert.equal(detail(), 'All 2 jobs resolve');
 });
 
 test('heartbeat ok at 60 s, FAIL at 180 s, warn when absent', () => {
