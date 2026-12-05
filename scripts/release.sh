@@ -3,17 +3,22 @@
 # the Publish workflow (.github/workflows/publish.yml), which checks the tag, runs CI on it, publishes the package to
 # npm and makes a GitHub Release. Needs git. gh (logged in) is optional: with it, the script prints the run's address.
 #
-#   release.sh create [-m <msg>] [--yes] [--dry-run]
+#   release.sh create [-m <msg> | --auto-message] [--yes] [--dry-run]
 #       From main: fast-forwards origin/main into the current release/vX.Y branch, tags the next patch, and pushes
 #       both. Refused if the release branch has commits main doesn't (use the next form instead).
 #       From a release/vX.Y branch (already pushed): tags that branch as it stands. Pushes only the tag.
-#   release.sh create:minor | create:major [-m <msg>] [--yes] [--dry-run]
+#   release.sh create:minor | create:major [-m <msg> | --auto-message] [--yes] [--dry-run]
 #       From main: starts release/vX.(Y+1) or release/v(X+1).0 at origin/main, tags .0, and pushes both.
 #
 #   -m <msg>    The tag's message: one line saying what's new. It becomes the GitHub Release's notes. Asked for if not
-#               given; required with --yes.
+#               given; required with --yes (unless --auto-message).
+#   --auto-message
+#               Build the message from the pull requests merged into origin/main since the previous release tag: their
+#               titles, joined with "; ", cut to about 300 characters with "; and N more". Not with -m.
 #   --yes       Don't ask. For agents and scripts. Without it, the script asks, and only on a terminal.
 #   --dry-run   Check everything and say what it would do, without tagging or pushing.
+#
+# After a successful push (not on --dry-run) the last line printed is "release: vX.Y.Z", the tag pushed, for automation.
 #
 # The first release (no vX.Y.Z tag on origin yet) is create:minor, which makes v0.1.0 on release/v0.1. A bare create
 # has no release line to patch yet, so it is refused and says so. create:major makes v1.0.0.
@@ -40,13 +45,18 @@ CMD=${1:-}
 	exit 1
 }
 shift
-MESSAGE="" YES=false DRY=false
+MESSAGE="" YES=false DRY=false AUTO=false MSG_TIP="" MSG_PREV=""
+MESSAGE_MAX=300
 while (($#)); do
 	case "$1" in
 	-m | --message)
 		[[ $# -ge 2 ]] || die "-m needs a message"
 		MESSAGE=$2
 		shift 2
+		;;
+	--auto-message)
+		AUTO=true
+		shift
 		;;
 	-y | --yes)
 		YES=true
@@ -66,8 +76,11 @@ done
 
 case "$CMD" in
 create | create:minor | create:major)
-	if $YES && ! $DRY && [[ -z "$MESSAGE" ]]; then
-		die "--yes needs a tag message: -m \"<what's new, one line>\""
+	if $AUTO && [[ -n "$MESSAGE" ]]; then
+		die "-m and --auto-message together: pick one." "-m is your own message; --auto-message builds it from the merged pull requests."
+	fi
+	if $YES && ! $DRY && ! $AUTO && [[ -z "$MESSAGE" ]]; then
+		die "--yes needs a tag message: -m \"<what's new, one line>\" (or --auto-message)"
 	fi
 	[[ "$MESSAGE" != *$'\n'* ]] || die "the tag message is one line; it heads the GitHub Release"
 	;;
@@ -127,7 +140,63 @@ confirm() {
 	}
 }
 
+# pr_titles <tip> [<since>]: the title of each pull request merged along tip's first-parent history after <since>,
+# oldest first, one per line. A squash or rebase merge's subject is the title, less a trailing " (#N)". A merge commit
+# ("Merge pull request #N from ...") carries it as the first line of its body. Any other commit counts by its subject.
+pr_titles() {
+	local tip=$1 since=${2:-} range rec rest subj body title
+	range=$tip
+	[[ -z "$since" ]] || range="$since..$tip"
+	while IFS= read -r -d '' rec; do
+		rest=${rec#*$'\x1f'}
+		subj=${rest%%$'\x1f'*}
+		body=${rest#*$'\x1f'}
+		title=$subj
+		if [[ "$subj" =~ ^Merge\ pull\ request\ \#[0-9]+\ from\  ]]; then
+			title=$(printf '%s\n' "$body" | sed -n '/[^[:space:]]/{p;q;}')
+			[[ -n "$title" ]] || title=$subj
+		fi
+		title=$(printf '%s' "$title" | tr '\t\r' '  ' | sed -E 's/ +\(#[0-9]+\)[[:space:]]*$//; s/^[[:space:]]+//; s/[[:space:]]+$//')
+		[[ -z "$title" ]] || printf '%s\n' "$title"
+	done < <(git log -z --first-parent --reverse --format='%P%x1f%s%x1f%b' "$range")
+}
+
+# auto_message <tip> [<since>]: the titles joined with "; ". Past MESSAGE_MAX characters it keeps the first ones that
+# fit and ends "; and N more", so it still reads as a GitHub Release heading.
+auto_message() {
+	local titles=() t line joined="" count i msg suffix
+	while IFS= read -r line; do titles+=("$line"); done < <(pr_titles "$@")
+	count=${#titles[@]}
+	((count > 0)) || return 1
+	for t in "${titles[@]}"; do joined+="${joined:+; }$t"; done
+	if ((${#joined} <= MESSAGE_MAX)); then
+		printf '%s' "$joined"
+		return 0
+	fi
+	msg=""
+	for ((i = 0; i < count; i++)); do
+		t=${titles[i]}
+		suffix="; and $((count - i)) more"
+		if ((i == 0)); then
+			# Always keep the first title, cut if it alone is too long.
+			if ((${#t} + ${#suffix} > MESSAGE_MAX)); then t="${t:0:$((MESSAGE_MAX - ${#suffix} - 1))}…"; fi
+			msg=$t
+			continue
+		fi
+		if ((${#msg} + 2 + ${#t} + ${#suffix} > MESSAGE_MAX)); then break; fi
+		msg+="; $t"
+	done
+	printf '%s; and %d more' "$msg" "$((count - i))"
+}
+
 tag_message() {
+	if $AUTO; then
+		MESSAGE=$(auto_message "$MSG_TIP" "$MSG_PREV") ||
+			die "no pull request has merged since ${MSG_PREV:-the start of history}, so there is no message to build." \
+				"Say what's new yourself with -m."
+		say "  message: $MESSAGE"
+		return 0
+	fi
 	[[ -n "$MESSAGE" ]] && return 0
 	if $DRY; then
 		MESSAGE="(the tag message)"
@@ -258,6 +327,7 @@ create_from_main() {
 	if [[ -n "$highest" ]]; then
 		say "  $(git rev-list --count "refs/tags/$highest..$origin_main") commit(s) since $highest"
 	fi
+	MSG_TIP=$origin_main MSG_PREV=${highest:+refs/tags/$highest}
 	tag_message
 	$DRY || confirm "Tag $next, push it and $branch, and publish it to npm?"
 
@@ -273,6 +343,7 @@ create_from_main() {
 	$DRY && return 0
 	say "Pushed $branch and $next."
 	published "$next"
+	say "release: $next"
 }
 
 # create from a release branch: tag it as it stands, push the tag ---------------------------------------------------
@@ -314,6 +385,7 @@ create_as_is() {
 	say ""
 	say "Release $next on $branch as it stands:"
 	say "  $(headline "$local_br")"
+	MSG_TIP=$local_br MSG_PREV=${on:+refs/tags/$on}
 	tag_message
 	$DRY || confirm "Tag $branch as $next, push the tag, and publish it to npm?"
 	run git tag -a "$next" -m "$MESSAGE" "$local_br"
@@ -324,6 +396,7 @@ create_as_is() {
 	$DRY && return 0
 	say "Pushed $next."
 	published "$next"
+	say "release: $next"
 }
 
 clean_tree

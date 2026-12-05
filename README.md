@@ -78,6 +78,11 @@ is a LaunchAgent (`com.cronbot.daemon`), on Linux a systemd user unit
 (`cronbot.service`). Run `cronbot install` again after upgrading cronbot or
 Node.
 
+To upgrade an installed copy to a release that was just published (it waits
+for npm, installs, restarts the daemon and checks it came back), use
+`scripts/upgrade-local.sh <version>`; see
+[Upgrading an installed copy](docs/releasing.md#upgrading-an-installed-copy).
+
 ### Trust your project folders
 
 An agent started in a folder it has never trusted stops at a trust prompt that
