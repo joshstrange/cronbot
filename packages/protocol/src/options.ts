@@ -52,6 +52,8 @@ export type Options = z.infer<typeof OptionsSchema>;
 export const HealthSchema = z.object({
   ok: z.boolean(),
   port: z.number().optional(),
+  /** The cronbot version the daemon runs; `scripts/upgrade-local.sh` checks it after an upgrade. */
+  version: z.string().optional(),
   pending: z.number().optional(),
   store: z.string().optional(),
 });

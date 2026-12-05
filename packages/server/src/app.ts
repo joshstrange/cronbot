@@ -66,6 +66,7 @@ export function createApp(ctx: Ctx, token: string, options: AppOptions = {}): Ho
   route(app, '/v1/health', {
     GET: (c) => {
       const body: Health = { ok: true, port: ctx.config.serve.port };
+      if (options.version !== undefined) body.version = options.version;
       try {
         body.pending = ctx.jobs.list().length;
       } catch (e) {

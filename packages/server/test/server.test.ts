@@ -77,7 +77,7 @@ function trustClaude(dirs: string[], extra: Record<string, unknown> = {}): void 
 }
 
 function harness(
-  opts: { cronbotBin?: string; spawn?: boolean; webDir?: string | null } = {},
+  opts: { cronbotBin?: string; spawn?: boolean; webDir?: string | null; version?: string } = {},
 ): Harness {
   count += 1;
   const stubs = useStubs();
@@ -106,6 +106,7 @@ function harness(
   rmSync(join(testHome, '.codex'), { recursive: true, force: true });
   const app = createApp(ctx, TOKEN, {
     webDir: opts.webDir ?? null,
+    ...(opts.version === undefined ? {} : { version: opts.version }),
     ...(opts.spawn === false ? {} : { spawnDetached: (command: string) => spawned.push(command) }),
   });
   return {
@@ -208,6 +209,12 @@ test('health needs no token', async () => {
   const h = harness();
   const r = await call(h, 'GET', '/v1/health', { token: null });
   assert.equal(ok(r, HealthSchema).ok, true);
+});
+
+test('health reports the version the app was given', async () => {
+  const h = harness({ version: '1.2.3' });
+  const r = await call(h, 'GET', '/v1/health', { token: null });
+  assert.equal(ok(r, HealthSchema).version, '1.2.3');
 });
 
 test('everything else needs the token', async () => {

@@ -9,6 +9,7 @@ on GitHub Actions, which checks the tag, runs CI on it, publishes the
 
 - [The model](#the-model)
 - [Commands](#commands)
+- [Upgrading an installed copy](#upgrading-an-installed-copy)
 - [What the Publish workflow does](#what-the-publish-workflow-does)
 - [Versions and npm dist-tags](#versions-and-npm-dist-tags)
 - [When a release fails](#when-a-release-fails)
@@ -70,9 +71,27 @@ scripts/release.sh create:major -m "..."
 git checkout release/v0.1
 scripts/release.sh create -m "..."
 
+# Let the script write the message: the titles of the pull requests merged
+# since the last release, joined with "; ". For a pipeline, with --yes.
+scripts/release.sh create --auto-message --yes
+
 # See what any of them would do, changing nothing.
-scripts/release.sh create --dry-run
+scripts/release.sh create --auto-message --dry-run
 ```
+
+- `--auto-message` (for `create`, `create:minor` and `create:major`) stands in
+  for `-m`, and `--yes` needs one or the other. It reads the first-parent
+  history of `origin/main` since the previous release tag, oldest first. A
+  squash or rebase merge's subject is the title, less a trailing ` (#N)`. A
+  merge commit (`Merge pull request #N from ...`) carries the title as the
+  first line of its body. A commit pushed straight to `main` counts by its
+  subject. The message stays one line and, past about 300 characters, ends
+  `; and N more`, so it reads as a GitHub Release heading. `-m` and
+  `--auto-message` together are refused, and so is `--auto-message` when
+  nothing has merged since the last release.
+- After a successful push, never on `--dry-run`, the last line printed is
+  `release: vX.Y.Z`, the tag that was pushed. Automation reads the tag from
+  that line.
 
 - With no release yet, a bare `create` is refused: there is no release line to
   patch. It names the command for the first release. `create:major` with no
@@ -101,6 +120,36 @@ scripts/release.sh create --dry-run
 - It prints the Publish run's address and how to watch it
   (`gh run watch -R joshstrange/cronbot <run id>`). Without `gh`, it prints the
   workflow's page instead.
+
+## Upgrading an installed copy
+
+For a machine that runs cronbot from npm. Once a release is pushed, in a
+checkout of the repository (or from anywhere, with the script's path):
+
+```sh
+scripts/upgrade-local.sh 0.1.4        # the tag is v0.1.4
+```
+
+It waits until npm has `cronbot@0.1.4` (up to 30 minutes: the Publish workflow
+runs CI on both OSes before it publishes), runs `npm install -g cronbot@0.1.4`,
+then `install --skill` from the newly installed package's own `dist/main.js`,
+which repoints the launcher and the service and restarts the daemon. It then
+asks the daemon's `/v1/health` (on the port in `config.toml`, 7477 by default)
+whether it is up and reports `0.1.4`. Its last line says what happened:
+`upgraded: 0.1.3 -> 0.1.4`, `skipped: dev build at <path>`, or `failed: ...`
+(then it also names the version to go back to).
+
+- **A dev build is left alone.** If the launcher in the state dir
+  (`CRONBOT_STATE_DIR` is honoured), the LaunchAgent or the systemd unit runs
+  cronbot from anywhere but an npm install (a git checkout, after
+  `node apps/cli/dist/main.js install` there), nothing changes and the script
+  exits 0. `--force` installs the npm release over it.
+- **Node and npm.** `NODE` and `NPM` from the environment, else the ones on
+  `PATH`; the script says which it used. A service account whose shell has no
+  nvm loaded sets them, for example
+  `NODE=/path/to/node NPM=/path/to/npm scripts/upgrade-local.sh 0.1.4`.
+- A pipeline chains the two: `release.sh create --auto-message --yes`, read
+  the version from the `release: vX.Y.Z` line, then `upgrade-local.sh X.Y.Z`.
 
 ## What the Publish workflow does
 
