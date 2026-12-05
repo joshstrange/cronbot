@@ -5,7 +5,7 @@ import type { Ctx } from './ctx.js';
 import { degrade, notify } from './degrade.js';
 
 /** Promoted cronbot tabs one Herdr space may hold before another is refused. */
-export const MAX_PROMOTED_PER_SPACE = 8;
+export const MAX_PROMOTED_PER_SPACE = 20;
 /** Promotions deferred by a closed Herdr window (~30 min of ticks) before degrading. */
 export const MAX_PROMOTE_DEFERRALS = 30;
 
@@ -163,8 +163,9 @@ async function nameTab(
  *
  * A closed window defers (counted on the run) and degrades after
  * MAX_PROMOTE_DEFERRALS. A space already holding MAX_PROMOTED_PER_SPACE
- * cronbot tabs degrades. Promoting a promoted run does nothing, and so does
- * promoting a run another process has claimed (`deferred`): the claim is
+ * cronbot tabs defers without limit: a tick shows the run once a tab closes.
+ * Promoting a promoted run does nothing, and so does promoting a run another
+ * process has claimed (`deferred`): the claim is
  * taken before any Herdr call, so a run is never promoted twice.
  */
 export async function promote(
@@ -209,12 +210,13 @@ async function promoteClaimed(run: Run, ctx: Ctx, spaces: SpaceCache): Promise<P
     if (!space.isNew) {
       const open = await ctx.herdr.terminals({ cronbot: '1', 'herdr.space': space.id });
       if (open.length >= MAX_PROMOTED_PER_SPACE) {
-        return await giveUp(
-          job,
-          run,
-          `${open.length} cronbot tabs already open in ${workspace}`,
-          ctx,
+        // Wait for room rather than drop the agent: each tick tries again
+        // until a tab closes. Not counted against MAX_PROMOTE_DEFERRALS.
+        ctx.runs.markPromoteDeferred(run.id);
+        ctx.log(
+          `promote ${run.id} deferred: ${open.length} cronbot tabs already open in ${workspace}`,
         );
+        return 'deferred';
       }
     }
     tab = ctx.herdr.mintId('tb');

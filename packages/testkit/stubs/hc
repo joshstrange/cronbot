@@ -14,7 +14,8 @@
 //
 // `connect` speaks the API (one JSON-RPC request per line on stdin) and knows
 // `terminal.run`. Each request is logged as ['hc', 'connect', method, <params JSON>].
-//   STUB_HC_LABEL_FAIL  "1": every `label` fails
+//   STUB_HC_LABEL_FAIL  "1": every `label` fails as unreachable (transient);
+//                       "refused": every `label` fails for good
 //   STUB_HC_KILL_FAIL   "1": every `kill` fails, and the terminal stays live
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -116,6 +117,7 @@ function cli() {
     };
   } else if (cmd === 'label') {
     if (process.env.STUB_HC_LABEL_FAIL === '1') fail('unreachable', 'label refused');
+    if (process.env.STUB_HC_LABEL_FAIL === 'refused') fail('refused', 'label refused');
     const live = loadLive();
     const t = live.find((x) => x.address === argv[1]);
     if (t) {

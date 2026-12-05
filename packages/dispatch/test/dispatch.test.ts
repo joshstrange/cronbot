@@ -39,7 +39,13 @@ import { degrade } from '../src/degrade.js';
 import { drainInbox, INBOX_RECLAIM_MS, queueReport } from '../src/inbox.js';
 import { hcNameFor, launch, tabLabelFor } from '../src/launch.js';
 import { handleReport } from '../src/report.js';
-import { armQuietClose, promote, quietClose } from '../src/promote.js';
+import {
+  armQuietClose,
+  MAX_PROMOTE_DEFERRALS,
+  MAX_PROMOTED_PER_SPACE,
+  promote,
+  quietClose,
+} from '../src/promote.js';
 import { fire, tick, tryLock } from '../src/tick.js';
 
 const ZONE = 'America/New_York';
@@ -678,22 +684,56 @@ test('promote_with_window_closed_defers_then_degrades_after_30', async () => {
   ]);
 });
 
-test('eight_promoted_tabs_in_space_degrades', async () => {
+test('a full space defers the promotion, without limit, until a tab closes', async () => {
   const h = harness();
-  const run = await hiddenRun(h);
+  const run = await hiddenRun(h, { every: '1w' });
+  applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
+  h.clock.now = h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES });
+  const full = Array.from({ length: MAX_PROMOTED_PER_SPACE }, (_, i) => ({
+    address: `p${i}`,
+    labels: { cronbot: '1', 'herdr.space': 'spTest' },
+  }));
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }, ...full]);
+  assert.equal(await promote(run.id, h.ctx), 'deferred');
+  // Well past the closed-window limit: a full space never runs it out.
+  for (let i = 0; i < MAX_PROMOTE_DEFERRALS + 5; i++) {
+    assert.deepEqual((await tick(h.ctx)).promotions, [{ runId: run.id, outcome: 'deferred' }]);
+  }
+  const held = h.ctx.runs.get(run.id);
+  assert.equal(held.promoted_at, null);
+  assert.equal(held.gave_up_at, null);
+  assert.equal(held.state, 'needs_you');
+  assert.equal(held.promote_deferrals, 1, 'marked once, not counted per tick');
+  assert.equal(h.stubs.calls().filter((c) => c[1] === 'label' || c[1] === 'kill').length, 0);
+  assert.deepEqual(h.notes, []);
+  assert.ok(h.logs.some((l) => l.includes(`${MAX_PROMOTED_PER_SPACE} cronbot tabs already open`)));
+
+  // One tab closes: the next tick shows the run.
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }, ...full.slice(1)]);
+  assert.deepEqual((await tick(h.ctx)).promotions, [{ runId: run.id, outcome: 'promoted' }]);
+  assert.notEqual(h.ctx.runs.get(run.id).promoted_at, null);
+  assert.deepEqual(titles(h), ['⏰ ready']);
+});
+
+test('a fire into a full space stays running and is shown by a tick once there is room', async () => {
+  const h = harness();
+  const job = h.due({ every: '1w' });
+  const full = Array.from({ length: MAX_PROMOTED_PER_SPACE }, (_, i) => ({
+    address: `p${i}`,
+    labels: { cronbot: '1', 'herdr.space': 'spTest' },
+  }));
+  h.stubs.setLive(full);
+  const res = await fire(job.id, h.ctx);
+  assert.equal(res.outcome, 'running');
+  const run = res.run as Run;
+  assert.equal(h.ctx.runs.get(run.id).promote_deferrals, 1, 'marked so a tick retries it');
+  assert.deepEqual(h.notes, []);
+
   h.stubs.setLive([
-    { address: 't42', labels: { cronbot: '1' } },
-    ...Array.from({ length: 8 }, (_, i) => ({
-      address: `p${i}`,
-      labels: { cronbot: '1', 'herdr.space': 'spTest' },
-    })),
+    { address: run.terminal as string, labels: { cronbot: '1' } },
+    ...full.slice(1),
   ]);
-  assert.equal(await promote(run.id, h.ctx), 'degraded');
-  const after = h.ctx.runs.get(run.id);
-  assert.equal(after.reason, '8 cronbot tabs already open in cronbot');
-  assert.equal(after.promoted_at, null);
-  assert.equal(h.stubs.calls().filter((c) => c[1] === 'label').length, 0);
-  assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
+  assert.deepEqual((await tick(h.ctx)).promotions, [{ runId: run.id, outcome: 'promoted' }]);
 });
 
 test('quiet_close_turns_keep_off_then_kills_after_delay', async () => {
@@ -803,15 +843,13 @@ test('a promotion that gave up is never retried, even when its terminal survived
   const run = await hiddenRun(h, { every: '1w' });
   applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
   h.clock.now = h.clock.now.plus({ minutes: PROMOTE_HOLD_MINUTES });
-  const full = Array.from({ length: 8 }, (_, i) => ({
-    address: `p${i}`,
-    labels: { cronbot: '1', 'herdr.space': 'spTest' },
-  }));
-  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }, ...full]);
+  process.env['STUB_HC_LABEL_FAIL'] = 'refused';
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
   const first = await tick(h.ctx);
   assert.deepEqual(first.promotions, [{ runId: run.id, outcome: 'degraded' }]);
   // `hc kill` failed (its errors are swallowed): the terminal is still there.
-  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }, ...full]);
+  delete process.env['STUB_HC_LABEL_FAIL'];
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
   const second = await tick(h.ctx);
   assert.deepEqual(second.promotions, []);
   assert.equal(h.notes.length, 1, 'never pushed again');
@@ -1018,16 +1056,11 @@ test('fire_without_consume_leaves_job_untouched', async () => {
 test('fire_without_consume_whose_promotion_gives_up_leaves_the_one_off_untouched', async () => {
   const h = harness();
   const oneOff = h.due();
-  h.stubs.setLive(
-    Array.from({ length: 8 }, (_, i) => ({
-      address: `p${i}`,
-      labels: { cronbot: '1', 'herdr.space': 'spTest' },
-    })),
-  );
+  process.env['STUB_HC_LABEL_FAIL'] = 'refused';
   const res = await fire(oneOff.id, h.ctx);
   assert.equal(res.outcome, 'degraded');
   assert.equal(res.run?.state, 'degraded');
-  assert.equal(res.run?.reason, '8 cronbot tabs already open in cronbot');
+  assert.match(res.run?.reason ?? '', /label refused/);
   assert.deepEqual(titles(h), ["⏰ mirror: couldn't open a tab"]);
   assert.deepEqual(h.job(oneOff.id), oneOff, 'a full space does not finish an unconsumed one-off');
 });
@@ -1139,16 +1172,11 @@ test('a degrade after the agent started carries its resume command everywhere it
       `push_command = ${JSON.stringify(`cat >> ${pushed}; echo >> ${pushed}`)}\n` +
       `notes_file = ${JSON.stringify(notesFile)}`,
   });
-  // A needs-you agent killed because the space was full (R6).
+  // A needs-you agent killed because Herdr refused to show it (R6).
   const run = await hiddenRun(h, { every: '1w' });
   applyReport(h.db, h.ctx.clock, run.id, { outcome: 'needs_you' });
-  h.stubs.setLive([
-    { address: 't42', labels: { cronbot: '1' } },
-    ...Array.from({ length: 8 }, (_, i) => ({
-      address: `p${i}`,
-      labels: { cronbot: '1', 'herdr.space': 'spTest' },
-    })),
-  ]);
+  h.stubs.setLive([{ address: 't42', labels: { cronbot: '1' } }]);
+  process.env['STUB_HC_LABEL_FAIL'] = 'refused';
   assert.equal(await promote(run.id, h.ctx), 'degraded');
   const resume = `cd ${h.cwd} && claude --resume ${run.session_id}`;
   const payload = JSON.parse(readFileSync(pushed, 'utf8').trim()) as { reason: string };

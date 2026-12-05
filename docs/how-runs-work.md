@@ -106,8 +106,9 @@ tab, waits for the window to adopt the terminal, names the tab
 
 - A promotion that cannot happen yet because the Herdr window is closed is
   deferred and retried each tick, up to 30 times, then degrades.
-- At most 8 promoted tabs per space. A promotion into a full space degrades at
-  once.
+- At most 20 promoted tabs per space. A promotion into a full space waits,
+  with no limit: the hidden agent stays alive, a needs-you run is listed in
+  "Waiting on you", and the first tick after a tab closes shows it.
 - A run waiting to be shown whose terminal is gone (Herdr restarted, the
   machine rebooted) degrades once, since there is nothing left to show.
 - To **degrade** is to run your `push_command`, show a desktop notification and
@@ -238,7 +239,7 @@ real `cronbot tick` and `cronbot fire` calls.
 | Permission prompt in `manual` mode    | promoted through the Notification hook                                                    | —                                                                                                                          |
 | `report` in `manual` mode             | runs without a prompt (the per-run allow rule)                                            | —                                                                                                                          |
 | `fire` (not `--quiet`)                | tab appears at once; the job is left alone                                                | same                                                                                                                       |
-| Space already holds 8 tabs            | falls back to a notification; the hidden agent is stopped                                 | same                                                                                                                       |
+| Space already holds 20 tabs           | the agent stays hidden; a tick shows it once a tab in the space closes                    | same                                                                                                                       |
 | `read-only` mode                      | —                                                                                         | the sandbox blocks the mailbox, so the agent asks for approval and stays hidden until the 30-minute backstop (known limit) |
 
 Not verified: Linux, since herdr-core on Linux is still unconfirmed. Not verified: Codex `ask` mode

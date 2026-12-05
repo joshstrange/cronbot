@@ -594,6 +594,22 @@ export class RunStore {
     exec(this.db, this.db.updateTable('runs').set({ promoting_at: null }).where('id', '=', id));
   }
 
+  /**
+   * Mark a promotion deferred, spending at most one deferral: a run still
+   * `running` is then retried by `waitingToShow`, which looks for a count
+   * above zero. A count already above zero is left as it is.
+   */
+  markPromoteDeferred(id: string): void {
+    exec(
+      this.db,
+      this.db
+        .updateTable('runs')
+        .set({ promote_deferrals: 1 })
+        .where('id', '=', id)
+        .where('promote_deferrals', '=', 0),
+    );
+  }
+
   /** One more deferred promotion; the new count. */
   bumpPromoteDeferral(id: string): number {
     return transaction(this.db, () => {
