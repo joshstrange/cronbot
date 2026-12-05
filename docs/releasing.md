@@ -349,8 +349,8 @@ You need an npm account with two-factor authentication on. The name
 6. When the next release is ready, add the trusted publisher, then release
    within 2 days. On npmjs.com: the `cronbot` package, Settings, Trusted
    Publisher, GitHub Actions, with:
-   - Organization or user: `joshstrange`
-   - Repository: `cronbot`
+   - Organization or user, and Repository: the two halves of
+     `joshstrange/cronbot`
    - Workflow filename: `publish.yml`
    - Environment name: `npm`
 
