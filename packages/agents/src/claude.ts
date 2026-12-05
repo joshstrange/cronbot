@@ -4,7 +4,9 @@
 // - Stop / waiting signals: the `Stop` and `Notification` hooks, from a
 //   per-run settings file passed with --settings. Each runs
 //   `report --if-unreported`, which reads the hook JSON (with `session_id`)
-//   on stdin. The same file allows the one `<cronbot> report` Bash command,
+//   on stdin. A Stop or idle notice while the session still has background
+//   work running is marked busy (see claude-background.ts): the agent wakes
+//   when that work ends, so it is not waiting on the user yet. The same file allows the one `<cronbot> report` Bash command,
 //   so reporting needs no approval in the stricter modes.
 // - Trust: ~/.claude.json `projects[<path>].hasTrustDialogAccepted`. That
 //   file is Claude Code's live state, rewritten by every running session, so
@@ -14,7 +16,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readClaudeConversation } from './claude-conversation.js';
+import { readPendingBackgroundTasks } from './claude-background.js';
+import { findClaudeSession, readClaudeConversation } from './claude-conversation.js';
 import {
   checkMode,
   agentEnv,
@@ -46,6 +49,20 @@ function readProjects(): Record<string, unknown> | null {
   }
   if (!isRecord(doc)) return null;
   return isRecord(doc.projects) ? doc.projects : {};
+}
+
+function claudeConfigDir(): string {
+  return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+}
+
+/**
+ * A signal that only says the turn is over or the agent is idle: Stop, or the
+ * idle notice. Not a permission prompt, a question, or any other notice that
+ * needs the user whatever else is running.
+ */
+function pausing(payload: Record<string, unknown>): boolean {
+  if (payload.hook_event_name === 'Stop') return true;
+  return payload.hook_event_name === 'Notification' && payload.notification_type === 'idle_prompt';
 }
 
 function accepted(entry: unknown): entry is Record<string, unknown> {
@@ -128,14 +145,22 @@ export function claudeAdapter(config: Config): AgentAdapter {
     },
 
     readConversation(sessionId: string, opts: { cwd: string | null }): ConversationRead {
-      const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
-      return readClaudeConversation(sessionId, dir, opts);
+      return readClaudeConversation(sessionId, claudeConfigDir(), opts);
     },
 
     parseHookInput(raw: string): HookInput {
       const payload = parseJson(raw);
       const id = isRecord(payload) ? payload.session_id : undefined;
-      return { sessionId: typeof id === 'string' && id ? id : null, ignore: false };
+      const sessionId = typeof id === 'string' && id ? id : null;
+      const input: HookInput = { sessionId, ignore: false };
+      if (sessionId === null || !isRecord(payload) || !pausing(payload)) return input;
+      const file = findClaudeSession(sessionId, claudeConfigDir());
+      const pending = file ? readPendingBackgroundTasks(file) : [];
+      if (pending.length > 0) {
+        const n = pending.length;
+        input.busy = `${n} background task${n === 1 ? '' : 's'} still running (${pending.join(', ')})`;
+      }
+      return input;
     },
   };
 }

@@ -67,6 +67,11 @@ export function renderBrief(job: Job, runId: string, o: BriefOptions): string {
     'Keep `--reason` to one line; the closing summary carries the detail.',
     `A turn that ends without a report shows this run to ${who}, so report before you stop.`,
     '',
+    'Do the whole job in one turn. To wait for something, prefer a foreground',
+    'command that blocks until it is done over ending your turn to wait on a',
+    'background command, Monitor or agent. If you do start background work, end',
+    'the run only after it has finished and you have acted on its result.',
+    '',
   );
   return lines.join('\n');
 }

@@ -56,6 +56,12 @@ export interface HookInput {
   sessionId: string | null;
   /** True when the payload is not about the run's own session and must not be acted on. */
   ignore: boolean;
+  /**
+   * Set when the signal is the agent pausing rather than waiting on the user:
+   * its turn ended (or it went idle) with background work still running, which
+   * wakes it again when it finishes. Says what it is waiting on, for the log.
+   */
+  busy?: string;
 }
 
 export type ConversationItem =

@@ -139,6 +139,16 @@ The default is to show you. Only an explicit `nothing` or `snooze` stays quiet.
 - **Stops without reporting.** The agent's stop signal runs
   `cronbot report --if-unreported`. If the run is still running it is promoted,
   with a reason noting it did not report.
+- **Pauses on its own background work.** Claude Code can end a turn while a
+  background command, Monitor, async agent or workflow it started is still
+  running, and wakes the agent again when that work ends. A Stop (or idle
+  notice) like that, before the run has reported, is not the agent done: the
+  report is ignored (logged as "the agent is not done, N background tasks
+  still running") and the run stays hidden. Its next stop decides, or the
+  30-minute backstop below. cronbot reads this from the session's transcript;
+  one it cannot read leaves the signal to promote as usual. A permission
+  prompt or a question still shows the run at once. The brief also asks the
+  agent to wait in the foreground where it can.
 - **Waits on input without reporting.** Where the agent has a waiting signal,
   it does the same.
 - **Hangs or crashes.** Each tick promotes any run still running after

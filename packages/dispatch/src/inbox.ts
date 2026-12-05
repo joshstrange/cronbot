@@ -226,7 +226,7 @@ export async function drainInbox(
       continue;
     }
     if (handled.status === 'ignored') {
-      ctx.log(`mailbox: ${name}: ignored, its hook payload is not about run ${handled.run.id}`);
+      ctx.log(`mailbox: ${name}: ignored for run ${handled.run.id} (see the line above)`);
       result.ignored += 1;
     } else {
       await handled.runEffects();

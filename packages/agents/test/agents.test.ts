@@ -375,6 +375,57 @@ describe('claude trust', () => {
     assert.deepEqual(a.parseHookInput('garbage'), { sessionId: null, ignore: false });
   });
 
+  test('a Stop or idle notice with background work still running is busy; other signals are not', () => {
+    const sid = 'bg-0001-session';
+    const dir = join(testHome, '.claude', 'projects', '-work-proj');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${sid}.jsonl`);
+    const started = {
+      type: 'user',
+      message: { role: 'user', content: [] },
+      toolUseResult: { backgroundTaskId: 'bhx', stdout: '', stderr: '' },
+    };
+    writeFileSync(file, `${JSON.stringify(started)}\n`);
+    const a = getAdapter('claude', config());
+    const hook = (o: object): string => JSON.stringify({ session_id: sid, ...o });
+    try {
+      const stop = a.parseHookInput(hook({ hook_event_name: 'Stop' }));
+      assert.equal(stop.busy, '1 background task still running (bhx)');
+      assert.equal(stop.sessionId, sid);
+      assert.equal(stop.ignore, false);
+      assert.match(
+        a.parseHookInput(
+          hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt' }),
+        ).busy ?? '',
+        /bhx/,
+      );
+      // Needs the user whatever is running.
+      for (const other of [
+        { hook_event_name: 'Notification', notification_type: 'permission_prompt' },
+        { hook_event_name: 'Notification' },
+        { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion' },
+      ]) {
+        assert.equal(a.parseHookInput(hook(other)).busy, undefined, JSON.stringify(other));
+      }
+      // Once the work ends, a Stop is a Stop.
+      const done = {
+        type: 'user',
+        message: {
+          role: 'user',
+          content:
+            '<task-notification>\n<task-id>bhx</task-id>\n<status>completed</status>\n</task-notification>',
+        },
+      };
+      writeFileSync(file, `${JSON.stringify(started)}\n${JSON.stringify(done)}\n`);
+      assert.equal(a.parseHookInput(hook({ hook_event_name: 'Stop' })).busy, undefined);
+      // No transcript: nothing known, so the signal stands.
+      const gone = JSON.stringify({ session_id: 'no-such-session', hook_event_name: 'Stop' });
+      assert.deepEqual(a.parseHookInput(gone), { sessionId: 'no-such-session', ignore: false });
+    } finally {
+      rmSync(join(testHome, '.claude'), { recursive: true, force: true });
+    }
+  });
+
   test('never writes ~/.claude.json', () => {
     write({ '/home/test/project': { hasTrustDialogAccepted: true } });
     exerciseWithoutWriting(getAdapter('claude', config()), claudeJson, 'auto');

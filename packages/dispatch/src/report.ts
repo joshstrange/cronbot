@@ -14,7 +14,10 @@ export interface HandleReportOptions {
 }
 
 export interface HandledReport {
-  /** `ignored`: the hook payload was about another session; nothing changed. */
+  /**
+   * `ignored`: nothing changed, because the hook payload was about another
+   * session, or the agent paused on background work before it reported.
+   */
   status: 'applied' | 'ignored';
   run: Run;
   /** Show the run, or close its hidden terminal. Never throws; failures are logged. */
@@ -40,8 +43,9 @@ async function applyEffects(run: Run, effects: Effect[], ctx: Ctx): Promise<void
 /**
  * Apply an agent's report to its run (spec §8.2, §8.4), however it arrived:
  * over HTTP or through the mailbox. A `hook_raw` payload is read by the run's
- * own agent adapter: one about another session makes the report a no-op, and
- * one carrying a session id records it. Throws `NotFound` for an unknown run
+ * own agent adapter: one about another session makes the report a no-op, as
+ * does one the adapter marks busy on a run that has not reported, and one
+ * carrying a session id records it. Throws `NotFound` for an unknown run
  * and `Invalid` for a report core refuses.
  */
 export function handleReport(
@@ -57,6 +61,13 @@ export function handleReport(
     const hook = ctx.agents(run.agent).parseHookInput(hook_raw);
     if (hook.ignore) {
       ctx.log(`report on ${run.id} ignored: the hook payload is about another session`);
+      return { status: 'ignored', run, runEffects: async () => {} };
+    }
+    if (hook.busy && run.state === 'running') {
+      // The agent paused on its own background work and has not reported:
+      // it wakes when that work ends, and its next stop (or the backstop)
+      // decides. Once it has reported, the signal goes on as usual.
+      ctx.log(`report on ${run.id} ignored: the agent is not done, ${hook.busy}`);
       return { status: 'ignored', run, runEffects: async () => {} };
     }
     sessionId = hook.sessionId ?? sessionId;

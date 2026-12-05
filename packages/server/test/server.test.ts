@@ -917,6 +917,51 @@ test('report if_unreported with a hook payload records its session id', async ()
   assert.equal(r.run.reason, UNREPORTED_REASON);
 });
 
+test('a Stop while the agent waits on its own background work neither reports nor promotes', async () => {
+  const h = harness();
+  const job = await make(h);
+  const run = startRun(h, job.id);
+  const sid = 'sess-bg-1';
+  const config = join(testRoot, 'claude-config-bg');
+  const transcript = join(config, 'projects', '-work', `${sid}.jsonl`);
+  mkdirSync(join(config, 'projects', '-work'), { recursive: true });
+  const started = { type: 'user', toolUseResult: { backgroundTaskId: 'bhx' } };
+  writeFileSync(transcript, `${JSON.stringify(started)}\n`);
+  const saved = process.env['CLAUDE_CONFIG_DIR'];
+  process.env['CLAUDE_CONFIG_DIR'] = config;
+  const stop = () =>
+    call(h, 'POST', `/v1/runs/${run.id}/report`, {
+      body: {
+        outcome: 'if_unreported',
+        hook_raw: JSON.stringify({ session_id: sid, hook_event_name: 'Stop' }),
+      },
+    });
+  const labels = () => h.stubs.calls().filter((c) => c[0] === 'hc' && c[1] === 'label');
+  try {
+    const paused = ok(await stop(), RunResponseSchema);
+    assert.equal(paused.run.state, 'running');
+    assert.equal(h.ctx.runs.get(run.id).hook_reported, false);
+    assert.ok(
+      h.logs.some((l) => l.includes(run.id) && l.includes('1 background task still running (bhx)')),
+    );
+
+    // It wakes, finishes and says it needs the user: now its Stop shows the
+    // run, background work or not, because it has reported.
+    ok(
+      await call(h, 'POST', `/v1/runs/${run.id}/report`, {
+        body: { outcome: 'needs_you', summary: 'one question' },
+      }),
+      RunResponseSchema,
+    );
+    assert.equal(labels().length, 0);
+    ok(await stop(), RunResponseSchema);
+    await waitFor(() => h.ctx.runs.get(run.id).promoted_at !== null);
+  } finally {
+    if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = saved;
+  }
+});
+
 test('report if_unreported drains the mailbox first, so a mailed nothing still wins', async () => {
   const h = harness();
   const job = await make(h);
