@@ -8,5 +8,5 @@
     "sourceMap": false,
     "allowImportingTsExtensions": true
   },
-  "include": ["test/**/*.ts", "packages/*/test/**/*.ts", "apps/*/test/**/*.ts"]
+  "include": ["test/**/*.ts", "packages/*/test/**/*.ts", "apps/*/test/**/*.ts", "scripts/**/*.ts"]
 }
