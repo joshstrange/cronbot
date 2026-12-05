@@ -23,10 +23,14 @@ const FORBIDDEN: readonly RegExp[] = [
 
 const SELF = 'test/hygiene.test.ts';
 
-/** The one allowed hit: the licence's copyright line. */
+/** The allowed hits: the licence's copyright line and the package's author. */
 function allowed(file: string, line: string): boolean {
-  return file === 'LICENSE' && /^Copyright \(c\) /.test(line);
+  if (file === 'LICENSE' && /^Copyright \(c\) /.test(line)) return true;
+  return file === 'apps/cli/package.json' && /^\s*"author": "[^"]*",?$/.test(line);
 }
+
+/** The public repo's own slug may appear anywhere (links, badges, the manifest). */
+const PUBLIC_SLUG = 'jo' + 'shstrange/cronbot';
 
 export function scan(files: readonly string[], read: (f: string) => string): string[] {
   const hits: string[] = [];
@@ -41,8 +45,9 @@ export function scan(files: readonly string[], read: (f: string) => string): str
     if (text.includes('\0')) continue; // binary
     text.split('\n').forEach((line, i) => {
       if (allowed(file, line)) return;
+      const rest = line.split(PUBLIC_SLUG).join('');
       for (const re of FORBIDDEN) {
-        if (re.test(line)) hits.push(`${file}:${i + 1}: matches ${re}`);
+        if (re.test(rest)) hits.push(`${file}:${i + 1}: matches ${re}`);
       }
     });
   }
@@ -57,6 +62,14 @@ const tracked = (): string[] =>
 test('tracked content carries no personal data', () => {
   const hits = scan(tracked(), (f) => readFileSync(join(REPO, f), 'utf8'));
   assert.deepEqual(hits, [], `personal data found:\n${hits.join('\n')}`);
+});
+
+test('the repo slug is allowed, but not a name beside it', () => {
+  assert.deepEqual(
+    scan(['x.md'], () => `see https://github.com/${PUBLIC_SLUG}\n`),
+    [],
+  );
+  assert.equal(scan(['x.md'], () => `${PUBLIC_SLUG} by Jo` + 'sh\n').length, 1);
 });
 
 test('the scanner catches an injected string', () => {

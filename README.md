@@ -2,143 +2,267 @@
 <h1 align="center">cronbot</h1>
 <p align="center"><em>it doesn't just remind you. it does it.</em></p>
 
+<p align="center">
+  <a href="https://www.npmjs.com/package/cronbot"><img src="https://img.shields.io/npm/v/cronbot" alt="npm version"></a>
+  <a href="https://github.com/joshstrange/cronbot/actions/workflows/ci.yml"><img src="https://github.com/joshstrange/cronbot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT licence"></a>
+</p>
+
 **cronbot schedules AI coding agents.** A reminder tells you to go and check
-something. cronbot goes and checks it: at the time you pick, it starts Claude
-Code or Codex in the right directory, with everything the agent needs to pick
-the thread back up. If the agent finds nothing to tell you, you are never
-bothered. If it needs you, its tab appears in Herdr with a
-notification, and you find a live agent waiting with a question instead of a
-chore.
+something. cronbot goes and checks it. At the time you pick, it starts Claude
+Code or Codex in the right directory, with a brief that has everything the agent
+needs to pick the thread back up.
 
-## Requirements
+- If the agent finds nothing worth telling you, you are never bothered. The run
+  is recorded and its terminal closes.
+- If it needs you, its tab appears in [Herdr](https://herdr.dev) with a
+  notification, and you find a live agent waiting with a question instead of a
+  chore.
 
-- Node 24 or newer
-- Herdr, the terminal workspace manager cronbot launches
-  agents into
-- Claude Code and/or Codex, installed and logged in
-- macOS or Linux. Linux support is unverified end to end: see
-  [Herdr on Linux](docs/how-runs-work.md#herdr-on-linux)
+Say "check back on this in a week" to Claude, and a week later an agent
+actually checks.
 
-## Install
+## How a job runs
+
+```mermaid
+flowchart TD
+    add["<b>You schedule it</b><br/>cronbot add, the Claude Code skill,<br/>the web UI or MCP"] --> pending[("Job: pending")]
+    pending -->|"due: the daemon ticks every minute"| launch{"Can it start?"}
+    launch -->|"same tab still open"| skipped["Skipped"]
+    launch -->|"folder not trusted,<br/>agent not installed"| degraded["Degraded: your fallbacks<br/>(push command, notification, notes file)"]
+    launch -->|yes| hidden["<b>Hidden run</b><br/>Claude or Codex starts in the job's folder,<br/>reads the brief, does the check.<br/>No tab, no notification."]
+    hidden -->|"cronbot report nothing"| quiet["Recorded quietly.<br/>Terminal closes."]
+    hidden -->|"cronbot report snooze 2d"| snoozed["Recorded.<br/>Tries again in 2 days."]
+    hidden -->|"cronbot report needs-you,<br/>or no report, or it hangs"| promoted["<b>Promoted</b><br/>Tab appears in Herdr with a notification.<br/>The agent asks its question."]
+    promoted --> you["You answer in the tab.<br/>The run stays in Waiting on you<br/>until you close the tab or dismiss it."]
+    quiet --> next{"One-off or recurring?"}
+    snoozed --> pending
+    you --> next
+    skipped --> next
+    degraded --> next
+    next -->|"one-off"| done[("Job: done")]
+    next -->|"recurring (--every)"| pending
+```
+
+Anything that is not a clear "nothing" or "snooze" is shown to you. An agent that
+stops without reporting, or hangs, still ends up in front of you. Quiet runs are
+never lost: every run is in `cronbot runs` and the web UI's history. The details
+are in [docs/how-runs-work.md](docs/how-runs-work.md).
+
+## Getting started
+
+### What you need
+
+- **macOS or Linux.** Linux works but has not been tested end to end yet: see
+  [Herdr on Linux](docs/how-runs-work.md#herdr-on-linux).
+- **Node 24 or newer.**
+- **[Herdr](https://herdr.dev)**, the terminal workspace manager that cronbot
+  starts agents in. Its window must be running for a tab to appear.
+- **Claude Code and/or Codex**, installed and signed in.
+
+### Install
 
 ```bash
 npm i -g cronbot
-cronbot install
-cronbot doctor
+cronbot install   # a launcher, an access token and one background service
+cronbot doctor    # what is and isn't working, with the fix for each
 ```
 
-`cronbot install` writes a small launcher, creates the server's access token and
-starts one background service, the daemon: the HTTP server, the web UI and a
-scheduler that ticks once a minute. On macOS it is a LaunchAgent
-(`com.cronbot.daemon`), on Linux a systemd user unit (`cronbot.service`).
-`cronbot doctor` tells you what is and is not working.
+`cronbot install` starts the **daemon**: the scheduler (it ticks once a minute),
+the HTTP API, the web UI and the MCP endpoint, all in one process. On macOS it
+is a LaunchAgent (`com.cronbot.daemon`), on Linux a systemd user unit
+(`cronbot.service`). Run `cronbot install` again after upgrading cronbot or
+Node.
 
-## Examples
+### Trust your project folders
 
-A one-off, from a project directory:
+An agent started in a folder it has never trusted stops at a trust prompt that
+nobody is there to answer. Open Claude Code (or Codex) in each folder you will
+schedule jobs in, once, and accept the prompt. `cronbot doctor` lists any job
+whose folder is not trusted yet.
+
+### Teach Claude to schedule follow-ups
+
+The package includes a Claude Code skill. With it, Claude turns "check back on
+this in a week" into a cronbot job, with a brief good enough for an agent that
+has none of today's context.
 
 ```bash
-cronbot add "Check whether the nightly build went green after the cache fix" \
-  --in 2d --cwd "$(pwd)" \
+mkdir -p ~/.claude/skills
+cp -R "$(npm root -g)/cronbot/skills/cronbot" ~/.claude/skills/
+```
+
+### Schedule something
+
+```bash
+cd ~/code/my-project
+cronbot add "Check whether the nightly build went green after the cache fix" --in 1d \
   --context "We changed the cache key in .github/workflows/ci.yml on branch fix-cache. Resolved means three green nightlies in a row."
+cronbot list
+cronbot fire <id>   # don't wait: run it now, with its tab shown
 ```
 
-A recurring job, with the agent chosen explicitly:
+## Four ways in
+
+### 1. From a Claude Code conversation (the skill)
+
+Once the skill is installed, just say it: "remind me to check the deploy
+tomorrow morning", "check in on this PR every couple of days until it merges".
+Claude works out the absolute time, writes the brief and runs `cronbot add`. It
+never passes English to cronbot, so a misreading shows up now rather than in a
+week.
+
+### 2. The CLI
 
 ```bash
-cronbot add "Look for new reviews on the open PR and summarise them" \
-  --at "09:00" --every 1d --until 2026-12-31 --agent codex --cwd "$(pwd)"
-```
+# A one-off. The job runs in --cwd (default: here).
+cronbot add "Look at the flaky test report" --at "2026-12-10 09:30"
 
-Day to day:
+# Recurring, with Codex instead of the default agent.
+cronbot add "Summarise new reviews on the open PR" \
+  --at 09:00 --every 1d --until 2026-12-31 --agent codex
 
-```bash
-cronbot list            # what is pending
-cronbot next            # the soonest one
-cronbot fire <id>       # run one now, with its tab visible
-cronbot runs <id>       # what happened each time
+cronbot list              # what is pending
+cronbot next              # the soonest one
+cronbot show <id>         # one job, as JSON
+cronbot edit <id> --in 3d # change it, keeping its id
 cronbot snooze <id> 1w
+cronbot runs <id>         # what happened each time
+cronbot done <id>         # finish it without running it
+cronbot rm <id>
 ```
 
 Times are never parsed from English. `--at` takes `YYYY-MM-DD`,
-`YYYY-MM-DD HH:MM`, or `HH:MM`; `--in` and `--every` take `N` plus one of
-`m h d w mo y` (`--every` must be at least `1h`). A bare date fires at 09:00.
+`YYYY-MM-DD HH:MM` or `HH:MM`. `--in` and `--every` take a number and one of
+`m h d w mo y` (`--every` is at least `1h`). A bare date runs at 09:00. Times
+are wall clock, so 09:00 stays 09:00 across daylight saving.
 
-There is also a Claude Code skill, in [`skills/cronbot/SKILL.md`](skills/cronbot/SKILL.md).
-Copy it to `~/.claude/skills/cronbot/` and Claude will schedule follow-ups when
-you say "check back on this in a week".
+### 3. The web UI
 
-## Web UI
+The daemon serves a web UI at `http://127.0.0.1:7477/ui/`:
 
-The daemon also serves a web UI at `http://127.0.0.1:7477/ui/`: what is coming,
-a calendar, job history, adding and editing jobs, and **Waiting on you**, the
-runs that need an answer. Sign in with `cronbot ui` (it prints a single-use link
-and a QR code; `--open` opens it here). To use it from a phone over Tailscale,
-add the machine's tailnet address to `serve.hosts`. It is plain HTTP, so keep it
-on a private network. Details in [docs/web-ui.md](docs/web-ui.md).
+- **Upcoming:** what runs next, and each job's recent outcomes.
+- **Calendar:** past runs and planned ones, by month.
+- **Activity:** every run, with **Waiting on you** pinned at the top.
+- **A job:** its history, edit, snooze, run now, and each Claude run's full
+  conversation.
 
-## MCP server
+Sign in with `cronbot ui`. It prints a single-use link and a QR code (`--open`
+opens it in your browser). To use it from your phone over Tailscale, add the
+machine's tailnet address to `serve.hosts`. It is plain HTTP, so keep it on
+localhost or a private network. More in [docs/web-ui.md](docs/web-ui.md).
 
-The daemon also answers MCP at `POST /mcp`, so a chat client can list what you
-have scheduled and add a follow-up. It takes the bearer token only. Details in
-[docs/mcp.md](docs/mcp.md).
+### 4. MCP, from a chat client
 
-## How runs end
+The daemon answers MCP at `POST /mcp` with two tools, `list_jobs` and `add_job`,
+so a chat client can see what is scheduled and add a follow-up. It takes the
+bearer token only:
 
-A run starts **hidden**: no tab, no notification. It ends when the agent calls
-`cronbot report`:
+```bash
+claude mcp add --transport http cronbot http://127.0.0.1:7477/mcp \
+  --header "Authorization: Bearer $(cat ~/.local/state/cronbot/serve.token)"
+```
 
-| Outcome | What happens |
-|---|---|
-| `nothing` | recorded with its reason; the hidden terminal is closed. A one-off becomes done. |
-| `snooze <dur>` | recorded; the terminal is closed. A one-off moves later. A recurring job gets a retry and its series is unchanged. |
-| `needs-you` | the run is **promoted**: its tab appears in your Herdr space and you are notified. The agent carries on and asks. |
+More in [docs/mcp.md](docs/mcp.md).
 
-Anything that is not a clear `nothing` or `snooze` is promoted. If an agent
-stops without reporting, or hangs, you see it. Quiet runs are never lost: they
-are all in `cronbot runs`. Details in [docs/how-runs-work.md](docs/how-runs-work.md).
+## How a run ends
+
+The brief tells the agent to finish with `cronbot report`:
+
+| The agent reports | What happens                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `nothing`         | Recorded with its reason. The hidden terminal closes. A one-off is done.                                                   |
+| `snooze <dur>`    | Recorded, and the terminal closes. A one-off moves later. A recurring job gets one retry and keeps its schedule.           |
+| `needs-you`       | The run is **promoted**: once the agent is waiting on you, its tab appears in your Herdr space and you get a notification. |
+
+A run whose agent stops without reporting is shown at once. One that hangs is
+shown after 30 minutes. If a run can't be shown (the Herdr window is closed, the
+space is full), cronbot falls back to whatever you configured: a
+`push_command`, a desktop notification and a `notes_file` entry.
+
+## Safety
+
+Every job runs an agent on your machine, as you, and quiet runs are never
+watched. cronbot's defaults are set with that in mind:
+
+- **Permission modes are per agent, in your config.** Claude runs in `auto`,
+  Codex in `approve-for-me`. Bypass modes need an explicit `allow_bypass`.
+- **A job may only tighten permissions**, never loosen them. A job that asks for
+  a looser mode is refused, so whatever can create a job can't escalate.
+- **No browser by default.** Claude's `--chrome` is opt-in through
+  `agents.claude.args`.
+- **Everything is local.** The database, briefs and token live in
+  `~/.local/state/cronbot/`, mode 0700. Nothing leaves your machine except what
+  your agents do.
+- **A run can schedule runs.** Agents can use cronbot like you can, which is how
+  "check again tomorrow" works. A run that was talked into something by a web
+  page or a file could schedule more of it, so look at `cronbot list` now and
+  then.
+
+Details in [docs/configuration.md](docs/configuration.md#permission-modes).
 
 ## Configuration
 
-An optional TOML file at `~/.config/cronbot/config.toml`. Defaults work. See
-[docs/configuration.md](docs/configuration.md) for every key, including the
-permission mode each agent runs with.
+Optional, in `~/.config/cronbot/config.toml`. The defaults work. The keys people
+change most:
+
+```toml
+default_agent = "claude"        # or "codex"
+default_workspace = "cronbot"   # the Herdr space tabs appear in
+push_command = "/path/to/notify-me"   # a fallback when a run can't be shown
+
+[agents.claude]
+permission_mode = "auto"
+args = ["--chrome"]             # let runs use your browser (off by default)
+
+[serve]
+port = 7477
+hosts = ["127.0.0.1"]           # add a tailnet address to reach the web UI from a phone
+```
+
+Every key is in [docs/configuration.md](docs/configuration.md). An unknown key is
+an error, so a typo never silently does nothing.
 
 ## Things that will bite you
 
-- **The daemon must be running** for every command except `tick`. If it is not,
+- **The daemon must be running** for every command except `tick`. If it isn't,
   the CLI says so and prints the restart command. An agent's `cronbot report` is
-  the exception: it is queued in a mailbox in the state directory and applied by
-  the next `daemon` or `tick`. The scheduler runs in its own thread, so a busy
-  web request never delays a job, and a stalled scheduler restarts the daemon.
-  If the port is taken, jobs still fire: the daemon keeps trying to bind every
-  10 s, and `cronbot doctor` shows why under `http server`.
-- **A job may only tighten permissions**, never loosen them past the agent's
-  configured mode. Asking for something looser is refused.
-- **Folder trust.** An agent in a directory it has never trusted stops at a
-  trust dialog. cronbot reads the agents' own trust files, never writes them,
-  and `cronbot doctor` warns about it. Trust the directory once by hand.
+  the exception: it waits in a mailbox in the state directory, and the daemon
+  applies it when it is back.
+- **Folder trust.** An agent in a folder it has never trusted stops at the trust
+  prompt. cronbot reads the agents' trust files but never writes them. Trust the
+  folder once by hand.
 - **Codex has no "waiting for approval" signal.** A Codex run stuck on a
   permission prompt in `read-only` or `ask` mode is only caught by the 30-minute
-  backstop. See [docs/how-runs-work.md](docs/how-runs-work.md).
+  backstop.
 - **The Herdr window must be open to show a tab.** If it is closed when a run is
-  promoted, cronbot retries for a while, then falls back to your `push_command`,
-  a desktop notification and your `notes_file`, whichever are configured.
-- **Everything is local.** The database is in `~/.local/state/cronbot/`. Nothing
-  leaves your machine except what your agents do.
-- **Time is wall clock.** A job due "09:00" stays 09:00 across daylight saving.
+  promoted, cronbot retries for a while, then uses your fallbacks.
+- **nvm.** The service runs the exact Node binary you installed with. After a
+  Node upgrade under nvm, run `cronbot install` again (`cronbot doctor` warns
+  about this).
 
-## Migrating
+## Uninstall
 
-Coming from claude-reminders: [docs/migrating-from-claude-reminders.md](docs/migrating-from-claude-reminders.md).
+```bash
+cronbot uninstall   # stops the daemon, removes the service and launcher
+npm rm -g cronbot
+```
+
+Your jobs and history stay in `~/.local/state/cronbot/`, and your config in
+`~/.config/cronbot/`. Delete those too for a clean slate.
 
 ## Development
 
-A TypeScript npm-workspaces monorepo: see [docs/architecture.md](docs/architecture.md).
+A TypeScript npm-workspaces monorepo: the CLI and daemon in `apps/cli`, the web
+UI (Vue and Quasar) in `apps/web`, and the pieces in `packages/`. See
+[docs/architecture.md](docs/architecture.md).
 
 ```bash
 npm install
 npm run build && npm run lint && npm test
 ```
+
+Releases are tags on `release/vX.Y` branches, published to npm by CI. See
+[docs/releasing.md](docs/releasing.md).
 
 MIT licensed.

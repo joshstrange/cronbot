@@ -2,7 +2,31 @@
   "name": "cronbot",
   "version": "0.0.0",
   "type": "module",
-  "description": "Schedule AI coding agents to run later, in Herdr",
+  "description": "Schedule AI coding agents (Claude Code, Codex) to check on things later, in Herdr",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "scheduler",
+    "reminders",
+    "cron",
+    "herdr",
+    "mcp"
+  ],
+  "homepage": "https://github.com/joshstrange/cronbot#readme",
+  "bugs": {
+    "url": "https://github.com/joshstrange/cronbot/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshstrange/cronbot.git",
+    "directory": "apps/cli"
+  },
+  "author": "Josh Strange",
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "engines": {
     "node": ">=24"
   },
