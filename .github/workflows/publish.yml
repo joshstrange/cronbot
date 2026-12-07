@@ -122,6 +122,10 @@ jobs:
 
       - run: npm ci
 
+      # The web build and the bundle import the @cronbot/* packages from their compiled dist/, which a clean checkout
+      # doesn't have.
+      - run: npm run build
+
       # The repo keeps a placeholder version; the tag is the only place a version is written. cronbot --version reads
       # the package's own package.json at run time (apps/cli/src/version.ts), so the bundle reports this one.
       # npm's provenance check needs repository.url to name this repo, so it is set here when the manifest has none.
