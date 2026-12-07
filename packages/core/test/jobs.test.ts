@@ -721,7 +721,9 @@ test('concurrent_writers_do_not_lose_updates (two JobStore instances on one file
   assert.equal(final.context, 'context 10');
 
   // A writer in another process holds the lock; an edit here waits for it
-  // (busy_timeout) instead of failing, and both writes land.
+  // (busy_timeout) instead of failing, and both writes land. It holds for far
+  // longer than the 200 ms checked below, because a busy CI machine can take a
+  // while to see that it has started.
   const holder = spawn(
     process.execPath,
     [
@@ -731,7 +733,7 @@ test('concurrent_writers_do_not_lose_updates (two JobStore instances on one file
        db.exec('BEGIN IMMEDIATE');
        db.prepare("UPDATE jobs SET workspace = 'from-other-process' WHERE id = ?").run(process.argv[2]);
        process.stdout.write('x');
-       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
        db.exec('COMMIT');`,
       file,
       job.id,
