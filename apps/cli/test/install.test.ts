@@ -23,6 +23,7 @@ import { makeCtx, type Ctx } from '@cronbot/dispatch';
 import { getPlatform } from '@cronbot/platform';
 import { createApp, ensureToken, listenAll, type Listening } from '@cronbot/server';
 import { useServiceStubs, useStubs } from '@cronbot/testkit';
+import { waitUntilUnloaded } from '../src/commands/service.js';
 
 const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 const AGENT_STUB = fileURLToPath(new URL('../../../packages/testkit/stubs/agent', import.meta.url));
@@ -378,4 +379,14 @@ test("doctor reports the skill link, and uninstall removes only cronbot's", asyn
   // Put back what other tests expect.
   rmSync(codexSkill());
   await cli(['install', '--no-skill']);
+});
+
+test('a re-install waits for the old daemon to be gone before it starts the new one', async () => {
+  // Still shutting down for the first two looks.
+  let looks = 0;
+  assert.equal(await waitUntilUnloaded(() => Promise.resolve(++looks <= 2), 5000, 1), true);
+  assert.equal(looks, 3);
+
+  // One that never goes away does not hang the install.
+  assert.equal(await waitUntilUnloaded(() => Promise.resolve(true), 20, 1), false);
 });

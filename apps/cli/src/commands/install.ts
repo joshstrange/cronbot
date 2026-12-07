@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { ensureStateDir, paths } from '@cronbot/core';
 import { getPlatform } from '@cronbot/platform';
 import { ensureToken } from '@cronbot/server';
-import { doubleQuote, runCommands, shimPath } from './service.js';
+import { doubleQuote, isDryInstall, runCommands, shimPath, waitUntilUnloaded } from './service.js';
 import { pinnedDirs, serviceOptions } from '../service-paths.js';
 import { linkSkill, skillLinkState, skillSource, skillTargets } from '../skill.js';
 import type { Env } from '../env.js';
@@ -104,7 +104,17 @@ export const install: Register = (program, env) => {
         env.out(`wrote ${f.path}\n`);
       }
 
-      runCommands(env, platform.installCommands(files), (cmd) => cmd.includes('bootout'));
+      const commands = platform.installCommands(files);
+      const stops = commands.filter((cmd) => cmd.includes('bootout'));
+      runCommands(env, stops, () => true);
+      if (stops.length > 0 && !isDryInstall(env)) {
+        await waitUntilUnloaded(() => platform.serviceLoaded());
+      }
+      runCommands(
+        env,
+        commands.filter((cmd) => !stops.includes(cmd)),
+        () => false,
+      );
       await installSkill(env, o.skill);
       env.out(`installed. If the server needs a restart: ${platform.restartHint()}\n`);
     });
