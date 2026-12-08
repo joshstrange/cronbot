@@ -82,7 +82,12 @@ time and the list keeps its place when you come back to it.
   the reason in place of a time. A "Filter jobs" field under the header narrows
   the list as you type; while a filter is set, the "Not scheduled" group stays
   open and its toggle is disabled. When runs are waiting on you, a banner above the list says
-  how many and links to Activity. "Add job" is in the header.
+  how many and links to Activity. "Ask" and "Add job" are in the header.
+- **Ask** (`/ui/ask`) is one text box: say what to follow up on and when, and
+  Send. An agent turns it into a job (see
+  [how-runs-work.md](how-runs-work.md#asks)) and the page says so, with a link
+  to watch the ask's run. If the agent has a question, its tab opens in Herdr.
+  The Add form links here, and here links back to the form.
 - **Job detail** shows the job text, one sentence about the schedule ("Runs
   every day at 7:30pm. Next run today at 7:30pm."), the actions below, the
   agent, folder and workspace, and the history: a strip of the last 30

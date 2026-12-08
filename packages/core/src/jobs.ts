@@ -35,6 +35,15 @@ export type DispatchOutcome = 'running' | 'skipped' | 'degraded' | 'defer';
 
 export type JobStatus = 'pending' | 'done' | 'failed' | 'awaiting_approval';
 
+/**
+ * `check`: an ordinary job, whose run does the check its text describes.
+ * `ask`: a request in plain words ("remind me to look at the deploy tomorrow
+ * morning"). Its one run reads the request and schedules the `check` job it
+ * describes, asking first when it can't tell what was meant.
+ */
+export const JOB_KINDS = ['check', 'ask'] as const;
+export type JobKind = (typeof JOB_KINDS)[number];
+
 export interface Job {
   id: string;
   text: string;
@@ -60,6 +69,7 @@ export interface Job {
   /** An extra one-off occurrence (naive, in `tz`) from an agent snooze on a recurring job. */
   retry_due: string | null;
   deleted_at: string | null;
+  kind: JobKind;
 }
 
 export interface Warning {
@@ -84,6 +94,8 @@ export interface CreateJob {
   agent?: string | null;
   permission_mode?: string | null;
   origin?: Record<string, unknown> | null;
+  /** Default `check`. An `ask` is always a one-off. */
+  kind?: JobKind;
 }
 
 /** Absent leaves a field alone; `''` or `null` clears it. */
@@ -648,6 +660,13 @@ export class JobStore {
           'check the date, or add it for later and run it now with cronbot fire',
       );
     }
+    const kind = input.kind ?? 'check';
+    if (!(JOB_KINDS as readonly string[]).includes(kind)) {
+      throw new Invalid(`unknown job kind "${kind}"; use one of: ${JOB_KINDS.join(', ')}`);
+    }
+    if (kind === 'ask' && (input.every || input.until)) {
+      throw new Invalid('an ask runs once: it cannot take --every or --until');
+    }
     if (input.every) checkEvery(input.every);
     if (input.until) parseAt(input.until, { now, zone });
     const cwd = checkCwd(input.cwd);
@@ -673,6 +692,7 @@ export class JobStore {
       deferrals: 0,
       retry_due: null,
       deleted_at: null,
+      kind,
     };
   }
 

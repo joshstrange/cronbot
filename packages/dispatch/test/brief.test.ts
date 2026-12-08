@@ -31,6 +31,7 @@ function job(over: Partial<Job> = {}): Job {
     deferrals: 0,
     retry_due: null,
     deleted_at: null,
+    kind: 'check',
     ...over,
   };
 }
@@ -126,4 +127,75 @@ test('writeBrief writes <jobId>-<runId>.md under the briefs dir', () => {
   const path = writeBrief(job(), 'r7', opts);
   assert.equal(path, `${testStateDir}/briefs/forgejo-mirror-r7.md`);
   assert.equal(readFileSync(path, 'utf8'), renderBrief(job(), 'r7', opts));
+});
+
+// --- an ask's brief -------------------------------------------------------------
+
+const askJob = (over: Partial<Job> = {}) =>
+  job({
+    kind: 'ask',
+    text: 'check the nightly build in cronbot tomorrow at 9',
+    label: 'ask-check-nightly',
+    cwd: '/home/test',
+    origin: { tool: 'web' },
+    created_at: '2026-11-14T09:59:30Z',
+    ...over,
+  });
+
+test("an ask's brief asks for a job to be scheduled, not the check itself", () => {
+  const b = renderBrief(askJob(), 'r9', {
+    ...opts,
+    userName: 'Sam',
+    folders: ['/home/test/code/cronbot', '/home/test/code/site'],
+    skillPath: '/opt/cronbot/skills/cronbot/SKILL.md',
+  });
+  for (const s of [
+    '# Ask: schedule a follow-up',
+    'through web',
+    'It is now Saturday 2026-11-14 10:00 (UTC)',
+    'You started in `/home/test`',
+    'run id `r9`',
+    '## What Sam asked for',
+    'check the nightly build in cronbot tomorrow at 9',
+    'You are not here to do what it asks',
+    'Read /opt/cronbot/skills/cronbot/SKILL.md',
+    `Run cronbot as \`${BIN}\``,
+    'Do not\n   use `pwd`',
+    '## Guess; do not ask',
+    'Never ask about the time.',
+    'Never ask about the folder.',
+    `\`${BIN} list\``,
+    "Quote Sam's words exactly",
+    'ask one question, about only that',
+    '- `/home/test/code/cronbot`',
+    '- `/home/test/code/site`',
+    `${BIN} report nothing --run r9 --reason "Scheduled`,
+    'guessed <...>',
+    `${BIN} report needs-you --run r9`,
+  ])
+    assert.ok(b.includes(s), s);
+  assert.ok(!b.includes('report snooze'), 'an ask has nothing to snooze');
+  assert.ok(!b.includes('every question together'), 'an ask never bundles questions');
+  assert.ok(!b.includes('## Your job\n\n1. Restate'), 'not the check brief');
+});
+
+test("an ask's brief without the skill points at add --help, and lists no folders when there are none", () => {
+  const b = renderBrief(askJob(), 'r9', opts);
+  assert.ok(b.includes(`Read \`${BIN} add --help\``));
+  assert.ok(!b.includes('## Folders'));
+  assert.ok(b.includes('The user wrote this'));
+});
+
+test("an ask's prompt and system prompt are about scheduling", () => {
+  assert.match(promptFor('/b/ask.md', 'ask'), /^Start by reading \/b\/ask\.md - that file is a request to schedule/);
+  assert.match(promptFor('/b/ask.md', 'ask'), /do not do the follow-up itself/);
+  assert.match(promptFor('/b/ask.md', 'ask'), /schedule your best guess/);
+  assert.doesNotMatch(promptFor('/b/ask.md', 'ask'), /ask everything at once/);
+  assert.match(promptFor('/b/job.md'), /that file is the job you are here for/);
+  const sys = systemPrompt('claude', null, 'ask');
+  assert.match(sys, /into a scheduled cronbot job/);
+  assert.match(sys, /Never ask about the time or the folder/);
+  assert.match(sys, /ask one question with AskUserQuestion/);
+  assert.doesNotMatch(sys, /every open question/);
+  assert.doesNotMatch(systemPrompt('claude', null), /scheduled cronbot job/);
 });

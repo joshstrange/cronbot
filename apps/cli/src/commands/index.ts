@@ -1,4 +1,5 @@
 import { add } from './add.js';
+import { ask } from './ask.js';
 import { daemon } from './daemon.js';
 import { done } from './done.js';
 import { doctor } from './doctor.js';
@@ -20,6 +21,7 @@ import type { Register } from './types.js';
 /** Every command, in help order. */
 export const commands: Register[] = [
   add,
+  ask,
   edit,
   list,
   show,

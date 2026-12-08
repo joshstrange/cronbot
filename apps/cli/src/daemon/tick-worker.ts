@@ -7,7 +7,7 @@
  * to `stop`, it schedules no more ticks and posts `stopped` once no tick is
  * running, so the main thread can end it without cutting a tick off.
  */
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { setDaemonState } from '@cronbot/core';
 import { errorText, makeCtx, tick } from '@cronbot/dispatch';
 import { setupPath } from '@cronbot/platform';
@@ -16,6 +16,11 @@ import { setupPath } from '@cronbot/platform';
 export type TickMessage = { type: 'start' } | { type: 'end'; error?: string } | { type: 'stopped' };
 /** Main thread → worker. */
 export type TickControl = { type: 'stop' };
+
+/** What the daemon hands its tick worker at start. */
+export interface TickWorkerData {
+  skillPath: string | null;
+}
 
 const MINUTE_MS = 60_000;
 const OFFSET_MS = 1_000;
@@ -28,7 +33,8 @@ export function msToNextTick(nowMs: number): number {
 
 function main(port: NonNullable<typeof parentPort>): void {
   setupPath();
-  const ctx = makeCtx();
+  const data = (workerData ?? {}) as Partial<TickWorkerData>;
+  const ctx = makeCtx({ skillPath: data.skillPath ?? null });
   const post = (m: TickMessage): void => port.postMessage(m);
   const stamp = (): string =>
     ctx.clock().toUTC().set({ millisecond: 0 }).toISO({ suppressMilliseconds: true }) as string;

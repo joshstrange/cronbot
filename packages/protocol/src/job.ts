@@ -5,6 +5,13 @@ export const JobStatusSchema = z.enum(['pending', 'done', 'failed', 'awaiting_ap
 export type JobStatus = z.infer<typeof JobStatusSchema>;
 
 /**
+ * `check`: an ordinary job. `ask`: a request in plain words, whose one run
+ * schedules the job it describes (POST /v1/ask).
+ */
+export const JobKindSchema = z.enum(['check', 'ask']);
+export type JobKind = z.infer<typeof JobKindSchema>;
+
+/**
  * Per-job permission override. Claude and Codex have different scales; this is the
  * union of both and the server checks it against the job's agent (tighten-only).
  */
@@ -84,6 +91,7 @@ const jobFields = {
   retry_due: z.string().nullable(),
   /** Jobs are never hard-deleted; the server hides these from lists and lookups. */
   deleted_at: z.string().nullable(),
+  kind: JobKindSchema,
 };
 
 export const JobSchema = z.object({ ...jobFields, derived: DerivedSchema });
@@ -147,6 +155,25 @@ export const EditJobSchema = z.strictObject({
   force: z.boolean().optional(),
 });
 export type EditJob = z.infer<typeof EditJobSchema>;
+
+/**
+ * POST /v1/ask: a request in plain words, such as "check the nightly build
+ * tomorrow morning". The server starts an agent, hidden, that schedules the
+ * job it describes, and shows it only when it has a question.
+ */
+export const AskSchema = z.strictObject({
+  text: str,
+  /**
+   * Where the agent starts, and the project the request is taken to be about
+   * unless it names another. Absent: `ask.cwd` from the config (default `~`).
+   */
+  cwd: str.optional(),
+  /** Absent: the configured default agent. */
+  agent: AgentNameSchema.optional(),
+  /** Recorded on the ask job, as on a create. */
+  origin: OriginSchema.optional(),
+});
+export type Ask = z.infer<typeof AskSchema>;
 
 export const SnoozeSchema = z.strictObject({ duration: str.min(1) });
 export type Snooze = z.infer<typeof SnoozeSchema>;

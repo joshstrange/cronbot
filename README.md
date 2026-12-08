@@ -113,7 +113,7 @@ cronbot list
 cronbot fire <id>   # don't wait: run it now, with its tab shown
 ```
 
-## Four ways in
+## Five ways in
 
 cronbot is built to run headless. Day to day you talk to your agent, it
 schedules the follow-up, and you only hear back when a run needs you. The CLI
@@ -128,7 +128,23 @@ Claude works out the absolute time, writes the brief and runs `cronbot add`. It
 never passes English to cronbot, so a misreading shows up now rather than in a
 week.
 
-### 2. The CLI
+### 2. Just say it: `cronbot ask` and the web UI's Ask
+
+When you are not already in a session, hand cronbot the words instead:
+
+```bash
+cronbot ask check whether the nightly build went green, tomorrow at 9
+```
+
+or type them into **Ask** in the web UI, on your phone. cronbot starts an agent,
+hidden, whose only job is to schedule what you said: it works out the time,
+picks the project folder from the ones your agent has used, looks at what you
+named (the repo, the PR) to write the context, and runs `cronbot add`. If it
+can't tell what you meant, it asks, and its tab opens in Herdr like any run
+that needs you. Otherwise you never see it; the new job just appears. More in
+[docs/how-runs-work.md](docs/how-runs-work.md#asks).
+
+### 3. The CLI
 
 ```bash
 # A one-off. The job runs in --cwd (default: here).
@@ -153,7 +169,7 @@ Times are never parsed from English. `--at` takes `YYYY-MM-DD`,
 `m h d w mo y` (`--every` is at least `1h`). A bare date runs at 09:00. Times
 are wall clock, so 09:00 stays 09:00 across daylight saving.
 
-### 3. The web UI, mostly for your phone
+### 4. The web UI, mostly for your phone
 
 You don't need the web UI. It exists so that, away from your desk, you can see
 what is coming up, add a follow-up, or check on a run from your phone, over
@@ -189,7 +205,7 @@ opens it in your browser). To use it from your phone over Tailscale, add the
 machine's tailnet address to `serve.hosts`. It is plain HTTP, so keep it on
 localhost or a private network. More in [docs/web-ui.md](docs/web-ui.md).
 
-### 4. MCP, from a chat client
+### 5. MCP, from a chat client
 
 The daemon answers MCP at `POST /mcp` with two tools, `list_jobs` and `add_job`,
 so a chat client can see what is scheduled and add a follow-up. It takes the

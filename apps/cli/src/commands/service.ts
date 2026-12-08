@@ -41,3 +41,22 @@ export function runCommands(
     }
   }
 }
+
+/**
+ * Wait until the stopped service is really gone. `launchctl bootout` returns
+ * while the old daemon is still shutting down, and a `bootstrap` in that window
+ * fails with "5: Input/output error". The default outlasts the service's 30 s
+ * ExitTimeOut, after which launchd kills it. True when it is gone.
+ */
+export async function waitUntilUnloaded(
+  loaded: () => Promise<boolean>,
+  timeoutMs = 35_000,
+  pollMs = 100,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (await loaded()) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((done) => setTimeout(done, pollMs));
+  }
+  return true;
+}

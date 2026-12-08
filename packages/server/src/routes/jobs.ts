@@ -9,11 +9,13 @@ import {
   parseAt,
   resolve,
   resolvePreset,
+  slugify,
   type Warning,
 } from '@cronbot/core';
 import type { Ctx } from '@cronbot/dispatch';
 import {
   type AcceptedResponse,
+  AskSchema,
   type CreateJob,
   CreateJobSchema,
   type EditJob,
@@ -49,6 +51,9 @@ function shellWord(word: string): string {
 }
 
 type DateTime = ReturnType<Ctx['clock']>;
+
+/** When a tick runs an ask whose own fire never started. */
+export const ASK_FALLBACK = '2m';
 
 /** How many upcoming runs a preview shows. */
 const PREVIEW_RUNS = 3;
@@ -150,6 +155,18 @@ function snoozeTarget(body: Record<string, unknown>, job: Job, now: DateTime): D
   return parseInstant(until as string);
 }
 
+/**
+ * The origin a create records: what the client sent, with `run` set from the
+ * `X-Cronbot-Run` header alone, so a job an agent made points at its run.
+ */
+function originOf(
+  given: Record<string, unknown> | undefined,
+  run: string | undefined,
+): Record<string, unknown> {
+  const { run: _sent, ...rest } = given ?? { tool: 'http' };
+  return run ? { ...rest, run } : rest;
+}
+
 function truthy(raw: string | undefined): boolean {
   return ['1', 'true'].includes(raw ?? '');
 }
@@ -175,9 +192,54 @@ export function jobRoutes(app: Hono, ctx: Ctx, spawnDetached: SpawnDetached): vo
       const input = await readCreate(c);
       const { job, warnings } = ctx.jobs.create({
         ...input,
-        origin: input.origin ?? { tool: 'http' },
+        origin: originOf(input.origin, runHeader(c)),
       });
       return c.json(reply(job, warnings), 201);
+    },
+  });
+
+  // A request in plain words. It becomes a one-off `ask` job, due now, and is
+  // fired hidden at once (the same detached `cronbot fire` as Run now), so its
+  // agent schedules the job it describes and shows up only with a question.
+  route(app, '/v1/ask', {
+    POST: async (c) => {
+      const input = parseBody(AskSchema, await readJson(c));
+      if (!input.text.trim()) throw new HttpError(400, 'bad_request', 'text is required');
+      const agent = input.agent ?? ctx.config.default_agent;
+      if (agent === 'codex' && ctx.config.agents.codex.permission_mode !== 'bypass') {
+        // Its sandbox blocks the loopback port, and `cronbot add` has no mailbox.
+        throw new HttpError(
+          400,
+          'bad_request',
+          `an ask needs to run cronbot add, which Codex in "${ctx.config.agents.codex.permission_mode}" ` +
+            'mode cannot reach; send agent "claude"',
+        );
+      }
+      const create = {
+        kind: 'ask' as const,
+        text: input.text,
+        // Fired below, at once. Due a little later rather than now, so a tick never
+        // launches it beside that fire, and does launch it if the fire never ran.
+        in: ASK_FALLBACK,
+        cwd: input.cwd ?? ctx.config.ask.cwd,
+        label: `ask-${slugify(input.text, 24)}`,
+        agent: input.agent ?? null,
+        origin: originOf(input.origin, runHeader(c)),
+      };
+      // Nobody is there to answer a folder-trust dialog, so refuse before making the job.
+      const untrusted = ctx.jobs
+        .previewCreate(create)
+        .warnings.find((w) => w.code === 'cwd_untrusted');
+      if (untrusted) {
+        throw new HttpError(
+          400,
+          'bad_request',
+          `${untrusted.message} (or set ask.cwd in the config to a folder it trusts)`,
+        );
+      }
+      const { job, warnings } = ctx.jobs.create(create);
+      spawnDetached(`${ctx.cronbotBin} fire ${shellWord(job.id)} --consume --quiet`);
+      return c.json(reply(job, warnings), 202);
     },
   });
 

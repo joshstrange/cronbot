@@ -1,5 +1,6 @@
 import { makeCtx, tick as runTick } from '@cronbot/dispatch';
 import { setupPath } from '@cronbot/platform';
+import { skillSource } from '../skill.js';
 import type { Register } from './types.js';
 
 export const tick: Register = (program, env) => {
@@ -9,7 +10,9 @@ export const tick: Register = (program, env) => {
     .option('--dry-run', 'say what would happen without doing it')
     .action(async (o: { dryRun?: boolean }) => {
       setupPath();
-      const report = await runTick(makeCtx(), { dryRun: o.dryRun === true });
+      const report = await runTick(makeCtx({ skillPath: skillSource() }), {
+        dryRun: o.dryRun === true,
+      });
       if (o.dryRun) return;
       for (const d of report.dispatched) env.out(`${d.jobId}: ${d.outcome} ${d.detail}\n`);
     });

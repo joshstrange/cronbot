@@ -773,6 +773,83 @@ test('the default spawner runs cronbotBin detached', async () => {
   assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), ['fire', job.id, '--consume']);
 });
 
+// --- ask ----------------------------------------------------------------------
+
+test('ask makes a one-off ask job and fires it hidden at once', async () => {
+  const h = harness();
+  const r = ok(
+    await call(h, 'POST', '/v1/ask', {
+      body: { text: 'Check the nightly build tomorrow morning', cwd: h.cwd },
+    }),
+    JobResponseSchema,
+    202,
+  );
+  const job = r.job;
+  assert.equal(job.kind, 'ask');
+  assert.equal(job.every, null);
+  assert.equal(job.cwd, h.cwd);
+  assert.equal(job.text, 'Check the nightly build tomorrow morning');
+  assert.match(job.label, /^ask-/);
+  assert.deepEqual(job.origin, { tool: 'http' });
+  // Due a little later, so the tick only runs it when the fire never started.
+  assert.equal(
+    resolve(job.due, job.tz).toMillis(),
+    START.plus({ minutes: 2 }).set({ millisecond: 0 }).toMillis(),
+  );
+  assert.deepEqual(h.spawned, [`${BIN} fire ${job.id} --consume --quiet`]);
+});
+
+test('ask refuses empty text, unknown keys and recurrence', async () => {
+  const h = harness();
+  fails(await call(h, 'POST', '/v1/ask', { body: { text: '  ', cwd: h.cwd } }), 400);
+  fails(await call(h, 'POST', '/v1/ask', { body: {} }), 400);
+  fails(await call(h, 'POST', '/v1/ask', { body: { text: 'x', cwd: h.cwd, every: '1d' } }), 400);
+  assert.deepEqual(h.spawned, []);
+  assert.equal(h.ctx.jobs.list({ all: true }).length, 0);
+});
+
+test('ask refuses a folder the agent has never trusted, and makes no job', async () => {
+  const h = harness();
+  // No cwd: the config's ask.cwd, `~`, which this test's Claude has not trusted.
+  const err = fails(await call(h, 'POST', '/v1/ask', { body: { text: 'check it' } }), 400);
+  assert.match(err.message, /never run in/);
+  assert.match(err.message, /ask\.cwd/);
+  assert.deepEqual(h.spawned, []);
+  assert.equal(h.ctx.jobs.list({ all: true }).length, 0);
+});
+
+test('ask refuses Codex in a sandboxed mode, which cannot reach cronbot add', async () => {
+  const h = harness();
+  const err = fails(
+    await call(h, 'POST', '/v1/ask', { body: { text: 'check it', cwd: h.cwd, agent: 'codex' } }),
+    400,
+  );
+  assert.match(err.message, /approve-for-me/);
+  assert.deepEqual(h.spawned, []);
+});
+
+test('a job made from inside a run records that run in its origin', async () => {
+  const h = harness();
+  const asked = ok(
+    await call(h, 'POST', '/v1/ask', { body: { text: 'check it', cwd: h.cwd } }),
+    JobResponseSchema,
+    202,
+  ).job;
+  const run = startRun(h, asked.id);
+  const made = ok(
+    await call(h, 'POST', '/v1/jobs', {
+      body: { text: 'do it', in: '1d', cwd: h.cwd, origin: { tool: 'cli', run: 'forged' } },
+      headers: { 'X-Cronbot-Run': run.id },
+    }),
+    JobResponseSchema,
+    201,
+  ).job;
+  assert.deepEqual(made.origin, { tool: 'cli', run: run.id });
+  // Without the header, a client-sent run is not recorded.
+  const plain = await make(h, { origin: { tool: 'cli', run: 'forged' } });
+  assert.deepEqual(plain.origin, { tool: 'cli' });
+});
+
 // --- runs ---------------------------------------------------------------------
 
 test('runs routes: per job newest first, filtered across jobs, and one by id', async () => {

@@ -307,7 +307,8 @@ test('edit preview lists a first run moved into the past, and warns', async () =
   ]);
   assert.deepEqual(pastFirst(preview.warnings), [PAST_FIRST]);
 
-  const oneOff = await make(h);
+  // In ZONE, as the series is: an edit's `at` is read in the job's own zone, not this host's.
+  const oneOff = await make(h, { tz: ZONE });
   const moved = ok(
     await call(h, 'POST', `/v1/jobs/${oneOff.id}/preview`, { at: '2026-11-13 18:00' }),
     PreviewResponseSchema,

@@ -36,6 +36,7 @@ const job = {
   permission_mode: 'plan',
   retry_due: '2026-11-14T15:00:00',
   deleted_at: null,
+  kind: 'check',
   derived: {
     due_instant: '2026-11-15T09:00:00-05:00',
     due_epoch_ms: 1_794_754_800_000,
