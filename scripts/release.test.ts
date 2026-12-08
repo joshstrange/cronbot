@@ -380,3 +380,113 @@ describe('--dry-run', () => {
     assert.equal(git('tag', '-l', 'v0.1.1'), '');
   });
 });
+
+/** A squash/rebase merge as GitHub makes it: one commit on main, the title and " (#N)" as its subject. */
+function squash(title: string, n: number): void {
+  commit(`${title} (#${n})`);
+}
+/** A merge commit as GitHub makes it: the title is the first line of the body. */
+function mergeCommit(title: string, n: number): void {
+  git('checkout', '-q', '-b', `topic-${n}`);
+  commit(`work for ${title}`);
+  git('checkout', '-q', 'main');
+  git(
+    'merge',
+    '-q',
+    '--no-ff',
+    '-m',
+    `Merge pull request #${n} from someone/topic-${n}`,
+    '-m',
+    title,
+    `topic-${n}`,
+  );
+}
+
+describe('--auto-message', () => {
+  test('squash merges: the titles since the last release, oldest first, " (#N)" dropped', () => {
+    withFirstRelease(); // 'second' is after v0.1.0, but it is a direct commit
+    squash('Add snooze', 11);
+    squash('Fix the tick on wake', 12);
+    git('push', '-q', 'origin', 'main');
+    const r = release('create', '--yes', '--auto-message');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(tagMessage('v0.1.1'), 'second; Add snooze; Fix the tick on wake');
+  });
+
+  test('merge commits: the first line of the body is the title; side-branch commits are not counted', () => {
+    withFirstRelease();
+    mergeCommit('Add the calendar', 21);
+    mergeCommit('Show whole job labels', 22);
+    git('push', '-q', 'origin', 'main');
+    const r = release('create', '--yes', '--auto-message');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(tagMessage('v0.1.1'), 'second; Add the calendar; Show whole job labels');
+  });
+
+  test('a mix of squash, merge commits and a direct commit', () => {
+    withMain();
+    squash('Squashed one', 1);
+    mergeCommit('Merged two', 2);
+    commit('Direct three');
+    git('push', '-q', 'origin', 'main');
+    const r = release('create:minor', '--yes', '--auto-message');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(tagMessage('v0.1.0'), 'first; Squashed one; Merged two; Direct three');
+  });
+
+  test('past about 300 characters it ends with "; and N more", and stays one line', () => {
+    withMain();
+    for (let i = 1; i <= 12; i++)
+      squash(`Pull request number ${i} with a fairly long descriptive title`, i);
+    git('push', '-q', 'origin', 'main');
+    const r = release('create:minor', '--yes', '--auto-message');
+    assert.equal(r.code, 0, r.out);
+    const msg = tagMessage('v0.1.0');
+    assert.ok(msg.length <= 300, `${msg.length}: ${msg}`);
+    assert.match(msg, /^first; Pull request number 1 with .*; and \d+ more$/);
+    assert.ok(!msg.includes('number 12'));
+    // 13 titles in all: the count says how many were left out.
+    const shown = msg.replace(/; and \d+ more$/, '').split('; ').length;
+    assert.equal(Number(/and (\d+) more$/.exec(msg)?.[1]), 13 - shown);
+  });
+
+  test('it prints the message on a dry run, and tags nothing', () => {
+    withFirstRelease();
+    const r = release('create', '--auto-message', '--dry-run');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /message: second/);
+    assert.equal(remoteHas('refs/tags/v0.1.1'), false);
+  });
+
+  test('-m together with --auto-message is refused', () => {
+    withFirstRelease();
+    const r = release('create', '--yes', '-m', 'mine', '--auto-message');
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /-m and --auto-message together/);
+    assert.equal(remoteHas('refs/tags/v0.1.1'), false);
+  });
+});
+
+describe('the release: line', () => {
+  test('a real push ends with "release: vX.Y.Z", after the Publishing lines', () => {
+    withMain();
+    const r = release('create:minor', '--yes', '-m', 'first release');
+    assert.equal(r.code, 0, r.out);
+    const lines = r.out.trimEnd().split('\n');
+    assert.equal(lines[lines.length - 1], 'release: v0.1.0');
+    assert.ok(lines.findIndex((l) => l.startsWith('Publishing')) < lines.length - 1);
+  });
+
+  test('a later release names its own tag', () => {
+    withFirstRelease();
+    const r = release('create', '--yes', '-m', 'again');
+    assert.match(r.out.trimEnd(), /\nrelease: v0\.1\.1$/);
+  });
+
+  test('a dry run prints no release: line', () => {
+    withMain();
+    const r = release('create:minor', '--yes', '-m', 'x', '--dry-run');
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /^release: /m);
+  });
+});
